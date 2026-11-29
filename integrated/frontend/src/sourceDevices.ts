@@ -1,11 +1,52 @@
-import { useEffect, useSyncExternalStore } from 'react';
-import { errorText, suiteFetch } from './suiteApi';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { ApiError, errorText, suiteFetch } from './suiteApi';
+import { recordingValid } from './queryRecords';
+import type { QueryRecording } from './queryRecords';
 import { useSuiteConfig } from './suiteContext';
 
-type Devices = Record<string, string>;
-type Snapshot = { devices: Devices; error: string; loaded: boolean };
+export type SourceMac = { scope: string; mac: string };
+export type MacEvidence = SourceMac & { interface: string; state: 'reachable' | 'stale' | 'delay' | 'probe' | 'permanent';
+  confirmed_age: number | null; last_query: number; local_admin: boolean; confirmable: boolean };
+export type SourceMacSettings = { instance_id: string; available: boolean; links: string[];
+  link_networks: Record<string, string[]>; interfaces: string[]; revision: string };
+export type MacLookup = { instance_id: string; status: 'recording_off' | 'no_interfaces' | 'no_recent_query' | 'unavailable'
+  | 'no_evidence' | 'ambiguous_interface' | 'shared_or_gateway' | 'query_before_neighbor' | 'observed'; evidence: MacEvidence | null };
+export type SourceDevice = { device_id: string; name: string; addresses: string[]; binding_revision: string;
+  legacy_ip: string | null; macs: SourceMac[]; mac_revision: string };
+export type DeviceAction =
+  | { action: 'create'; ip: string; name: string; previous_device_id: string | null; allow_duplicate: boolean }
+  | { action: 'bind'; ip: string; device_id: string; previous_device_id: string | null }
+  | { action: 'rename'; device_id: string; name: string }
+  | { action: 'unbind'; ip: string; device_id: string }
+  | { action: 'delete'; device_id: string; binding_revision: string; mac_revision: string }
+  | { action: 'discard_legacy'; device_id: string; legacy_ip: string }
+  | ({ action: 'confirm_mac' | 'accept_mac'; device_id: string; ip: string } & SourceMac)
+  | ({ action: 'forget_mac'; device_id: string } & SourceMac);
+export type PendingSource = { ip: string; count: number; last_seen: number;
+  mac_hint?: MacEvidence & { device_id: string; name: string } };
+export type PendingSources = { instance_id: string; status: QueryRecording; start: number; end: number; snapshot: number;
+  catalog_revision: string; total: number; coverage: 'complete' | 'partial' | 'unknown'; history_changed: boolean;
+  next_offset: number | null; items: PendingSource[] };
+type Snapshot = { groups: SourceDevice[]; owners: Record<string, SourceDevice>; catalogRevision: string; error: string; loaded: boolean };
 type Entry = { snapshot: Snapshot; pending?: Promise<void>; writes: Promise<unknown>; generation: number };
-const empty: Snapshot = { devices: {}, error: '', loaded: false };
+const empty: Snapshot = { groups: [], owners: {}, catalogRevision: '', error: '', loaded: false };
+const idPattern = /^[a-f0-9]{32}$/;
+const revisionPattern = /^[a-f0-9]{64}$/;
+const interfacePattern = /^[a-zA-Z0-9_][a-zA-Z0-9_.:-]{0,14}$/;
+const scopePattern = /^[a-zA-Z0-9_][a-zA-Z0-9_.:-]{0,14}@[a-f0-9]{12}$/;
+const macPattern = /^(?:[a-f0-9]{2}:){5}[a-f0-9]{2}$/;
+const neighborStates = ['reachable', 'stale', 'delay', 'probe', 'permanent'];
+const lookupStatuses = ['recording_off', 'no_interfaces', 'no_recent_query', 'unavailable', 'no_evidence',
+  'ambiguous_interface', 'shared_or_gateway', 'query_before_neighbor', 'observed'];
+const number = (value: number) => Number.isFinite(value) && value >= 0;
+function macValid(value: SourceMac) {
+  return !!value && scopePattern.test(value.scope) && macPattern.test(value.mac);
+}
+function evidenceValid(value: MacEvidence) {
+  return macValid(value) && interfacePattern.test(value.interface) && neighborStates.includes(value.state)
+    && (value.confirmed_age === null || number(value.confirmed_age)) && number(value.last_query)
+    && typeof value.local_admin === 'boolean' && typeof value.confirmable === 'boolean';
+}
 const entries = new Map<string, Entry>();
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach(listener => listener());
@@ -15,13 +56,68 @@ const subscribe = (listener: () => void) => {
 };
 export function clearSourceDevices() { entries.clear(); emit(); }
 
-async function request(instance: string, init?: RequestInit) {
-  const result = await suiteFetch<{ instance_id: string; devices: Devices }>('/api/v1/source-devices', init);
-  if (result.instance_id !== instance || !result.devices || typeof result.devices !== 'object'
-    || Array.isArray(result.devices) || !Object.values(result.devices).every(value => typeof value === 'string')) {
+export function sourceAddressKey(address: string): string {
+  const value = address.trim();
+  if (!value.includes(':') || !/^[0-9a-f:.]+$/i.test(value)) return value;
+  try {
+    const ipv6 = new URL('http://[' + value + ']/').hostname.slice(1, -1);
+    const mapped = /^::ffff:([a-f0-9]+):([a-f0-9]+)$/.exec(ipv6);
+    if (!mapped) return ipv6;
+    const high = Number.parseInt(mapped[1], 16), low = Number.parseInt(mapped[2], 16);
+    return [high >> 8, high & 255, low >> 8, low & 255].join('.');
+  } catch {
+    return value;
+  }
+}
+
+async function request(instance: string, init?: RequestInit): Promise<Snapshot> {
+  const result = await suiteFetch<{ instance_id: string; groups: SourceDevice[]; catalog_revision: string }>('/api/v1/source-devices/groups', init);
+  if (result.instance_id !== instance || !revisionPattern.test(result.catalog_revision) || !Array.isArray(result.groups)
+    || !result.groups.every(group => group && idPattern.test(group.device_id) && typeof group.name === 'string'
+      && revisionPattern.test(group.binding_revision) && (group.legacy_ip === null || typeof group.legacy_ip === 'string')
+      && Array.isArray(group.addresses) && group.addresses.every(ip => typeof ip === 'string')
+      && revisionPattern.test(group.mac_revision) && Array.isArray(group.macs) && group.macs.every(macValid))) {
     throw new Error('来源设备响应无效或实例已变化');
   }
-  return result.devices;
+  return { groups: result.groups,
+    owners: Object.fromEntries(result.groups.flatMap(group => group.addresses.map(ip => [ip, group]))),
+    catalogRevision: result.catalog_revision, error: '', loaded: true };
+}
+
+export async function pendingSources(instance: string, params: URLSearchParams, signal: AbortSignal): Promise<PendingSources> {
+  const value = await suiteFetch<PendingSources>('/api/v1/source-devices/pending?' + params, { signal });
+  if (value.instance_id !== instance || !recordingValid(value.status) || !revisionPattern.test(value.catalog_revision)
+    || ![value.start, value.end, value.snapshot, value.total].every(number)
+    || !['complete', 'partial', 'unknown'].includes(value.coverage) || typeof value.history_changed !== 'boolean'
+    || !(value.next_offset === null || number(value.next_offset))
+    || !Array.isArray(value.items) || !value.items.every(item => item && typeof item.ip === 'string'
+      && number(item.count) && number(item.last_seen) && (item.mac_hint === undefined || (evidenceValid(item.mac_hint)
+        && idPattern.test(item.mac_hint.device_id) && typeof item.mac_hint.name === 'string')))) {
+    throw new Error('待备注来源响应无效或实例已变化');
+  }
+  return value;
+}
+
+export async function sourceMacSettings(instance: string, init?: RequestInit): Promise<SourceMacSettings> {
+  const value = await suiteFetch<SourceMacSettings>('/api/v1/source-devices/mac', init);
+  if (value.instance_id !== instance || typeof value.available !== 'boolean' || !revisionPattern.test(value.revision)
+    || ![value.links, value.interfaces].every(list => Array.isArray(list) && list.every(name => interfacePattern.test(name)))
+    || !value.link_networks || typeof value.link_networks !== 'object' || Array.isArray(value.link_networks)
+    || !Object.entries(value.link_networks).every(([name, prefixes]) => value.links.includes(name)
+      && Array.isArray(prefixes) && prefixes.every(prefix => typeof prefix === 'string'))) {
+    throw new Error('MAC 建议设置响应无效或实例已变化');
+  }
+  return value;
+}
+
+export async function lookupSourceMac(instance: string, ip: string, signal: AbortSignal): Promise<MacLookup> {
+  const params = new URLSearchParams({ ip });
+  const value = await suiteFetch<MacLookup>('/api/v1/source-devices/mac/evidence?' + params, { signal });
+  if (value.instance_id !== instance || !lookupStatuses.includes(value.status)
+    || (value.status === 'observed' ? !value.evidence || !evidenceValid(value.evidence) : value.evidence !== null)) {
+    throw new Error('MAC 观测响应无效或实例已变化');
+  }
+  return value;
 }
 
 function entryFor(key: string): Entry {
@@ -41,7 +137,7 @@ function load(key: string, instance: string) {
     entry.snapshot = snapshot;
     emit();
   };
-  entry.pending = request(instance).then(devices => publish({ devices, error: '', loaded: true }))
+  entry.pending = request(instance).then(publish)
     .catch(error => publish({ ...entry.snapshot, error: errorText(error) }))
     .finally(() => { entry.pending = undefined; });
 }
@@ -54,21 +150,30 @@ export function useSourceDevices() {
   useEffect(() => {
     if (key && !entries.get(key)?.snapshot.loaded) load(key, instance);
   }, [key, instance]);
+  const reload = useCallback(() => { if (key) load(key, instance); }, [key, instance]);
   return {
     ...snapshot,
     allowed: !!key,
-    reload: () => { if (key) load(key, instance); },
-    save: async (ip: string, name: string) => {
+    reload,
+    change: async (action: DeviceAction) => {
       if (!key) throw new Error('需要管理权限');
       const entry = entryFor(key);
       const write = entry.writes.then(async () => {
         if (entries.get(key) !== entry) throw new Error('实例会话已结束');
         ++entry.generation;
-        const devices = await request(instance, { method: 'PUT', body: JSON.stringify({ ip, name }) });
-        if (entries.get(key) === entry) {
-          ++entry.generation;
-          entry.snapshot = { devices, error: '', loaded: true };
-          emit();
+        try {
+          const next = await request(instance, { method: 'POST', body: JSON.stringify(action) });
+          if (entries.get(key) === entry) {
+            ++entry.generation;
+            entry.snapshot = next;
+            emit();
+          }
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 409 && entries.get(key) === entry) {
+            await entry.pending;
+            load(key, instance);
+          }
+          throw error;
         }
       });
       entry.writes = write.catch(() => undefined);

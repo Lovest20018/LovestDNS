@@ -1,6 +1,6 @@
 {
   "api_version": "1",
-  "candidate_version": "0.2.3",
+  "candidate_version": "0.2.4",
   "cases": [
     {
       "id": "observer_instance",
@@ -25,7 +25,7 @@
             "id": "00000000-0000-4000-8000-000000000001",
             "kind": "paopaodns",
             "name": "Contract DNS",
-            "version": "0.2.3"
+            "version": "0.2.4"
           },
           "meta": {
             "api_version": "1",
@@ -143,7 +143,7 @@
               "HTTPS"
             ],
             "runtime_error": null,
-            "version": "0.2.3"
+            "version": "0.2.4"
           },
           "meta": {
             "api_version": "1",
@@ -830,7 +830,7 @@
               "HTTPS"
             ],
             "runtime_error": "collector unavailable in test scenario",
-            "version": "0.2.3"
+            "version": "0.2.4"
           },
           "meta": {
             "api_version": "1",
@@ -1180,6 +1180,483 @@
           "X-Request-ID": "contract-source_devices_observer_forbidden"
         },
         "status": 403
+      }
+    },
+    {
+      "id": "source_device_groups",
+      "operation_id": "source_device_groups_list",
+      "provenance": {
+        "inputs": "legacy remark is represented as a device in the same instance",
+        "response": "real_flask_handler",
+        "scenario": "synthetic_test"
+      },
+      "request": {
+        "headers": {
+          "X-Request-ID": "contract-source_device_groups"
+        },
+        "method": "GET",
+        "path": "/api/v1/source-devices/groups",
+        "role": "admin"
+      },
+      "response": {
+        "body": {
+          "data": {
+            "catalog_revision": "31e08f0a4f0ecfcf3b9d5266dc30de799a245ec7db7a4c5bdd9036e6bcae0a7e",
+            "groups": [
+              {
+                "addresses": [
+                  "192.0.2.2"
+                ],
+                "binding_revision": "4dc2f3420a559ceb8cabf84ae2d388d8c66f82637ccadc50afb5e846f19cd6fe",
+                "device_id": "00000000000040008000000000000001",
+                "legacy_ip": null,
+                "mac_revision": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+                "macs": [],
+                "name": "Test device"
+              }
+            ],
+            "instance_id": "00000000-0000-4000-8000-000000000001"
+          },
+          "meta": {
+            "api_version": "1",
+            "request_id": "contract-source_device_groups"
+          }
+        },
+        "headers": {
+          "Cache-Control": "no-store",
+          "X-Request-ID": "contract-source_device_groups"
+        },
+        "status": 200
+      }
+    },
+    {
+      "id": "source_device_bind",
+      "operation_id": "source_device_groups_change",
+      "provenance": {
+        "inputs": "synthetic native IPv6 address is added to the IPv4 device",
+        "response": "real_flask_handler",
+        "scenario": "synthetic_test"
+      },
+      "request": {
+        "body": {
+          "action": "bind",
+          "device_id": "00000000000040008000000000000001",
+          "ip": "2001:db8::2",
+          "previous_device_id": null
+        },
+        "headers": {
+          "X-Request-ID": "contract-source_device_bind"
+        },
+        "method": "POST",
+        "path": "/api/v1/source-devices/groups",
+        "role": "admin"
+      },
+      "response": {
+        "body": {
+          "data": {
+            "catalog_revision": "ed3126bb2ee8381b04f98d70e152522fbe02c998b8290970786257018e8ebd2f",
+            "groups": [
+              {
+                "addresses": [
+                  "192.0.2.2",
+                  "2001:db8::2"
+                ],
+                "binding_revision": "ff12dd8c11f9c06f0ef5846dbeaf21050f132609aa9810bcc5487ea139a3e052",
+                "device_id": "00000000000040008000000000000001",
+                "legacy_ip": null,
+                "mac_revision": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+                "macs": [],
+                "name": "Test device"
+              }
+            ],
+            "instance_id": "00000000-0000-4000-8000-000000000001"
+          },
+          "meta": {
+            "api_version": "1",
+            "request_id": "contract-source_device_bind"
+          }
+        },
+        "headers": {
+          "Cache-Control": "no-store",
+          "X-Request-ID": "contract-source_device_bind"
+        },
+        "status": 200
+      }
+    },
+    {
+      "id": "source_device_groups_forbidden",
+      "operation_id": "source_device_groups_list",
+      "provenance": {
+        "inputs": "external observer cannot read source groups or their addresses",
+        "response": "real_flask_handler",
+        "scenario": "synthetic_test"
+      },
+      "request": {
+        "headers": {
+          "X-Request-ID": "contract-source_device_groups_forbidden"
+        },
+        "method": "GET",
+        "path": "/api/v1/source-devices/groups",
+        "role": "observer"
+      },
+      "response": {
+        "body": {
+          "error": {
+            "code": "FORBIDDEN",
+            "message": "只读接入不能访问配置、日志或维护任务"
+          },
+          "meta": {
+            "api_version": "1",
+            "request_id": "contract-source_device_groups_forbidden"
+          }
+        },
+        "headers": {
+          "Cache-Control": "no-store",
+          "X-Request-ID": "contract-source_device_groups_forbidden"
+        },
+        "status": 403
+      }
+    },
+    {
+      "id": "source_mac_default_off",
+      "operation_id": "source_mac_settings_read",
+      "provenance": {
+        "inputs": "synthetic native LAN interface exists and none are selected",
+        "response": "real_flask_handler",
+        "scenario": "synthetic_test"
+      },
+      "request": {
+        "headers": {
+          "X-Request-ID": "contract-source_mac_default_off"
+        },
+        "method": "GET",
+        "path": "/api/v1/source-devices/mac",
+        "role": "admin"
+      },
+      "response": {
+        "body": {
+          "data": {
+            "available": true,
+            "instance_id": "00000000-0000-4000-8000-000000000001",
+            "interfaces": [],
+            "link_networks": {
+              "lan0": [
+                "192.0.2.0/24",
+                "2001:db8::/64"
+              ]
+            },
+            "links": [
+              "lan0"
+            ],
+            "revision": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          },
+          "meta": {
+            "api_version": "1",
+            "request_id": "contract-source_mac_default_off"
+          }
+        },
+        "headers": {
+          "Cache-Control": "no-store",
+          "X-Request-ID": "contract-source_mac_default_off"
+        },
+        "status": 200
+      }
+    },
+    {
+      "id": "source_mac_enable",
+      "operation_id": "source_mac_settings_write",
+      "provenance": {
+        "inputs": "administrator trusts the synthetic LAN",
+        "response": "real_flask_handler",
+        "scenario": "synthetic_test"
+      },
+      "request": {
+        "body": {
+          "interfaces": [
+            "lan0"
+          ],
+          "revision": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "headers": {
+          "X-Request-ID": "contract-source_mac_enable"
+        },
+        "method": "PUT",
+        "path": "/api/v1/source-devices/mac",
+        "role": "admin"
+      },
+      "response": {
+        "body": {
+          "data": {
+            "available": true,
+            "instance_id": "00000000-0000-4000-8000-000000000001",
+            "interfaces": [
+              "lan0"
+            ],
+            "link_networks": {
+              "lan0": [
+                "192.0.2.0/24",
+                "2001:db8::/64"
+              ]
+            },
+            "links": [
+              "lan0"
+            ],
+            "revision": "bac999e00bf56209cc0c96e6b8ff791b2a2345b653daeae87b23ceeb5b3f4036"
+          },
+          "meta": {
+            "api_version": "1",
+            "request_id": "contract-source_mac_enable"
+          }
+        },
+        "headers": {
+          "Cache-Control": "no-store",
+          "X-Request-ID": "contract-source_mac_enable"
+        },
+        "status": 200
+      }
+    },
+    {
+      "id": "source_mac_evidence",
+      "operation_id": "source_mac_evidence",
+      "provenance": {
+        "inputs": "reachable LAN neighbor and a recent query from the same source",
+        "response": "real_flask_handler",
+        "scenario": "synthetic_test"
+      },
+      "request": {
+        "headers": {
+          "X-Request-ID": "contract-source_mac_evidence"
+        },
+        "method": "GET",
+        "path": "/api/v1/source-devices/mac/evidence?ip=192.0.2.2",
+        "role": "admin"
+      },
+      "response": {
+        "body": {
+          "data": {
+            "evidence": {
+              "confirmable": true,
+              "confirmed_age": 1.2,
+              "interface": "lan0",
+              "last_query": 1792972798.0,
+              "local_admin": true,
+              "mac": "02:00:00:00:00:02",
+              "scope": "lan0@020000000001",
+              "state": "reachable"
+            },
+            "instance_id": "00000000-0000-4000-8000-000000000001",
+            "status": "observed"
+          },
+          "meta": {
+            "api_version": "1",
+            "request_id": "contract-source_mac_evidence"
+          }
+        },
+        "headers": {
+          "Cache-Control": "no-store",
+          "X-Request-ID": "contract-source_mac_evidence"
+        },
+        "status": 200
+      }
+    },
+    {
+      "id": "source_mac_confirm",
+      "operation_id": "source_device_groups_change",
+      "provenance": {
+        "inputs": "administrator confirms the MAC after the recorder rechecks evidence",
+        "response": "real_flask_handler",
+        "scenario": "synthetic_test"
+      },
+      "request": {
+        "body": {
+          "action": "confirm_mac",
+          "device_id": "00000000000040008000000000000001",
+          "ip": "192.0.2.2",
+          "mac": "02:00:00:00:00:02",
+          "scope": "lan0@020000000001"
+        },
+        "headers": {
+          "X-Request-ID": "contract-source_mac_confirm"
+        },
+        "method": "POST",
+        "path": "/api/v1/source-devices/groups",
+        "role": "admin"
+      },
+      "response": {
+        "body": {
+          "data": {
+            "catalog_revision": "ed3126bb2ee8381b04f98d70e152522fbe02c998b8290970786257018e8ebd2f",
+            "groups": [
+              {
+                "addresses": [
+                  "192.0.2.2",
+                  "2001:db8::2"
+                ],
+                "binding_revision": "ff12dd8c11f9c06f0ef5846dbeaf21050f132609aa9810bcc5487ea139a3e052",
+                "device_id": "00000000000040008000000000000001",
+                "legacy_ip": null,
+                "mac_revision": "8d19e851e6402a5bf34e84850c0cdd9e0819eaf4005b59f8439e4a7ccf50c656",
+                "macs": [
+                  {
+                    "mac": "02:00:00:00:00:02",
+                    "scope": "lan0@020000000001"
+                  }
+                ],
+                "name": "Test device"
+              }
+            ],
+            "instance_id": "00000000-0000-4000-8000-000000000001"
+          },
+          "meta": {
+            "api_version": "1",
+            "request_id": "contract-source_mac_confirm"
+          }
+        },
+        "headers": {
+          "Cache-Control": "no-store",
+          "X-Request-ID": "contract-source_mac_confirm"
+        },
+        "status": 200
+      }
+    },
+    {
+      "id": "source_mac_shared",
+      "operation_id": "source_mac_evidence",
+      "provenance": {
+        "inputs": "route or neighbor inventory rules out a shared MAC for device confirmation",
+        "response": "real_flask_handler",
+        "scenario": "synthetic_test"
+      },
+      "request": {
+        "headers": {
+          "X-Request-ID": "contract-source_mac_shared"
+        },
+        "method": "GET",
+        "path": "/api/v1/source-devices/mac/evidence?ip=192.0.2.2",
+        "role": "admin"
+      },
+      "response": {
+        "body": {
+          "data": {
+            "evidence": null,
+            "instance_id": "00000000-0000-4000-8000-000000000001",
+            "status": "shared_or_gateway"
+          },
+          "meta": {
+            "api_version": "1",
+            "request_id": "contract-source_mac_shared"
+          }
+        },
+        "headers": {
+          "Cache-Control": "no-store",
+          "X-Request-ID": "contract-source_mac_shared"
+        },
+        "status": 200
+      }
+    },
+    {
+      "id": "source_mac_query_before_neighbor",
+      "operation_id": "source_mac_evidence",
+      "provenance": {
+        "inputs": "the latest query predates the current neighbor entry and cannot confirm its MAC",
+        "response": "real_flask_handler",
+        "scenario": "synthetic_test"
+      },
+      "request": {
+        "headers": {
+          "X-Request-ID": "contract-source_mac_query_before_neighbor"
+        },
+        "method": "GET",
+        "path": "/api/v1/source-devices/mac/evidence?ip=192.0.2.2",
+        "role": "admin"
+      },
+      "response": {
+        "body": {
+          "data": {
+            "evidence": null,
+            "instance_id": "00000000-0000-4000-8000-000000000001",
+            "status": "query_before_neighbor"
+          },
+          "meta": {
+            "api_version": "1",
+            "request_id": "contract-source_mac_query_before_neighbor"
+          }
+        },
+        "headers": {
+          "Cache-Control": "no-store",
+          "X-Request-ID": "contract-source_mac_query_before_neighbor"
+        },
+        "status": 200
+      }
+    },
+    {
+      "id": "source_device_pending",
+      "operation_id": "source_device_pending",
+      "provenance": {
+        "inputs": "no retained queries in an instance with recording disabled",
+        "response": "real_flask_handler",
+        "scenario": "synthetic_test"
+      },
+      "request": {
+        "headers": {
+          "X-Request-ID": "contract-source_device_pending"
+        },
+        "method": "GET",
+        "path": "/api/v1/source-devices/pending",
+        "role": "admin"
+      },
+      "response": {
+        "body": {
+          "data": {
+            "catalog_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "coverage": "unknown",
+            "end": 1792972800,
+            "history_changed": false,
+            "instance_id": "00000000-0000-4000-8000-000000000001",
+            "items": [],
+            "next_offset": null,
+            "snapshot": 0,
+            "start": 1792969200,
+            "status": {
+              "active": false,
+              "counters": {},
+              "database_bytes": 16384,
+              "enabled": false,
+              "endpoints": [],
+              "limits": {
+                "database_bytes": 32505856,
+                "retention_seconds": 86400,
+                "rows": 100000,
+                "storage_bytes": 67108864
+              },
+              "memory_limits": {
+                "event_queue": 512,
+                "pending_queries": 2048,
+                "response_wait_seconds": 10,
+                "tcp_streams": 128
+              },
+              "phase": "disabled",
+              "queue_depth": 0,
+              "reason": null,
+              "retained_rows": 0,
+              "sampled_at": 1792972800.0,
+              "scope": "service_network_namespace",
+              "session_id": "synthetic-recorder-session",
+              "source": "linux_passive_entry_packets",
+              "timing_scope": "passive_entry_packet_interval"
+            },
+            "total": 0
+          },
+          "meta": {
+            "api_version": "1",
+            "request_id": "contract-source_device_pending"
+          }
+        },
+        "headers": {
+          "Cache-Control": "no-store",
+          "X-Request-ID": "contract-source_device_pending"
+        },
+        "status": 200
       }
     },
     {

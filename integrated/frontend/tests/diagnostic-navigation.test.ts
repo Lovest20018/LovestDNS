@@ -72,3 +72,22 @@ test('time bucket and source drill-down keep the snapshot and exact domain', () 
   assert.equal(observer.snapshot, null);
   assert.equal(observer.exactDomain, '');
 });
+
+test('device drill-down pins membership and drops incomplete device pagination', () => {
+  const id = 'a'.repeat(32), revision = 'b'.repeat(64);
+  const hash = '#/diagnostics?tab=records&device_id=' + id + '&device_revision=' + revision + '&snapshot=77&before=32';
+  const route = parseDiagnosticRoute(hash);
+  assert.deepEqual(Object.fromEntries(queryRecordParams(route)), {
+    limit: '50', device_id: id, device_revision: revision, snapshot: '77', before: '32',
+  });
+  assert.equal(parseDiagnosticRoute('#/diagnostics?device_id=' + id + '&before=32').before, null);
+  assert.equal(parseDiagnosticRoute(hash, '', false).deviceId, undefined);
+  const remembered = '#/diagnostics?tab=records&source=192.0.2.20&before=45';
+  const explicit = parseDiagnosticRoute('#/diagnostics?tab=query&device_id=' + id, remembered);
+  assert.equal(explicit.deviceId, id);
+  assert.equal(explicit.source, '');
+  assert.equal(explicit.before, null);
+  const exact = parseDiagnosticRoute(diagnosticHash({ ...route, source: '192.0.2.20' }));
+  assert.equal(exact.deviceId, undefined);
+  assert.equal(exact.source, '192.0.2.20');
+});

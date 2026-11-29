@@ -4,6 +4,8 @@ export interface DiagnosticRoute {
   deviceHelp?: boolean;
   manage?: boolean;
   source: string;
+  deviceId?: string;
+  deviceRevision?: string;
   filterDomain: string;
   exactDomain: string;
   qtype: string;
@@ -30,7 +32,10 @@ export function parseDiagnosticRoute(hash: string, remembered = '', canRecord = 
   // Explicit record-list links remain self-contained and override remembered state.
   if (search && (requested === 'query' || requested === 'compare' || (!requested && params.has('domain')))) {
     const previous = new URLSearchParams(remembered.split('?')[1] ?? '');
-    for (const key of ['source', 'filter_domain', 'exact', 'qtype', 'response', 'decision', 'start', 'end', 'snapshot', 'before', 'auto']) {
+    const sourceSelected = params.has('source') || params.has('device_id');
+    for (const key of ['source', 'device_id', 'device_revision', 'filter_domain', 'exact', 'qtype', 'response', 'decision',
+      'start', 'end', 'snapshot', 'before', 'auto']) {
+      if (sourceSelected && ['source', 'device_id', 'device_revision', 'before'].includes(key)) continue;
       if (!params.has(key) && previous.has(key)) params.set(key, previous.get(key)!);
     }
   }
@@ -45,10 +50,16 @@ export function parseDiagnosticRoute(hash: string, remembered = '', canRecord = 
   const window = start !== null && end !== null && end > start && end - start <= 86400 && end <= 253402300800;
   const response = params.get('response') ?? '';
   const decision = params.get('decision') ?? '';
+  const source = canRecord ? (params.get('source') ?? '').slice(0, 45) : '';
+  const deviceId = params.get('device_id') ?? '';
+  const deviceRevision = params.get('device_revision') ?? '';
+  const byDevice = canRecord && !source && /^[a-f0-9]{32}$/.test(deviceId);
+  const binding = /^[a-f0-9]{64}$/.test(deviceRevision) ? deviceRevision : '';
+  const snapshot = canRecord ? unsigned(params.get('snapshot')) : null;
   return {
     tab, ...(tab === 'query' && (requested === 'device' || params.get('help') === 'device') ? { deviceHelp: true } : {}),
     ...(tab === 'records' && params.get('manage') === '1' ? { manage: true } : {}),
-    source: canRecord ? (params.get('source') ?? '').slice(0, 45) : '',
+    source, ...(byDevice ? { deviceId, ...(binding ? { deviceRevision: binding } : {}) } : {}),
     filterDomain: canRecord ? (params.get('filter_domain') ?? '').slice(0, 253) : '',
     exactDomain: canRecord ? (params.get('exact') ?? '').slice(0, 1021) : '',
     qtype: canRecord && /^[1-9]\d*$/.test(qtype) && Number(qtype) <= 65535 ? qtype : '',
@@ -56,8 +67,8 @@ export function parseDiagnosticRoute(hash: string, remembered = '', canRecord = 
     decision: canRecord && ['block', 'allow', 'pass'].includes(decision) ? decision : '',
     start: canRecord && window ? start : null,
     end: canRecord && window ? end : null,
-    snapshot: canRecord ? unsigned(params.get('snapshot')) : null,
-    before: canRecord ? before : null, automatic: canRecord && params.get('auto') === '1',
+    snapshot, before: canRecord && (!byDevice || (binding && snapshot !== null)) ? before : null,
+    automatic: canRecord && params.get('auto') === '1',
     domain: (params.get('domain') ?? 'www.baidu.com').slice(0, 253),
     record: (params.get('record') ?? 'A').toUpperCase(),
   };
@@ -81,6 +92,10 @@ export function diagnosticHash(route: DiagnosticRoute): string {
 export function queryRecordParams(route: DiagnosticRoute): URLSearchParams {
   const params = new URLSearchParams({ limit: '50' });
   if (route.source) params.set('source', route.source);
+  else if (route.deviceId) {
+    params.set('device_id', route.deviceId);
+    if (route.deviceRevision) params.set('device_revision', route.deviceRevision);
+  }
   if (route.filterDomain) params.set('domain', route.filterDomain);
   if (route.exactDomain) params.set('exact', route.exactDomain);
   if (route.qtype) params.set('qtype', route.qtype);

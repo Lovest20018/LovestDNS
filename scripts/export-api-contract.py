@@ -193,6 +193,46 @@ def collect_samples(server, stack, temp):
                 scenario='administrator reads the temporary instance device mapping')
         capture('source_devices_observer_forbidden', '/source-devices', 'source_devices_list', status=403,
                 scenario='external observer requests device names')
+        capture('source_device_groups', '/source-devices/groups', 'source_device_groups_list', role='admin',
+                scenario='legacy remark is represented as a device in the same instance')
+        capture('source_device_bind', '/source-devices/groups', 'source_device_groups_change', method='POST', role='admin',
+                body={'action': 'bind', 'device_id': uuid.UUID(IDENTITY).hex, 'ip': '2001:db8::2', 'previous_device_id': None},
+                scenario='synthetic native IPv6 address is added to the IPv4 device')
+        capture('source_device_groups_forbidden', '/source-devices/groups', 'source_device_groups_list', status=403,
+                scenario='external observer cannot read source groups or their addresses')
+        with patch.object(server.runtime_client, 'query_records_request', return_value={
+                'available': True, 'links': ['lan0'], 'link_networks': {'lan0': ['192.0.2.0/24', '2001:db8::/64']}}):
+            capture('source_mac_default_off', '/source-devices/mac', 'source_mac_settings_read', role='admin',
+                    scenario='synthetic native LAN interface exists and none are selected')
+            revision = cases[-1]['response']['body']['data']['revision']
+            capture('source_mac_enable', '/source-devices/mac', 'source_mac_settings_write', method='PUT', role='admin',
+                    body={'interfaces': ['lan0'], 'revision': revision}, scenario='administrator trusts the synthetic LAN')
+        mac_evidence = {'scope': 'lan0@020000000001', 'interface': 'lan0', 'mac': '02:00:00:00:00:02',
+                        'state': 'reachable', 'confirmed_age': 1.2, 'last_query': NOW - 2,
+                        'local_admin': True, 'confirmable': True}
+        with patch.object(server.runtime_client, 'query_records_request',
+                          return_value={'status': 'observed', 'evidence': mac_evidence}):
+            capture('source_mac_evidence', '/source-devices/mac/evidence?ip=192.0.2.2', 'source_mac_evidence', role='admin',
+                    scenario='reachable LAN neighbor and a recent query from the same source')
+            capture('source_mac_confirm', '/source-devices/groups', 'source_device_groups_change', method='POST', role='admin',
+                    body={'action': 'confirm_mac', 'device_id': uuid.UUID(IDENTITY).hex, 'ip': '192.0.2.2',
+                          'scope': mac_evidence['scope'], 'mac': mac_evidence['mac']},
+                    scenario='administrator confirms the MAC after the recorder rechecks evidence')
+        with patch.object(server.runtime_client, 'query_records_request',
+                          return_value={'status': 'shared_or_gateway', 'evidence': None}):
+            capture('source_mac_shared', '/source-devices/mac/evidence?ip=192.0.2.2', 'source_mac_evidence', role='admin',
+                    scenario='route or neighbor inventory rules out a shared MAC for device confirmation')
+        with patch.object(server.runtime_client, 'query_records_request',
+                          return_value={'status': 'query_before_neighbor', 'evidence': None}):
+            capture('source_mac_query_before_neighbor', '/source-devices/mac/evidence?ip=192.0.2.2',
+                    'source_mac_evidence', role='admin',
+                    scenario='the latest query predates the current neighbor entry and cannot confirm its MAC')
+        with patch.object(server.runtime_client, 'query_records_request', return_value={
+                'status': query_status, 'start': int(NOW) - 3600, 'end': int(NOW), 'snapshot': 0,
+                'catalog_revision': 'a' * 64, 'total': 0, 'coverage': 'unknown',
+                'history_changed': False, 'items': [], 'next_offset': None}):
+            capture('source_device_pending', '/source-devices/pending', 'source_device_pending', role='admin',
+                    scenario='no retained queries in an instance with recording disabled')
         query_event = {'id': 'synthetic-recorder-session:1', 'sequence': 1, 'observed_at': NOW - 1,
             'response_at': NOW - .999, 'source_ip': '192.0.2.2', 'source_port': 32000,
             'entry_address': '192.0.2.1', 'entry_port': 15453, 'component': 'mosdns', 'transport': 'udp',

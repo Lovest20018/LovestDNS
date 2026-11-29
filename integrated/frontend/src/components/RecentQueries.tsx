@@ -1,7 +1,7 @@
 import { Fragment, memo, useEffect, useRef, useState } from 'react';
 import { Database, RefreshCw } from 'lucide-react';
 import { useSuiteConfig } from '../suiteContext';
-import { suiteFetch, errorText } from '../suiteApi';
+import { ApiError, suiteFetch, errorText } from '../suiteApi';
 import { recentQueries, recordingValid } from '../queryRecords';
 import type { QueryEvent, QueryRecords, QueryRecording } from '../queryRecords';
 import { diagnosticHash, queryRecordParams } from '../diagnosticRoute';
@@ -12,7 +12,7 @@ import { dnsAddress } from '../dnsListeners';
 import { filterLabels } from '../filterApi';
 import { useFilterView } from '../filterContext';
 import { navigationPosition, restoreQueryPosition, useQueryHistory } from '../queryHistory';
-import { useSourceDevices } from '../sourceDevices';
+import { sourceAddressKey, useSourceDevices } from '../sourceDevices';
 import { useMediaQuery } from '../useMediaQuery';
 import { SourceAddress, SourceDeviceEditor } from './SourceDevices';
 import './RecentQueries.css';
@@ -32,9 +32,10 @@ const RESPONSES = [['NOERROR', 'NOERROR'], ['NXDOMAIN', 'NXDOMAIN'], ['SERVFAIL'
 function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute; navigate: Navigate }) {
   const { caps, paused } = useSuiteConfig();
   const compact = useMediaQuery('(max-width: 700px)');
-  const { devices } = useSourceDevices();
-  const memory = useQueryHistory<{ expanded: string; snapshot?: number }>('queryRecords', { expanded: '' });
-  const route = { ...inputRoute, snapshot: inputRoute.snapshot ?? memory.restoration?.payload.snapshot ?? null };
+  const { owners, groups, reload: reloadDevices } = useSourceDevices();
+  const memory = useQueryHistory<{ expanded: string; snapshot?: number; deviceRevision?: string }>('queryRecords', { expanded: '' });
+  const route = { ...inputRoute, snapshot: inputRoute.snapshot ?? memory.restoration?.payload.snapshot ?? null,
+    deviceRevision: inputRoute.deviceRevision || (inputRoute.deviceId ? memory.restoration?.payload.deviceRevision : undefined) };
   const instanceId = caps?.instance_id ?? '';
   const params = queryRecordParams(route).toString();
   const dataKey = `${instanceId}:${params}`;
@@ -42,6 +43,7 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
   const data = stored?.key === dataKey ? stored.value : null;
   const hasData = !!data;
   const [error, setError] = useState('');
+  const [bindingConflict, setBindingConflict] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -61,8 +63,13 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
         const result = await recentQueries(new URLSearchParams(params), controller.signal);
         if (controller.signal.aborted) return;
         if (result.instance_id !== instanceId) throw new Error('查询记录的实例身份已变化，请刷新服务信息');
-        setStored({ key: dataKey, value: result }); setError('');
-      } catch (e) { if (!controller.signal.aborted) setError(errorText(e)); }
+        setStored({ key: dataKey, value: result }); setError(''); setBindingConflict(false);
+      } catch (e) {
+        if (!controller.signal.aborted) {
+          setError(errorText(e));
+          setBindingConflict(e instanceof ApiError && e.status === 409);
+        }
+      }
       finally { if (!controller.signal.aborted) setBusy(false); }
     }, 0);
     return () => {
@@ -131,7 +138,7 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
   const losses = status ? DROP_KEYS.reduce((total, key) => total + (status.counters[key] ?? 0), 0) : 0;
   const sourceLink = (event: QueryEvent) => <a aria-label={`筛选来源 ${event.source_ip}`}
     data-query-focus={`record-source:${event.id}`} href={diagnosticHash({ ...route, source: event.source_ip, before: null })}>
-    <SourceAddress ip={event.source_ip} name={devices[event.source_ip]} /></a>;
+    <SourceAddress ip={event.source_ip} name={owners[sourceAddressKey(event.source_ip)]?.name} /></a>;
   const open = (event: QueryEvent) => expanded === event.id;
   const toggle = (event: QueryEvent) => {
     setDeviceDraft(null);
@@ -150,6 +157,7 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
     navigate({
       before: null,
       snapshot: discardWindow || route.end === null ? null : route.snapshot,
+      ...(discardWindow ? { deviceRevision: undefined } : {}),
       ...(discardWindow ? { start: null, end: null } : {}),
     });
     if (discardWindow) results.current?.focus();
@@ -161,11 +169,23 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
       <button className="btn btn-secondary btn-sm" disabled={busy} onClick={reload}><RefreshCw size={14} />{busy ? '读取中…' : '刷新记录'}</button>
     </div>}>
     {error && <Notice tone="error">{error}{data && '；下方保留上次结果。'}</Notice>}
+    {error && bindingConflict && route.deviceId && <div className="suite-button-row">
+      <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
+        reloadDevices();
+        memory.dismissRestoration();
+        navigate({ before: null, deviceRevision: undefined, snapshot: route.end === null ? null : route.snapshot }, true);
+      }}>按当前地址重新读取</button>
+      <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
+        memory.dismissRestoration();
+        navigate({ deviceId: undefined, deviceRevision: undefined, before: null });
+      }}>清除设备筛选</button>
+    </div>}
     {data?.history_changed && <Notice tone="warning">此统计窗口的部分记录可能已过期、清空或达到容量上限。<a href="#/">返回解析概览</a></Notice>}
     {missing && <Notice tone="warning">原查询记录可能已按保留规则清理。
       <button type="button" className="btn btn-secondary btn-sm" data-query-focus="records-recent" onClick={() => recent(true)}>返回最近记录</button>
     </Notice>}
-    <QueryFilters route={route} busy={busy} onApply={patch => {
+    <QueryFilters route={route} busy={busy} groups={groups} onApply={patch => {
+      memory.dismissRestoration();
       const next = { ...route, ...patch, before: null };
       if (queryRecordParams(next).toString() === params) reload();
       else navigate({ ...patch, before: null, snapshot: route.end === null ? null : route.snapshot });
@@ -173,10 +193,10 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
     <div className="query-record-toolbar">
       <label>时间范围 <select className="form-select" aria-label="查询时间范围" value={route.end === null ? 'recent' : 'fixed'}
         onChange={e => {
-          if (e.target.value === 'recent') navigate({ start: null, end: null, snapshot: null, before: null });
+          if (e.target.value === 'recent') navigate({ start: null, end: null, snapshot: null, before: null, deviceRevision: undefined });
           else {
             const end = Math.ceil(Date.now() / 1000);
-            navigate({ start: end - Number(e.target.value) * 3600, end, snapshot: null, before: null });
+            navigate({ start: end - Number(e.target.value) * 3600, end, snapshot: null, before: null, deviceRevision: undefined });
           }
         }}>
         <option value="recent">全部保留记录</option><option value="1">最近 1 小时</option><option value="24">最近 24 小时</option>
@@ -190,7 +210,8 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
     </div>
     <div ref={results} tabIndex={-1} aria-label="查询结果" onClickCapture={event => {
       const position = navigationPosition(event);
-      if (position) memory.write({ expanded, snapshot: data?.snapshot }, { ...position, focus: expanded ? `record:${expanded}` : position.focus });
+      if (position) memory.write({ expanded, snapshot: data?.snapshot, deviceRevision: data?.device_revision },
+        { ...position, focus: expanded ? `record:${expanded}` : position.focus });
     }}>
     {!data?.events.length ? <Empty title={busy ? '正在读取查询记录' : '暂无符合条件的记录'}>{status?.enabled ? '确认客户端请求已到达当前入口，或调整筛选条件。' : '开启记录后，新的入口请求会显示在这里。'}</Empty>
       : !compact ? <div className="suite-table-scroll query-record-desktop">
@@ -216,8 +237,8 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
       </li>)}</ul>}
     </div>
     {data && <div className="suite-button-row query-record-pages"><button className="btn btn-secondary btn-sm" disabled={busy || route.before === null && (route.end !== null || route.snapshot === null)} onClick={() => recent()}>返回最近</button><button className="btn btn-secondary btn-sm" disabled={busy || data.next_before === null} onClick={() => {
-      memory.write({ expanded, snapshot: data.snapshot });
-      navigate({ before: data.next_before, snapshot: data.snapshot ?? route.snapshot });
+      memory.write({ expanded, snapshot: data.snapshot, deviceRevision: data.device_revision });
+      navigate({ before: data.next_before, snapshot: data.snapshot ?? route.snapshot, deviceRevision: data.device_revision });
     }}>查看较早记录</button></div>}
     <details className="suite-editor-help" ref={manage}><summary>采集管理{status && ` · ${PHASE[status.phase]}`}</summary>
       {status && <><div className="query-recording-status"><div><strong>{PHASE[status.phase]}</strong><span>{status.retained_rows.toLocaleString()} 条 · 数据库 {(status.database_bytes / 1048576).toFixed(1)} MiB</span></div><div className="suite-button-row"><button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void change()}>{status.enabled ? '关闭记录' : '开启记录'}</button><button className="btn btn-danger btn-sm" disabled={busy || !status.retained_rows} onClick={() => setConfirmClear(true)}>清空记录</button></div></div>
@@ -239,11 +260,12 @@ type DeviceEditor = { draft: string | null; setDraft: (name: string | null) => v
 export function QueryDetails({ event, route, deviceEditor }: { event: QueryEvent; route: DiagnosticRoute; deviceEditor?: DeviceEditor }) {
   const { caps } = useSuiteConfig();
   const { apply, task } = useFilterView();
-  const { devices, allowed } = useSourceDevices();
+  const { owners, allowed } = useSourceDevices();
   const [localDraft, setLocalDraft] = useState<string | null>(null);
   const draft = deviceEditor ? deviceEditor.draft : localDraft;
   const setDraft = deviceEditor?.setDraft ?? setLocalDraft;
-  const deviceName = devices[event.source_ip];
+  const device = owners[sourceAddressKey(event.source_ip)];
+  const deviceName = device?.name;
   const verdict = event.filter;
   const [notice, setNotice] = useState('');
   const [error, setError] = useState(false);
@@ -278,9 +300,11 @@ export function QueryDetails({ event, route, deviceEditor }: { event: QueryEvent
         {verdict.source && <span title={verdict.source_id}>来自 {verdict.source}</span>}</div>}
     </div>
     <div className="query-detail-device">
-      <span>设备来源</span>
+      <span>{deviceName ? '设备来源 · 当前备注' : '设备来源'}</span>
       <a href={diagnosticHash({ ...route, source: event.source_ip, before: null })}>
         <SourceAddress ip={event.source_ip} name={deviceName} /></a>
+      {device && <a href={diagnosticHash({ ...route, source: '', deviceId: device.device_id,
+        deviceRevision: device.binding_revision, before: null })}>筛选此设备</a>}
       <span>端口 {event.source_port}</span>
       {allowed && <button type="button" className="btn btn-secondary btn-sm" aria-expanded={draft !== null}
         onClick={() => setDraft(draft === null ? deviceName ?? '' : null)}>{deviceName ? '编辑备注' : '添加备注'}</button>}
@@ -314,22 +338,25 @@ export function QueryDetails({ event, route, deviceEditor }: { event: QueryEvent
   </div>;
 }
 
-function QueryFilters({ route, busy, onApply }: { route: DiagnosticRoute; busy: boolean; onApply: (patch: Partial<DiagnosticRoute>) => void }) {
+function QueryFilters({ route, busy, groups, onApply }: { route: DiagnosticRoute; busy: boolean;
+  groups: ReturnType<typeof useSourceDevices>['groups']; onApply: (patch: Partial<DiagnosticRoute>) => void }) {
   const [source, setSource] = useState(route.source);
+  const [deviceId, setDeviceId] = useState(route.deviceId ?? '');
   const [domain, setDomain] = useState(route.filterDomain);
   const [qtype, setQtype] = useState(route.qtype);
   const [response, setResponse] = useState(route.response);
   const [shown, setShown] = useState(false);
-  const active = [route.source, route.filterDomain, route.qtype, route.response].filter(Boolean).length;
-  const signature = JSON.stringify([route.source, route.filterDomain, route.qtype, route.response]);
+  const active = [route.source, route.deviceId, route.filterDomain, route.qtype, route.response].filter(Boolean).length;
+  const signature = JSON.stringify([route.source, route.deviceId, route.filterDomain, route.qtype, route.response]);
   const [previous, setPrevious] = useState(signature);
   if (signature !== previous) {
     setPrevious(signature);
-    setSource(route.source); setDomain(route.filterDomain); setQtype(route.qtype); setResponse(route.response);
+    setSource(route.source); setDeviceId(route.deviceId ?? '');
+    setDomain(route.filterDomain); setQtype(route.qtype); setResponse(route.response);
   }
   const clear = () => {
-    setSource(''); setDomain(''); setQtype(''); setResponse('');
-    onApply({ source: '', filterDomain: '', exactDomain: '', qtype: '', response: '', decision: '' });
+    setSource(''); setDeviceId(''); setDomain(''); setQtype(''); setResponse('');
+    onApply({ source: '', deviceId: undefined, deviceRevision: undefined, filterDomain: '', exactDomain: '', qtype: '', response: '', decision: '' });
   };
   return <>
     <div className="query-filter-mobile suite-button-row">
@@ -338,8 +365,21 @@ function QueryFilters({ route, busy, onApply }: { route: DiagnosticRoute; busy: 
       {(active > 0 || route.exactDomain || route.decision) && <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={clear}>清除筛选</button>}
     </div>
     <form id="query-record-filters" className="query-record-filters" data-mobile-open={shown}
-      onSubmit={e => { e.preventDefault(); onApply({ source: source.trim(), filterDomain: domain.trim(), qtype, response }); }}>
-    <label>来源 IP<input className="form-input" aria-label="筛选来源 IP" maxLength={45} value={source} onChange={e => setSource(e.target.value)} placeholder="完整 IPv4 / IPv6" /></label>
+      onSubmit={e => {
+        e.preventDefault();
+        onApply({ source: source.trim(), deviceId: deviceId || undefined,
+          deviceRevision: deviceId && deviceId === route.deviceId ? route.deviceRevision : undefined,
+          filterDomain: domain.trim(), qtype, response });
+      }}>
+    {(groups.length > 0 || deviceId) && <label>设备<select className="form-select" aria-label="筛选来源设备" value={deviceId}
+      onChange={e => { setDeviceId(e.target.value); if (e.target.value) setSource(''); }}>
+      <option value="">全部设备</option>
+      {deviceId && !groups.some(device => device.device_id === deviceId) && <option value={deviceId}>所选设备</option>}
+      {groups.map(device => <option key={device.device_id} value={device.device_id}>{device.name}
+        {device.addresses[0] ? ' · ' + device.addresses[0] : ''}</option>)}
+    </select></label>}
+    <label>来源 IP<input className="form-input" aria-label="筛选来源 IP" maxLength={45} value={source}
+      onChange={e => { setSource(e.target.value); if (e.target.value) setDeviceId(''); }} placeholder="完整 IPv4 / IPv6" /></label>
     <label>域名包含<input className="form-input" maxLength={253} aria-label="筛选查询域名" value={domain} onChange={e => setDomain(e.target.value)} placeholder="example.com" /></label>
     <label>类型<select className="form-select" aria-label="筛选查询类型" value={qtype} onChange={e => setQtype(e.target.value)}><option value="">全部</option>{FILTER_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}{qtype && !FILTER_TYPES.some(([value]) => value === qtype) && <option value={qtype}>类型 {qtype}</option>}</select></label>
     <label>响应<select className="form-select" aria-label="筛选响应" value={response} onChange={e => setResponse(e.target.value)}><option value="">全部</option>

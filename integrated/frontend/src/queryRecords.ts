@@ -23,18 +23,23 @@ export interface QueryRecords {
   instance_id: string; status: QueryRecording; events: QueryEvent[]; next_before: number | null;
   history_changed?: boolean;
   snapshot?: number;
+  device_revision?: string;
 }
 export interface QueryBucket { start: number; end: number; count: number; coverage: 'complete' | 'partial' | 'unknown' }
 export interface QueryRank { value: string; count: number }
+export interface QueryDeviceRank extends QueryRank { device_id?: string; name?: string; binding_revision?: string }
 export interface QuerySummary {
   instance_id: string; status: QueryRecording; start: number; end: number; snapshot: number;
   total: number; source_count: number; latency_samples: number; latency_scopes: Record<string, number>; p95_ms: number | null;
   buckets: QueryBucket[]; domains: QueryRank[]; sources: QueryRank[];
   evaluated: number; blocked: number; blocked_sources: QueryRank[];
+  device_sources?: QueryDeviceRank[]; blocked_device_sources?: QueryDeviceRank[];
+  catalog_revision?: string;
 }
 
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const number = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+const revision = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 export function recordingValid(value: unknown): value is QueryRecording {
   return object(value) && typeof value.enabled === 'boolean' && typeof value.active === 'boolean'
     && ['disabled', 'starting', 'recording', 'unavailable'].includes(String(value.phase))
@@ -47,6 +52,7 @@ export async function recentQueries(params: URLSearchParams, signal: AbortSignal
   const value = await suiteFetch<QueryRecords>(`/api/v1/query-records?${params}`, { signal });
   if (typeof value.instance_id !== 'string' || !recordingValid(value.status) || !Array.isArray(value.events) || value.events.length > 100
     || !(value.next_before === null || number(value.next_before))
+    || (params.has('device_id') && !revision(value.device_revision))
     || !value.events.every(e => object(e) && typeof e.id === 'string' && number(e.sequence) && number(e.observed_at)
       && typeof e.domain === 'string' && typeof e.source_ip === 'string' && typeof e.entry_address === 'string'
       && number(e.entry_port) && typeof e.record_type === 'string' && ['udp', 'tcp'].includes(String(e.transport))
@@ -61,9 +67,13 @@ export async function recentQueries(params: URLSearchParams, signal: AbortSignal
 }
 
 export async function querySummary(hours: 1 | 24, signal: AbortSignal): Promise<QuerySummary> {
-  const value = await suiteFetch<QuerySummary>('/api/v1/query-records/summary?hours=' + hours, { signal });
+  const value = await suiteFetch<QuerySummary>('/api/v1/query-records/summary?hours=' + hours + '&group=devices', { signal });
   const validRank = (items: unknown) => Array.isArray(items) && items.length <= 10
     && items.every(item => object(item) && typeof item.value === 'string' && number(item.count));
+  const validDeviceRank = (items: QueryDeviceRank[] | undefined) => items === undefined
+    || (validRank(items) && items.every(item => item.device_id === undefined
+      || (/^[a-f0-9]{32}$/.test(item.device_id) && item.value === item.device_id && typeof item.name === 'string'
+        && revision(item.binding_revision))));
   if (!object(value) || typeof value.instance_id !== 'string' || !recordingValid(value.status)
     || ![value.start, value.end, value.snapshot, value.total, value.source_count, value.latency_samples,
       value.evaluated, value.blocked].every(number)
@@ -72,6 +82,8 @@ export async function querySummary(hours: 1 | 24, signal: AbortSignal): Promise<
     || !Array.isArray(value.buckets) || value.buckets.length !== (hours === 1 ? 12 : 24)
     || !value.buckets.every(b => object(b) && number(b.start) && number(b.end) && number(b.count)
       && ['complete', 'partial', 'unknown'].includes(String(b.coverage)))
-    || ![value.domains, value.sources, value.blocked_sources].every(validRank)) throw new Error('解析概览响应格式无效');
+    || ![value.domains, value.sources, value.blocked_sources].every(validRank)
+    || (value.catalog_revision !== undefined && !revision(value.catalog_revision))
+    || ![value.device_sources, value.blocked_device_sources].every(validDeviceRank)) throw new Error('解析概览响应格式无效');
   return value;
 }

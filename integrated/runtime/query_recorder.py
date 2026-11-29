@@ -17,19 +17,32 @@ from runtime.filter_events import CoreEvents
 from runtime.query_capture import PacketSocket, local_addresses
 from runtime.query_store import MAX_AGE, Store
 from runtime.query_wire import Correlator, MAX_PENDING, MAX_STREAMS, WAIT_SECONDS
+from runtime import source_neighbors
+from runtime.source_devices import (BINDING_REVISION, DEVICE_CHANGED, DEVICE_ID, SourceConflict, address_owners,
+                                    catalog_revision as _catalog_revision, read_catalog, read_devices_and_interfaces,
+                                    read_database, source_ip, trusted_interfaces)
 
 MAX_QUEUE = 512
 MAX_RESPONSE = 512 * 1024
 SUMMARY_CACHE_SECONDS = 3
 SUMMARY_WAIT_SECONDS = 1.5
 SUMMARY_BUSY = '正在计算解析概览'
+PENDING_BUSY = '正在读取待备注来源，请重试'
 SUMMARY_STATE_CHANGED = '查询记录采集状态已改变，请重试'
-RECORD_FILTERS = {'limit', 'before', 'source', 'domain', 'qtype', 'exact', 'response', 'start', 'end', 'snapshot', 'decision'}
+NEIGHBOR_CACHE_SECONDS = 3
+RECORD_FILTERS = {'limit', 'before', 'source', 'domain', 'qtype', 'exact', 'response', 'start', 'end', 'snapshot',
+                  'decision', 'device_id', 'device_revision'}
 RECORD_NUMBERS = {'limit': (1, 100), 'before': (1, 2 ** 53 - 1), 'qtype': (0, 65535),
                   'start': (0, 253402300799), 'end': (1, 253402300800), 'snapshot': (0, 2 ** 53 - 1)}
+OBSERVED_NUMBERS = {'hours': (1, 24), 'limit': (1, 100), 'offset': (0, 100000),
+                    'end': RECORD_NUMBERS['end'], 'snapshot': RECORD_NUMBERS['snapshot']}
 COVERAGE_LOSS = ('kernel_drops', 'queue_drops', 'storage_drops', 'storage_errors', 'pending_evictions',
                  'stream_evictions', 'tcp_gaps', 'tcp_untracked_packets', 'discarded_pending',
                  'discarded_events', 'unparsed_packets', 'invalid_timing', 'capture_errors', 'core_event_drops')
+
+
+class QueryRetry(RuntimeError):
+    """The collector is up and the read can be retried."""
 
 
 def validate_request(value):
@@ -37,17 +50,22 @@ def validate_request(value):
         raise ValueError('请求必须是对象')
     op = value.get('operation')
     allowed = {'status': {'operation'}, 'recent': {'operation', *RECORD_FILTERS},
-               'analytics': {'operation', 'hours'}, 'configure': {'operation', 'enabled'}, 'clear': {'operation'}}
+               'analytics': {'operation', 'hours', 'group'}, 'configure': {'operation', 'enabled'}, 'clear': {'operation'},
+               'observed_sources': {'operation', *OBSERVED_NUMBERS, 'search', 'catalog_revision'},
+               'mac_interfaces': {'operation'}, 'mac_evidence': {'operation', 'ip'}}
     if not isinstance(op, str) or op not in allowed or set(value) - allowed[op]:
         raise ValueError('查询记录请求无效')
     if op == 'configure' and type(value.get('enabled')) is not bool:
         raise ValueError('enabled 必须是布尔值')
-    if op == 'analytics' and (type(value.get('hours')) is not int or value['hours'] not in (1, 24)):
+    if op in ('analytics', 'observed_sources') and (type(value.get('hours')) is not int or value['hours'] not in (1, 24)):
         raise ValueError('统计范围必须是最近 1 小时或 24 小时')
+    if op == 'analytics' and 'group' in value and value['group'] != 'devices':
+        raise ValueError('排行分组无效')
+    numbers = RECORD_NUMBERS if op == 'recent' else OBSERVED_NUMBERS if op == 'observed_sources' else {}
+    for key, (lower, upper) in numbers.items():
+        if key in value and (type(value[key]) is not int or not lower <= value[key] <= upper):
+            raise ValueError(f'{key} 超出范围')
     if op == 'recent':
-        for key, (lower, upper) in RECORD_NUMBERS.items():
-            if key in value and (type(value[key]) is not int or not lower <= value[key] <= upper):
-                raise ValueError(f'{key} 超出范围')
         start, end = value.get('start'), value.get('end')
         if start is not None or end is not None:
             if start is None or end is None or not 0 < end - start <= MAX_AGE:
@@ -56,6 +74,15 @@ def validate_request(value):
             if not isinstance(value['source'], str) or '%' in value['source']:
                 raise ValueError('来源必须是完整 IP 地址')
             value['source'] = str(ipaddress.ip_address(value['source']))
+        if 'device_id' in value:
+            if ('source' in value or not isinstance(value['device_id'], str)
+                    or not DEVICE_ID.fullmatch(value['device_id'])):
+                raise ValueError('请选择一个设备或一个来源 IP')
+            if 'before' in value and not {'snapshot', 'device_revision'} <= value.keys():
+                raise ValueError('继续按设备翻页需要原查询快照和地址绑定版本')
+        if 'device_revision' in value and ('device_id' not in value or not isinstance(value['device_revision'], str)
+                                           or not BINDING_REVISION.fullmatch(value['device_revision'])):
+            raise ValueError('设备绑定版本无效')
         for key, size in (('domain', 253), ('exact', 1021)):
             if key in value and (not isinstance(value[key], str) or len(value[key]) > size or any(ord(c) < 32 for c in value[key])):
                 raise ValueError(f'域名筛选最多 {size} 个字符')
@@ -66,6 +93,18 @@ def validate_request(value):
             raise ValueError('响应筛选无效')
         if 'decision' in value and value['decision'] not in ('block', 'allow', 'pass'):
             raise ValueError('过滤判定筛选无效')
+    if op == 'observed_sources':
+        fields = {'end', 'snapshot', 'catalog_revision'}
+        search = value.get('search', '')
+        if not isinstance(search, str) or len(search) > 45 or any(ord(char) < 32 for char in search):
+            raise ValueError('来源地址搜索无效')
+        if (fields & value.keys() or value.get('offset')) and not fields <= value.keys():
+            raise ValueError('待备注来源分页需要原统计时间、记录快照和绑定版本')
+        if 'catalog_revision' in value and (not isinstance(value['catalog_revision'], str)
+                                              or not BINDING_REVISION.fullmatch(value['catalog_revision'])):
+            raise ValueError('来源地址绑定版本无效')
+    if op == 'mac_evidence':
+        value['ip'] = source_ip(value.get('ip'))
     return value
 
 
@@ -131,8 +170,11 @@ class Recorder:
         self.core_events = CoreEvents(self)
         self.core_active = False
         self.summary_slot = threading.BoundedSemaphore(1)
+        self.pending_slot = threading.BoundedSemaphore(1)
         self.summary_cache = {}
         self.summary_flights = {}
+        self.neighbor_lock = threading.Lock()
+        self.neighbor_cache = None
 
     def configure(self, enabled):
         # Complete any admitted write before acknowledging the new capture state.
@@ -191,45 +233,154 @@ class Recorder:
                     with self.lock:
                         self.clearing = False
         elif op == 'recent':
+            device_id = request.pop('device_id', None)
+            if device_id is not None:
+                revision = request.pop('device_revision', None)
+                device = next((item for item in read_catalog(self.state) if item['device_id'] == device_id), None)
+                if not device or (revision is not None and revision != device['binding_revision']):
+                    raise SourceConflict(DEVICE_CHANGED)
+                return {'status': self.status(), 'device_revision': device['binding_revision'],
+                        **self.store.recent(**request, addresses=device['addresses'])}
             return {'status': self.status(), **self.store.recent(**request)}
         elif op == 'analytics':
-            return self.analytics(request['hours'])
+            return self.analytics(request['hours'], grouped=request.get('group') == 'devices')
+        elif op == 'observed_sources':
+            return self.observed_sources(**request)
+        elif op == 'mac_interfaces':
+            return self.mac_interfaces()
+        elif op == 'mac_evidence':
+            return self.mac_evidence(request['ip'])
         return self.status()
 
-    def analytics(self, hours):
+    def observed_sources(self, hours, limit=25, offset=0, search='', *, end=None, snapshot=None, catalog_revision=None):
+        with self.lock:
+            generation = self.generation
+            if self.clearing:
+                raise QueryRetry(SUMMARY_STATE_CHANGED)
+        devices, interfaces = read_devices_and_interfaces(self.state)
+        revision = _catalog_revision(devices)
+        if catalog_revision is not None and catalog_revision != revision:
+            raise SourceConflict('来源地址归属已变更，请从待备注列表第一页重新读取')
+        if not self.pending_slot.acquire(timeout=.25):
+            raise QueryRetry(PENDING_BUSY)
+        try:
+            page = self.store.observed_sources(hours, limit, offset, search.casefold(), address_owners(devices),
+                                               end=end, snapshot=snapshot)
+        finally:
+            self.pending_slot.release()
+        if interfaces and self.enabled and source_neighbors.supported():
+            self.mac_hints(page['items'], devices, interfaces)
+        with self.lock:
+            if self.generation != generation:
+                raise QueryRetry(SUMMARY_STATE_CHANGED)
+            return {'status': self.status(), 'catalog_revision': revision, **page}
+
+    @staticmethod
+    def mac_interfaces():
+        if source_neighbors.supported():
+            try:
+                networks = source_neighbors.interface_networks()
+                return {'available': True, 'links': list(networks), 'link_networks': networks}
+            except (OSError, ValueError):
+                pass
+        return {'available': False, 'links': [], 'link_networks': {}}
+
+    def mac_inventory(self, interfaces, *, fresh=False):
+        key = tuple(interfaces)
+        if not self.neighbor_lock.acquire(timeout=.2):
+            return None
+        try:
+            cached = self.neighbor_cache
+            if not fresh and cached and cached[0] == key and time.monotonic() - cached[1].sampled < NEIGHBOR_CACHE_SECONDS:
+                return cached[1]
+            inventory = source_neighbors.sample(key)
+            self.neighbor_cache = key, inventory
+            return inventory
+        except (OSError, ValueError):
+            return None
+        finally:
+            self.neighbor_lock.release()
+
+    def mac_evidence(self, ip):
+        with self.lock:
+            generation = self.generation
+            enabled = self.enabled and not self.clearing
+        if not enabled:
+            return {'status': 'recording_off', 'evidence': None}
+        if not source_neighbors.supported():
+            return {'status': 'unavailable', 'evidence': None}
+        with read_database(self.state) as db:
+            interfaces = trusted_interfaces(db) if db is not None else []
+        if not interfaces:
+            return {'status': 'no_interfaces', 'evidence': None}
+        if not source_neighbors.usable_ip(ipaddress.ip_address(ip)):
+            return {'status': 'no_evidence', 'evidence': None}
+        observed = self.store.last_source(ip, time.time(), source_neighbors.QUERY_MAX_AGE)
+        if observed is None:
+            return {'status': 'no_recent_query', 'evidence': None}
+        inventory = self.mac_inventory(interfaces, fresh=True)
+        if inventory is None:
+            return {'status': 'unavailable', 'evidence': None}
+        with self.lock:
+            if self.generation != generation:
+                raise QueryRetry(SUMMARY_STATE_CHANGED)
+        status, evidence = inventory.lookup(ip, observed)
+        return {'status': status, 'evidence': {**evidence, 'last_query': observed} if evidence is not None else None}
+
+    def mac_hints(self, items, devices, interfaces):
+        now = time.time()
+        recent = [item for item in items if 0 <= now - item['last_seen'] <= source_neighbors.QUERY_MAX_AGE]
+        confirmed = {(item['scope'], item['mac']): (device['device_id'], device['name'])
+                     for device in devices for item in device['macs']}
+        if not recent or not confirmed:
+            return
+        inventory = self.mac_inventory(interfaces)
+        if inventory is None:
+            return
+        for item in recent:
+            _, evidence = inventory.lookup(item['ip'], item['last_seen'])
+            if evidence and (owner := confirmed.get((evidence['scope'], evidence['mac']))):
+                item['mac_hint'] = {**evidence, 'last_query': item['last_seen'], 'device_id': owner[0], 'name': owner[1]}
+
+    def analytics(self, hours, *, grouped=False):
+        devices = read_catalog(self.state) if grouped else None
+        revision = _catalog_revision(devices) if grouped else None
+        cache_key = (hours, 'devices') if grouped else hours
         with self.lock:
             if self.clearing:
-                raise RuntimeError(SUMMARY_STATE_CHANGED)
+                raise QueryRetry(SUMMARY_STATE_CHANGED)
             generation = self.generation
-            cached = self.summary_cache.get(hours)
-            if cached and time.monotonic() - cached[0] < SUMMARY_CACHE_SECONDS:
+            cached = self.summary_cache.get(cache_key)
+            if cached and revision == cached[2] and time.monotonic() - cached[0] < SUMMARY_CACHE_SECONDS:
                 return {'status': self.status(), **cached[1]}
-            key = (generation, hours)
+            key = (generation, cache_key, revision) if grouped else (generation, hours)
             flight = self.summary_flights.get(key)
             leader = flight is None
             if leader:
                 if not self.summary_slot.acquire(blocking=False):
-                    raise RuntimeError(SUMMARY_BUSY)
+                    raise QueryRetry(SUMMARY_BUSY)
                 flight = self.summary_flights[key] = SummaryFlight()
 
         if leader:
             try:
-                flight.result = self.store.analytics(hours)
+                flight.result = self.store.analytics(hours, devices=devices) if grouped else self.store.analytics(hours)
+                if grouped:
+                    flight.result['catalog_revision'] = revision
             except BaseException as exc:
                 flight.error = exc
             finally:
                 with self.lock:
                     if flight.error is None and self.generation == generation:
-                        self.summary_cache[hours] = (time.monotonic(), flight.result)
+                        self.summary_cache[cache_key] = (time.monotonic(), flight.result, revision)
                     del self.summary_flights[key]
                     self.summary_slot.release()
                     flight.done.set()
         elif not flight.done.wait(SUMMARY_WAIT_SECONDS):
-            raise RuntimeError(SUMMARY_BUSY)
+            raise QueryRetry(SUMMARY_BUSY)
 
         with self.lock:
             if self.generation != generation:
-                raise RuntimeError(SUMMARY_STATE_CHANGED)
+                raise QueryRetry(SUMMARY_STATE_CHANGED)
             if flight.error is not None:
                 raise flight.error
             return {'status': self.status(), **flight.result}
@@ -411,6 +562,10 @@ def main():
                     raise ValueError('请求过大')
                 result = recorder.request(json.loads(raw))
                 response = {'ok': True, 'result': result}
+            except SourceConflict as exc:
+                response = {'ok': False, 'code': 'source_device_conflict', 'error': str(exc)}
+            except QueryRetry as exc:
+                response = {'ok': False, 'code': 'query_retry', 'error': str(exc)}
             except (ValueError, TypeError, OSError, sqlite3.Error, RuntimeError):
                 response = {'ok': False, 'error': '查询记录服务暂不可用或请求无效'}
             payload = json.dumps(response, allow_nan=False).encode() + b'\n'

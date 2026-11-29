@@ -2,45 +2,12 @@
 import ctypes
 import socket
 import struct
-import ipaddress
+from runtime.rtnetlink import local_address_rows
 
 
 def local_addresses():
     """Read address inventory in this network namespace through rtnetlink."""
-    result, total = set(), 0
-    with socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 0) as sock:
-        sock.settimeout(.5)
-        sock.bind((0, 0))
-        sock.send(struct.pack('IHHII', 24, 22, 0x301, 1, 0) + bytes(8))
-        while True:
-            data = sock.recv(65536)
-            total += len(data)
-            if total > 256 * 1024:
-                raise ValueError('address_inventory_limit')
-            offset = 0
-            while offset + 16 <= len(data):
-                length, kind, _, seq, _ = struct.unpack_from('IHHII', data, offset)
-                if length < 16 or offset + length > len(data) or seq != 1:
-                    raise ValueError('invalid_address_inventory')
-                if kind == 3:
-                    return result
-                if kind == 2:
-                    raise OSError('address_inventory_failed')
-                if kind == 20 and length >= 24:
-                    family = data[offset + 16]
-                    attr = offset + 24
-                    addresses = {}
-                    while attr + 4 <= offset + length:
-                        size, tag = struct.unpack_from('HH', data, attr)
-                        if size < 4 or attr + size > offset + length:
-                            raise ValueError('invalid_address_attribute')
-                        raw = data[attr + 4:attr + size]
-                        if tag in (1, 2) and (family, len(raw)) in {(2, 4), (10, 16)}:
-                            addresses[tag] = str(ipaddress.ip_address(raw))
-                        attr += (size + 3) & ~3
-                    if addresses:
-                        result.add(addresses.get(2, addresses.get(1)))
-                offset += (length + 3) & ~3
+    return {str(ip) for _, ip, _ in local_address_rows()}
 
 
 def filter_program(ports):

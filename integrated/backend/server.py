@@ -1,11 +1,10 @@
 """Integrated-only API overlay. The frozen standalone backend is imported unchanged."""
 import json
-import ipaddress
 import os
 import re
 from pathlib import Path
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
 
 from flask import jsonify, request, g
 from werkzeug.exceptions import Conflict, ServiceUnavailable
@@ -18,13 +17,14 @@ from runtime.locking import MaintenanceBusy, maintenance_lock
 from runtime.maintenance import atomic_file
 from runtime.tasks import validate_submission
 from runtime.admission import CapacityBusy, slots
+from runtime import source_devices
 from installation import read_object, recorded, installation_summary, provenance_summary
 from state_database import create_database_inode, database_inode
 
 app = base.app
 if os.environ.get("SUITE_DIST_DIR"):
     app.static_folder = os.environ["SUITE_DIST_DIR"]
-VERSION = "0.2.3"
+VERSION = "0.2.4"
 STATE_DIR = Path(os.environ.get("SUITE_STATE_DIR", "/var/lib/paopaodns-suite"))
 RUN_DIR = Path(os.environ.get("SUITE_RUN_DIR", "/run/paopaodns-suite"))
 history = History(STATE_DIR)
@@ -277,14 +277,24 @@ def capabilities():
 
 
 def _query_records(payload):
+    from runtime.query_recorder import QueryRetry, validate_request
     try:
-        value = runtime_client.query_records_request(payload)
-        if payload['operation'] in ('recent', 'analytics'):
+        normalized = validate_request(dict(payload))
+        operation = normalized['operation']
+        if (operation in ('observed_sources', 'mac_evidence') or normalized.get('group') == 'devices'
+                or normalized.get('device_id')):
+            _ensure_source_devices()
+        value = runtime_client.query_records_request(normalized)
+        if operation in ('recent', 'analytics', 'observed_sources', 'mac_evidence'):
             from api_v1 import instance_identity
             value = {**value, 'instance_id': instance_identity(STATE_DIR)}
         return jsonify(value)
+    except source_devices.SourceConflict as exc:
+        return jsonify({'error': str(exc)}), 409
     except ValueError as exc:
         return jsonify({'error': str(exc)}), 400
+    except QueryRetry as exc:
+        return jsonify({'error': str(exc)}), 503, {'Retry-After': '1'}
     except RuntimeError as exc:
         return jsonify({'error': str(exc)}), 503
 
@@ -310,20 +320,28 @@ def query_records_recent():
 
 
 def query_records_summary():
-    return _query_records_params('analytics', {'hours'}, {'hours'}, hours=1)
+    return _query_records_params('analytics', {'hours', 'group'}, {'hours'}, hours=1)
 
 
 _source_device_inodes = {}
 
 
-def _source_devices(ip=None, name=None):
-    from api_v1 import instance_identity
+def _ensure_source_devices():
+    path = STATE_DIR.resolve() / source_devices.DATABASE
+    if path.is_symlink():
+        raise sqlite3.DatabaseError('Source devices database must not be a symlink')
+    inode = database_inode(path)
+    if inode is None or _source_device_inodes.get(path) != inode:
+        with _source_device_db():
+            pass
 
+
+@contextmanager
+def _source_device_db(write=False):
     root = STATE_DIR.resolve()
-    path = root / 'source-devices.sqlite'
+    path = root / source_devices.DATABASE
     if path.is_symlink():
         raise ValueError('Source devices database must not be a symlink')
-    instance = instance_identity(root)
     inode = database_inode(path)
     if inode is None:
         _source_device_inodes.pop(path, None)
@@ -331,16 +349,28 @@ def _source_devices(ip=None, name=None):
     with closing(sqlite3.connect(path, timeout=5)) as db, db:
         if inode is None or _source_device_inodes.get(path) != inode:
             path.chmod(0o600)
-            db.execute('CREATE TABLE IF NOT EXISTS devices (ip TEXT PRIMARY KEY, name TEXT NOT NULL)')
+            if not db.in_transaction:
+                db.execute('BEGIN IMMEDIATE')
+            source_devices.migrate(db)
             db.commit()
             if inode is not None and database_inode(path) == inode:
                 _source_device_inodes[path] = inode
-        if ip is not None:
-            if name:
-                db.execute('INSERT INTO devices VALUES (?, ?) ON CONFLICT(ip) DO UPDATE SET name=excluded.name', (ip, name))
-            else:
-                db.execute('DELETE FROM devices WHERE ip=?', (ip,))
-        return jsonify({'instance_id': instance, 'devices': dict(db.execute('SELECT ip, name FROM devices'))})
+        if write:
+            db.execute('PRAGMA foreign_keys=ON')
+            db.execute('BEGIN IMMEDIATE')
+        yield db
+
+
+def _source_devices(ip=None, name=None):
+    from api_v1 import instance_identity
+    instance = instance_identity(STATE_DIR)
+    try:
+        with _source_device_db(write=ip is not None) as db:
+            if ip is not None:
+                source_devices.legacy_write(db, ip, name)
+            return jsonify({'instance_id': instance, 'devices': dict(db.execute('SELECT ip, name FROM devices'))})
+    except source_devices.SourceConflict as exc:
+        return jsonify({'error': str(exc)}), 409
 
 
 def source_devices_list():
@@ -351,16 +381,79 @@ def source_devices_write():
     body = request.get_json()
     if not isinstance(body, dict) or set(body) != {'ip', 'name'} or not all(isinstance(value, str) for value in body.values()):
         return jsonify({'error': '请输入 IP 地址和备注名称'}), 400
-    ip, name = body['ip'].strip(), body['name'].strip()
     try:
-        if '%' in ip:
-            raise ValueError
-        ip = str(ipaddress.ip_address(ip))
-    except ValueError:
-        return jsonify({'error': '请输入完整的 IPv4 或 IPv6 地址'}), 400
-    if len(name) > 64 or re.search(r'[\x00-\x1f\x7f]', name):
-        return jsonify({'error': '备注名称须在 64 个字符以内，且不能包含控制字符'}), 400
+        ip = body['ip'].strip()
+        source_devices.source_ip(ip, legacy=True)
+        name = source_devices.source_name(body['name'].strip(), empty=True)
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
     return _source_devices(ip, name)
+
+
+def source_device_groups():
+    from api_v1 import instance_identity
+    from runtime.query_recorder import QueryRetry
+    instance = instance_identity(STATE_DIR)
+    try:
+        action = source_devices.validate_action(request.get_json()) if request.method == 'POST' else None
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+    try:
+        with _source_device_db(write=action is not None) as db:
+            if action is not None:
+                if action['action'] in source_devices.MAC_CONFIRMATIONS:
+                    # Recheck after reserving the write so a competing update cannot delay
+                    # the mutation until after the sampled evidence has already changed.
+                    result = runtime_client.query_records_request({'operation': 'mac_evidence', 'ip': action['ip']})
+                    evidence = result.get('evidence')
+                    if (not evidence or not evidence['confirmable']
+                            or (evidence['scope'], evidence['mac']) != (action['scope'], action['mac'])):
+                        raise source_devices.SourceConflict(source_devices.MAC_CHANGED)
+                source_devices.mutate(db, action)
+            elif not db.in_transaction:
+                db.execute('BEGIN')
+            groups = source_devices.catalog(db)
+            return jsonify({'instance_id': instance, 'groups': groups, 'catalog_revision': source_devices.catalog_revision(groups)})
+    except source_devices.SourceConflict as exc:
+        return jsonify({'error': str(exc)}), 409
+    except QueryRetry as exc:
+        return jsonify({'error': str(exc)}), 503, {'Retry-After': '1'}
+    except RuntimeError as exc:
+        return jsonify({'error': str(exc)}), 503
+
+
+def source_device_pending():
+    from runtime.query_recorder import OBSERVED_NUMBERS
+    return _query_records_params('observed_sources', {*OBSERVED_NUMBERS, 'search', 'catalog_revision'}, OBSERVED_NUMBERS,
+                                 hours=1, offset=0, limit=25)
+
+
+def source_mac_settings():
+    from api_v1 import instance_identity
+    instance = instance_identity(STATE_DIR)
+    editing = request.method == 'PUT'
+    try:
+        links, revision = source_devices.validate_mac_settings(request.get_json()) if editing else ([], None)
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+    try:
+        inventory = runtime_client.query_records_request({'operation': 'mac_interfaces'})
+    except RuntimeError:
+        inventory = {'available': False, 'links': [], 'link_networks': {}}
+    try:
+        with _source_device_db(write=editing) as db:
+            if editing:
+                additions = set(links) - set(source_devices.trusted_interfaces(db))
+                if additions and (not inventory['available'] or not additions <= set(inventory['links'])):
+                    raise source_devices.SourceConflict('所选接口当前不可用，请刷新后重新选择')
+                source_devices.save_mac_configuration(db, links, revision)
+            return jsonify({'instance_id': instance, **inventory, **source_devices.mac_configuration(db)})
+    except source_devices.SourceConflict as exc:
+        return jsonify({'error': str(exc)}), 409
+
+
+def source_mac_evidence():
+    return _query_records_params('mac_evidence', {'ip'}, {})
 
 
 def _query_records_params(operation, allowed, numbers, **defaults):

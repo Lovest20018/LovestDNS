@@ -4,10 +4,11 @@ import { useEffect, useState } from 'react';
 import { diagnosticHash, parseDiagnosticRoute } from '../diagnosticRoute';
 import type { DiagnosticRoute } from '../diagnosticRoute';
 import { querySummary } from '../queryRecords';
-import type { QueryRank, QuerySummary } from '../queryRecords';
+import type { QueryDeviceRank, QuerySummary } from '../queryRecords';
 import { errorText } from '../suiteApi';
 import { navigationPosition, restoreQueryPosition, useQueryHistory } from '../queryHistory';
-import { useSourceDevices } from '../sourceDevices';
+import { sourceAddressKey, useSourceDevices } from '../sourceDevices';
+import type { SourceDevice } from '../sourceDevices';
 import { SourceAddress } from './SourceDevices';
 import { Empty, Notice, Section } from './SuiteUI';
 import BlockedQueries from './BlockedQueries';
@@ -18,6 +19,7 @@ const localTime = (seconds: number) => clock.format(seconds * 1000);
 const fullTime = (seconds: number) => new Date(seconds * 1000).toLocaleString('zh-CN');
 
 export default function QueryAnalytics({ instance, paused }: { instance: string; paused: boolean }) {
+  const { owners, catalogRevision, reload: reloadDevices } = useSourceDevices();
   const history = useQueryHistory<{ hours: 1 | 24; summary: QuerySummary | null; expanded: string[] }>(
     'analytics', { hours: 1, summary: null, expanded: [] });
   const [hours, setHours] = useState(history.value.hours);
@@ -28,6 +30,8 @@ export default function QueryAnalytics({ instance, paused }: { instance: string;
   const [restore] = useState(history.entry);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(!data);
+  const [savedRevision] = useState(history.value.summary?.catalog_revision);
+  const keepSnapshot = retained && (!savedRevision || !catalogRevision || savedRevision === catalogRevision);
 
   useEffect(() => {
     if (restore) {
@@ -37,10 +41,12 @@ export default function QueryAnalytics({ instance, paused }: { instance: string;
   }, [restore]);
 
   useEffect(() => {
-    if (retained) return;
     let controller: AbortController | undefined;
     let disposed = false;
     async function load() {
+      // Back navigation restores the query window. Refresh the directory so an
+      // external edit can invalidate that saved snapshot.
+      if (keepSnapshot) { reloadDevices(); return; }
       if (controller) return;
       const request = new AbortController();
       controller = request;
@@ -51,6 +57,7 @@ export default function QueryAnalytics({ instance, paused }: { instance: string;
         if (!disposed) {
           setData(value);
           setError('');
+          if (value.catalog_revision && value.catalog_revision !== catalogRevision) reloadDevices();
         }
       } catch (e) {
         if (!disposed) setError(errorText(e));
@@ -69,7 +76,7 @@ export default function QueryAnalytics({ instance, paused }: { instance: string;
       window.clearInterval(timer);
       controller?.abort();
     };
-  }, [hours, instance, paused, refresh, retained]);
+  }, [hours, instance, paused, refresh, keepSnapshot, catalogRevision, reloadDevices]);
 
   const result = data && data.end - data.start === hours * 3600 ? data : null;
   return <Section title="解析概览" subtitle={result ? fullTime(result.start) + ' – ' + fullTime(result.end) : undefined} icon={Activity} actions={<div className="query-analytics-actions">
@@ -81,24 +88,29 @@ export default function QueryAnalytics({ instance, paused }: { instance: string;
       <option value="1">最近 1 小时</option><option value="24">最近 24 小时</option>
     </select>
     <button type="button" className="btn btn-secondary btn-sm" aria-label="刷新解析概览"
-      onClick={() => { setRetained(false); setRefresh(value => value + 1); }} disabled={loading}><RefreshCw size={14} /></button>
+      onClick={() => { reloadDevices(); setRetained(false); setRefresh(value => value + 1); }} disabled={loading}><RefreshCw size={14} /></button>
   </div>}>
     {error && <Notice tone="error">{error}</Notice>}
     {result ? <div onClickCapture={event => {
       const position = navigationPosition(event);
       if (position) history.write({ hours, summary: result, expanded }, position);
-    }}><AnalyticsContent data={result} expanded={expanded} toggle={title => {
+    }}><AnalyticsContent data={result} owners={owners} matchesCatalog={!result.catalog_revision || !catalogRevision
+      || result.catalog_revision === catalogRevision} expanded={expanded} toggle={title => {
       const next = expanded.includes(title) ? expanded.filter(value => value !== title) : [...expanded, title];
       setExpanded(next); history.write({ hours, summary: null, expanded: next });
     }} /></div> : !error && <Empty title="正在读取解析概览" />}
   </Section>;
 }
 
-function AnalyticsContent({ data, expanded, toggle }: { data: QuerySummary; expanded: string[]; toggle: (title: string) => void }) {
-  const { devices } = useSourceDevices();
+function AnalyticsContent({ data, owners, matchesCatalog, expanded, toggle }: { data: QuerySummary;
+  owners: Record<string, SourceDevice>; matchesCatalog: boolean; expanded: string[]; toggle: (title: string) => void }) {
   const base = parseDiagnosticRoute('#/diagnostics?tab=records');
   const link = (patch: Partial<DiagnosticRoute> = {}) =>
     diagnosticHash({ ...base, start: data.start, end: data.end, snapshot: data.snapshot, ...patch });
+  const sourceTarget = (item: QueryDeviceRank): Partial<DiagnosticRoute> => item.device_id
+    ? { deviceId: item.device_id, deviceRevision: item.binding_revision } : { source: item.value };
+  const sourceRanks = (matchesCatalog && data.device_sources) || data.sources;
+  const blockRanks = (matchesCatalog && data.blocked_device_sources) || data.blocked_sources;
   const peak = Math.max(1, ...data.buckets.map(bucket => bucket.count));
   const hasCoverage = data.buckets.some(bucket => bucket.coverage !== 'unknown');
   const knownBuckets = data.buckets.filter(bucket => bucket.coverage === 'complete').length;
@@ -140,25 +152,28 @@ function AnalyticsContent({ data, expanded, toggle }: { data: QuerySummary; expa
       </div>
     </div>
     <div className="query-analytics-ranks">
-      <Ranking title="来源 IP 排行" items={data.sources} devices={devices} expanded={expanded} toggle={toggle} href={value => link({ source: value })} />
-      <Ranking title="热门域名" items={data.domains} expanded={expanded} toggle={toggle} href={value => link({ exactDomain: value })} />
-      {!!data.blocked_sources.length && <Ranking title="拦截来源排行" items={data.blocked_sources}
-        devices={devices} expanded={expanded} toggle={toggle} href={value => link({ source: value, decision: 'block' })} />}
+      <Ranking title={matchesCatalog && data.device_sources ? '来源设备排行' : '来源 IP 排行'} items={sourceRanks}
+        owners={owners} expanded={expanded} toggle={toggle} href={item => link(sourceTarget(item))} />
+      <Ranking title="热门域名" items={data.domains} expanded={expanded} toggle={toggle} href={item => link({ exactDomain: item.value })} />
+      {!!blockRanks.length && <Ranking title="拦截来源排行" items={blockRanks}
+        owners={owners} expanded={expanded} toggle={toggle} href={item => link({ ...sourceTarget(item), decision: 'block' })} />}
     </div>
+    {data.device_sources && <p className="suite-note">{matchesCatalog ? '设备排行按当前 IP 绑定归并。' : '正在同步设备备注。'}</p>}
     <BlockedQueries key={data.end - data.start} windowData={data} />
   </>;
 }
 
-function Ranking({ title, items, href, devices, expanded, toggle }: { title: string; items: QueryRank[]; href: (value: string) => string;
-  devices?: Record<string, string>; expanded: string[]; toggle: (title: string) => void }) {
+function Ranking({ title, items, href, owners, expanded, toggle }: { title: string; items: QueryDeviceRank[]; href: (item: QueryDeviceRank) => string;
+  owners?: Record<string, SourceDevice>; expanded: string[]; toggle: (title: string) => void }) {
   const open = expanded.includes(title);
   const largest = Math.max(1, ...items.map(item => item.count));
   const visible = open ? items : items.slice(0, 5);
   return <div className="query-analytics-ranking"><h3>{title}</h3>
     {items.length ? <ul>{visible.map(item => <li key={item.value}>
-      <a className="analytics-rank-link" href={href(item.value)} data-query-focus={`${title}:${item.value}`}
+      <a className="analytics-rank-link" href={href(item)} data-query-focus={`${title}:${item.value}`}
         style={{ '--rank-width': (item.count / largest * 100) + '%' } as CSSProperties}>
-        {devices ? <SourceAddress ip={item.value} name={devices[item.value]} /> : <code>{item.value}</code>}
+        {item.device_id ? <span className="source-address source-address-name">{item.name}</span>
+          : owners ? <SourceAddress ip={item.value} name={owners[sourceAddressKey(item.value)]?.name} /> : <code>{item.value}</code>}
         <span>{item.count.toLocaleString()}</span></a>
     </li>)}</ul> : <p className="suite-note">暂无记录</p>}
     {items.length > 5 && <button type="button" className="analytics-rank-more" aria-expanded={open}

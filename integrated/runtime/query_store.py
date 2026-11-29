@@ -1,11 +1,14 @@
 """Private, bounded SQLite event storage, separate from configuration/history."""
 from collections import Counter
 from contextlib import closing, contextmanager
+from ipaddress import IPv6Address
 import json
 import sqlite3
 from sys import float_info
 import threading
 import time
+
+from runtime.source_devices import address_owners, observed_ip
 
 MAX_ROWS = 100000
 MAX_AGE = 24 * 3600
@@ -22,6 +25,18 @@ TYPED_COLUMNS = {
     'timing_scope': 'TEXT',
 }
 RETENTION_SCHEMA = 'CREATE TABLE IF NOT EXISTS retention (singleton INTEGER PRIMARY KEY CHECK(singleton=1), lost_before REAL NOT NULL)'
+
+
+def source_literals(addresses):
+    """Match the forms emitted by the event sources and old mapped IPv4 rows."""
+    literals = set()
+    for value in addresses:
+        ip = observed_ip(value)
+        literals.add(ip)
+        if ':' not in ip:
+            mapped = '::ffff:' + ip
+            literals.update((mapped, IPv6Address(mapped).compressed))
+    return json.dumps(sorted(literals))
 
 
 class Store:
@@ -228,7 +243,8 @@ class Store:
         return f'CASE WHEN schema_ver=1 THEN {column} ELSE {legacy} END' if has_typed else legacy
 
     def recent(self, limit=50, before=None, source=None, domain=None, qtype=None, *,
-               exact=None, response=None, start=None, end=None, snapshot=None, decision=None):
+               exact=None, response=None, start=None, end=None, snapshot=None, decision=None,
+               addresses=None):
         cutoff = time.time() - self.max_age
         clauses, args = ['observed >= ?'], [max(cutoff, start or 0)]
         if end is not None:
@@ -241,8 +257,13 @@ class Store:
             clauses.append('seq < ?')
             args.append(before)
         if source:
-            clauses.append('source = ?')
-            args.append(source)
+            addresses = [source]
+        if addresses is not None:
+            if addresses:
+                clauses.append('source COLLATE NOCASE IN (SELECT value FROM json_each(?))')
+                args.append(source_literals(addresses))
+            else:
+                clauses.append('0')
         if domain:
             clauses.append("domain LIKE ? ESCAPE '\\'")
             args.append('%' + domain.lower().replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%')
@@ -285,7 +306,7 @@ class Store:
         row = db.execute('SELECT lost_before FROM retention WHERE singleton=1').fetchone()
         return max(cutoff, row[0]) if row else cutoff
 
-    def analytics(self, hours, now=None):
+    def analytics(self, hours, now=None, *, devices=None):
         end = int(time.time() if now is None else now)
         start = end - hours * 3600
         width = 300 if hours == 1 else 3600
@@ -326,11 +347,65 @@ class Store:
             if action == 'block':
                 blocked_sources[source] += 1
         elapsed.sort()
-        return {'start': start, 'end': end, 'snapshot': snapshot[0] if snapshot else 0,
+        overview = {'start': start, 'end': end, 'snapshot': snapshot[0] if snapshot else 0,
                 'total': len(rows), 'source_count': len(sources), 'latency_samples': len(elapsed), 'latency_scopes': dict(scopes),
                 'p95_ms': elapsed[(95 * len(elapsed) + 99) // 100 - 1] if elapsed else None,
                 'buckets': buckets, 'domains': rank(domains), 'sources': rank(sources),
                 'evaluated': evaluated, 'blocked': sum(blocked_sources.values()), 'blocked_sources': rank(blocked_sources)}
+        if devices is not None:
+            owners = address_owners(devices)
+            groups = {device['device_id']: device for device in devices}
+            grouped, grouped_blocks = Counter(), Counter()
+            for source, count in sources.items():
+                key = owners.get(source)
+                if key is None:
+                    ip = observed_ip(source)
+                    key = owners.get(ip, ip)
+                grouped[key] += count
+                if source in blocked_sources:
+                    grouped_blocks[key] += blocked_sources[source]
+            overview.update(device_sources=device_rank(grouped, groups),
+                            blocked_device_sources=device_rank(grouped_blocks, groups))
+        return overview
+
+    def observed_sources(self, hours, limit, offset, search, owners, *, end=None, snapshot=None):
+        cutoff = time.time() - self.max_age
+        end = end if end is not None else int(time.time())
+        start = end - hours * 3600
+        with closing(self.connect()) as db:
+            has_retention = self.has_retention
+            has_coverage = self.has_coverage
+            db.execute('BEGIN')
+            latest = db.execute("SELECT seq FROM sqlite_sequence WHERE name='events'").fetchone()
+            version = snapshot if snapshot is not None else (latest[0] if latest else 0)
+            lost_before = self.lost_before(db, cutoff, has_retention)
+            coverage = []
+            if has_coverage:
+                coverage = db.execute('SELECT start,end FROM coverage WHERE end>? AND start<?',
+                                      (max(start, lost_before), end)).fetchall()
+            rows = db.execute('''SELECT source,count(*),max(observed) FROM events
+                WHERE observed>=? AND observed<? AND seq<=? GROUP BY source''',
+                              (max(start, cutoff), end, version)).fetchall()
+        pending = {}
+        for source, count, last_seen in rows:
+            ip = observed_ip(source)
+            if ip in owners or search not in ip.casefold():
+                continue
+            entry = pending.setdefault(ip, {'ip': ip, 'count': 0, 'last_seen': last_seen})
+            entry['count'] += count
+            entry['last_seen'] = max(entry['last_seen'], last_seen)
+        items = sorted(pending.values(), key=lambda row: (-row['last_seen'], row['ip']))
+        return {'start': start, 'end': end, 'snapshot': version, 'total': len(items),
+                'coverage': bucket_coverage(start, end, coverage, lost_before),
+                'history_changed': snapshot is not None and start < lost_before,
+                'items': items[offset:offset + limit],
+                'next_offset': offset + limit if offset + limit < len(items) else None}
+
+    def last_source(self, ip, now, max_age):
+        with closing(self.connect()) as db:
+            return db.execute('''SELECT max(observed) FROM events WHERE observed>=? AND observed<=?
+                AND source COLLATE NOCASE IN (SELECT value FROM json_each(?))''',
+                              (now - max_age, now, source_literals([ip]))).fetchone()[0]
 
     def clear(self):
         with self._write_connection() as db:
@@ -354,6 +429,15 @@ class Store:
 def rank(counts):
     return [{'value': value, 'count': count} for value, count in
             sorted(counts.items(), key=lambda row: (-row[1], row[0]))[:10]]
+
+
+def device_rank(counts, groups):
+    items = rank(counts)
+    for item in items:
+        device = groups.get(item['value'])
+        if device:
+            item.update(device_id=device['device_id'], name=device['name'], binding_revision=device['binding_revision'])
+    return items
 
 
 def bucket_coverage(start, end, intervals, lost_before):

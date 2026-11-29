@@ -162,10 +162,52 @@ def openapi_document(version):
     schemas['QueryRecording'] = obj(recording_fields, list(recording_fields))
     instance = {'type': 'string', 'format': 'uuid'}
     schemas['SourceDevices'] = obj({'instance_id': instance, 'devices': dictionary(text)}, ['instance_id', 'devices'])
+    device_id = {'type': 'string', 'pattern': '^[a-f0-9]{32}$'}
+    bindings = {'type': 'string', 'pattern': '^[a-f0-9]{64}$'}
+    interface = {'type': 'string', 'pattern': '^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,14}$'}
+    scope = {'type': 'string', 'pattern': '^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,14}@[0-9a-f]{12}$'}
+    mac = {'type': 'string', 'pattern': '^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$'}
+    mac_link = {'scope': scope, 'mac': mac}
+    source_group = {'device_id': device_id, 'name': text, 'addresses': array(text),
+                    'binding_revision': bindings, 'legacy_ip': nullable_text,
+                    'macs': array(obj(mac_link, list(mac_link))), 'mac_revision': bindings}
+    schemas['SourceDeviceGroups'] = obj({'instance_id': instance, 'groups': array(obj(source_group, list(source_group))),
+                                         'catalog_revision': bindings}, ['instance_id', 'groups', 'catalog_revision'])
+    evidence = {**mac_link, 'interface': interface,
+                'state': {'enum': ['reachable', 'stale', 'delay', 'probe', 'permanent']},
+                'confirmed_age': nullable_number, 'last_query': timestamp, 'local_admin': boolean, 'confirmable': boolean}
+    hint = {**evidence, 'device_id': device_id, 'name': text}
+    source_item = {'ip': text, 'count': integer, 'last_seen': timestamp, 'mac_hint': obj(hint, list(hint))}
+    pending = {'instance_id': instance, 'status': ref('QueryRecording'), 'start': integer, 'end': integer,
+               'snapshot': integer, 'catalog_revision': bindings, 'total': integer,
+               'coverage': {'enum': ['complete', 'partial', 'unknown']}, 'history_changed': boolean,
+               'next_offset': nullable_number, 'items': array(obj(source_item, ['ip', 'count', 'last_seen']), maxItems=100)}
+    schemas['PendingSources'] = obj(pending, list(pending))
+    interfaces = array(interface, maxItems=16)
+    schemas['SourceMacSettings'] = obj({'instance_id': instance, 'available': boolean, 'links': array(interface),
+                                        'link_networks': dictionary(array(text)), 'interfaces': interfaces, 'revision': bindings},
+                                       ['instance_id', 'available', 'links', 'link_networks', 'interfaces', 'revision'])
+    schemas['SourceMacEvidence'] = obj({'instance_id': instance,
+        'status': {'enum': ['recording_off', 'unavailable', 'no_interfaces', 'no_recent_query', 'no_evidence',
+                   'ambiguous_interface', 'shared_or_gateway', 'query_before_neighbor', 'observed']},
+        'evidence': {'anyOf': [obj(evidence, list(evidence)), {'type': 'null'}]}},
+        ['instance_id', 'status', 'evidence'])
+    from runtime.source_devices import ACTION_FIELDS
+    action_props = {'ip': text, 'name': {'type': 'string', 'minLength': 1, 'maxLength': 64}, 'device_id': device_id,
+                    'previous_device_id': {'anyOf': [device_id, {'type': 'null'}]},
+                    'binding_revision': bindings, 'allow_duplicate': boolean,
+                    'legacy_ip': {'type': 'string', 'minLength': 1, 'maxLength': 128}, **mac_link}
+    schemas['SourceDeviceAction'] = {'oneOf': [
+        {**obj({'action': {'const': action}, **{key: action_props[key] for key in keys},
+                **({'mac_revision': bindings} if action == 'delete' else {})}, ['action', *keys]),
+         'additionalProperties': False} for action, keys in ACTION_FIELDS.items()]}
     schemas['QueryRecords'] = obj({'instance_id': instance, 'status': ref('QueryRecording'),
         'events': array(ref('QueryEvent'), maxItems=100), 'next_before': nullable_number,
-        'history_changed': boolean, 'snapshot': integer}, ['instance_id', 'status', 'events', 'next_before'])
+        'history_changed': boolean, 'snapshot': integer, 'device_revision': bindings},
+        ['instance_id', 'status', 'events', 'next_before'])
     rank = array(obj({'value': text, 'count': integer}, ['value', 'count']), maxItems=10)
+    device_rank = array(obj({'value': text, 'count': integer, 'device_id': device_id, 'name': text,
+                             'binding_revision': bindings}, ['value', 'count']), maxItems=10)
     bucket = obj({'start': integer, 'end': integer, 'count': integer,
                   'coverage': {'enum': ['complete', 'partial', 'unknown']}}, ['start', 'end', 'count', 'coverage'])
     summary = {'instance_id': instance, 'status': ref('QueryRecording'), 'start': integer, 'end': integer,
@@ -173,7 +215,9 @@ def openapi_document(version):
         'p95_ms': nullable_number,
         'buckets': array(bucket, maxItems=24), 'domains': rank, 'sources': rank,
         'evaluated': integer, 'blocked': integer, 'blocked_sources': rank}
-    schemas['QuerySummary'] = obj(summary, list(summary))
+    schemas['QuerySummary'] = obj({**summary, 'device_sources': device_rank, 'blocked_device_sources': device_rank,
+                                  'catalog_revision': bindings},
+                                  list(summary))
     interval = {'enum': [0, 21600, 86400, 604800]}
     counts = {key: integer for key in ('valid', 'duplicates', 'ignored', 'invalid', 'unsupported', 'protected')}
     issue = {'line': integer, 'rule': text, 'kind': text, 'reason': text, 'truncated': boolean}
@@ -210,6 +254,10 @@ def openapi_document(version):
               'query_recording_status': 'QueryRecording', 'query_recording_configure': 'QueryRecording', 'query_records_clear': 'QueryRecording',
               'query_records_recent': 'QueryRecords', 'query_records_summary': 'QuerySummary',
               'source_devices_list': 'SourceDevices', 'source_devices_write': 'SourceDevices',
+              'source_device_groups_list': 'SourceDeviceGroups', 'source_device_groups_change': 'SourceDeviceGroups',
+              'source_device_pending': 'PendingSources',
+              'source_mac_settings_read': 'SourceMacSettings', 'source_mac_settings_write': 'SourceMacSettings',
+              'source_mac_evidence': 'SourceMacEvidence',
               'dns_filter_status': 'FilterStatus', 'dns_filter_check': 'FilterCheck', 'dns_filter_action': 'FilterJob'}
     for name in set(output.values()):
         schemas[name + "Response"] = obj({"data": ref(name), "meta": ref("Meta")}, ["data", "meta"])
@@ -232,9 +280,19 @@ def openapi_document(version):
                 ('before', {'type': 'integer', 'minimum': 1}), ('source', text), ('domain', {'type': 'string', 'maxLength': 253}),
                 ('qtype', {'type': 'integer', 'minimum': 0, 'maximum': 65535}),
                 ('exact', {'type': 'string', 'maxLength': 1021}), ('response', text), ('decision', {'enum': ['block', 'allow', 'pass']}),
-                ('start', integer), ('end', integer), ('snapshot', integer))]
+                ('start', integer), ('end', integer), ('snapshot', integer),
+                ('device_id', device_id), ('device_revision', bindings))]
         if operation == 'query_records_summary':
             parameters.append({'name': 'hours', 'in': 'query', 'schema': {'type': 'integer', 'enum': [1, 24], 'default': 1}})
+            parameters.append({'name': 'group', 'in': 'query', 'schema': {'const': 'devices'}})
+        if operation == 'source_device_pending':
+            parameters += [{'name': name, 'in': 'query', 'schema': prop} for name, prop in (
+                ('hours', {'type': 'integer', 'enum': [1, 24], 'default': 1}),
+                ('limit', {'type': 'integer', 'minimum': 1, 'maximum': 100, 'default': 25}),
+                ('offset', integer), ('search', {'type': 'string', 'maxLength': 45}), ('end', integer),
+                ('snapshot', integer), ('catalog_revision', bindings))]
+        if operation == 'source_mac_evidence':
+            parameters.append({'name': 'ip', 'in': 'query', 'required': True, 'schema': text})
         if operation == 'dns_filter_check':
             parameters.append({'name': 'domain', 'in': 'query', 'required': True, 'schema': text})
         success = "202" if operation in ("task_submit", "dns_filter_action") else "200"
@@ -261,6 +319,10 @@ def openapi_document(version):
             body = {**obj({'enabled': boolean}, ['enabled']), 'additionalProperties': False}
         if operation == 'source_devices_write':
             body = {**obj({'ip': text, 'name': {'type': 'string', 'maxLength': 64}}, ['ip', 'name']), 'additionalProperties': False}
+        if operation == 'source_device_groups_change':
+            body = ref('SourceDeviceAction')
+        if operation == 'source_mac_settings_write':
+            body = {**obj({'interfaces': interfaces, 'revision': bindings}, ['interfaces', 'revision']), 'additionalProperties': False}
         if operation == 'dns_filter_action':
             body = ref('FilterAction')
         if body:

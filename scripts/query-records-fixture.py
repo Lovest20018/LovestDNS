@@ -11,15 +11,40 @@ server = fixture['server']
 from flask import jsonify, request
 from runtime.query_recorder import Recorder
 from runtime.filter_rules import parse
+from runtime import source_devices, source_neighbors
+
 recorder = Recorder(server.STATE_DIR, server.RUN_DIR)
 controls = {'unavailable': False, 'malformed': False, 'filter_delay': False,
-            'filter_failure': False, 'filter_uncertain': False}
+            'filter_failure': False, 'filter_uncertain': False, 'mac_changed': False, 'mac_shared': False,
+            'catalog_failure': False}
 filter_revision = 'a' * 64
 filter_state = {'enabled': True, 'local_rules': '', 'sources': [], 'allow': {}, 'rules': 1,
                 'revision': filter_revision, 'mode': 'mosdns', 'available': True, 'live_revision': filter_revision,
                 'live_enabled': True, 'draft': None, 'jobs': []}
 real_manager = server.runtime_client.manager_request
+real_catalog = server.source_device_groups
 filter_pending = None
+fixture_link = source_neighbors.LanLink(2, 'fixturelan0', bytes.fromhex('020000000001'))
+
+
+class FixtureNeighbors:
+    def __init__(self):
+        self.sampled = time.monotonic()
+
+    @staticmethod
+    def lookup(ip, _last_query):
+        if ip not in {'192.0.2.20', '2001:db8::21'}:
+            return 'no_evidence', None
+        if controls['mac_shared']:
+            return 'shared_or_gateway', None
+        mac = '02:00:00:00:00:22' if controls['mac_changed'] and ':' in ip else '02:00:00:00:00:21'
+        return 'observed', {'scope': fixture_link.scope, 'interface': fixture_link.name, 'mac': mac,
+                            'state': 'reachable', 'confirmed_age': 1, 'local_admin': True, 'confirmable': True}
+
+
+source_neighbors.supported = lambda: True
+source_neighbors.interface_networks = lambda: {fixture_link.name: ['192.0.2.0/24', '2001:db8::/64']}
+source_neighbors.sample = lambda _interfaces: FixtureNeighbors()
 
 
 def manager(operation, payload=None):
@@ -90,7 +115,8 @@ def records(payload):
         rows = []
         for index in range(130):
             rows.append({'id': f'synthetic-browser:{index}', 'observed_at': time.time() - 130 + index,
-                'response_at': time.time() - 130 + index + .001, 'source_ip': f'192.0.2.{20 + index % 2}', 'source_port': 32123,
+                'response_at': time.time() - 130 + index + .001,
+                'source_ip': '2001:db8::21' if index % 2 else '192.0.2.20', 'source_port': 32123,
                 'entry_address': '192.0.2.1', 'entry_port': 15453, 'component': 'mosdns',
                 'transport': 'tcp' if index % 2 else 'udp', 'domain': f'{index}.synthetic-query.example.test.',
                 'record_type': 'AAAA' if index % 2 else 'A', 'qtype': 28 if index % 2 else 1, 'qclass': 1,
@@ -126,6 +152,16 @@ server.runtime_client.query_records_request = records
 server.runtime_client.manager_request = manager
 
 
+def source_catalog():
+    if request.method == 'GET' and controls['catalog_failure']:
+        controls['catalog_failure'] = False
+        return jsonify({'error': '合成的设备目录读取失败'}), 503
+    return real_catalog()
+
+
+server.source_device_groups = source_catalog
+
+
 @server.app.post('/fixture/query-control')
 def query_control():
     body = request.get_json()
@@ -143,6 +179,11 @@ def query_control():
     if 'filter_available' in body:
         available = bool(body['filter_available'])
         filter_state.update(available=available, mode='mosdns' if available else 'recursive')
+    if 'device_rename' in body:
+        with server._source_device_db(write=True) as db:
+            owner = source_devices.address_owners(source_devices.catalog(db))['192.0.2.20']
+            source_devices.mutate(db, source_devices.validate_action({
+                'action': 'rename', 'device_id': owner, 'name': body['device_rename']}))
     return jsonify({'ok': True})
 
 

@@ -83,7 +83,8 @@ def snapshot():
 
 
 def query_records_request(payload):
-    from runtime.query_recorder import validate_request
+    from runtime.query_recorder import QueryRetry, validate_request
+    from runtime.source_devices import SourceConflict
     payload = validate_request(dict(payload))
     path = Path(os.environ.get('SUITE_RUN_DIR', '/run/paopaodns-suite')) / 'query-recorder.sock'
     try:
@@ -96,6 +97,10 @@ def query_records_request(payload):
         if len(raw) > 512 * 1024 or not raw.endswith(b'\n'):
             raise RuntimeError('查询记录响应超过上限')
         value = json.loads(raw)
+        if isinstance(value, dict) and value.get('code') == 'source_device_conflict':
+            raise SourceConflict(value['error'])
+        if isinstance(value, dict) and value.get('code') == 'query_retry':
+            raise QueryRetry(value['error'])
         if not isinstance(value, dict) or value.get('ok') is not True:
             raise RuntimeError('查询记录服务暂不可用')
         return value['result']

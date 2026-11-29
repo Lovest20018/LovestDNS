@@ -415,7 +415,7 @@ def test_reads_keep_schema_flags_from_before_snapshot(tmp_path, monkeypatch, ope
         patch.setattr(Store, '_ensure_optional_schema', lambda *_: None)
         store = Store(tmp_path, max_age=3600)
 
-    pinned = threading.Barrier(3, timeout=5)
+    pinned = threading.Barrier(4, timeout=5)
     migrated = threading.Event()
 
     class PausedReadConnection(sqlite3.Connection):
@@ -427,10 +427,15 @@ def test_reads_keep_schema_flags_from_before_snapshot(tmp_path, monkeypatch, ope
             return cursor
 
     filters = {'response': 'REFUSED', 'decision': 'block'}
-    with closing(store), ThreadPoolExecutor(max_workers=2) as readers:
+    def pending():
+        return store.observed_sources(1, 25, 0, '', {}, end=now)
+
+    with closing(store), ThreadPoolExecutor(max_workers=3) as readers:
         before_recent = store.recent(**filters)
         before_analytics = store.analytics(1, now=now)
+        before_pending = pending()
         assert len(before_recent['events']) == before_analytics['blocked'] == 2
+        assert before_pending['total'] == 1 and before_pending['items'][0]['count'] == 2
         # WAL lets the writer commit a schema change while both readers keep their old snapshots.
         with store._write_connection() as db:
             assert db.execute('PRAGMA journal_mode=WAL').fetchone() == ('wal',)
@@ -439,6 +444,7 @@ def test_reads_keep_schema_flags_from_before_snapshot(tmp_path, monkeypatch, ope
                           lambda *args, **kwargs: connect(*args, factory=PausedReadConnection, **kwargs))
             recent = readers.submit(store.recent, **filters)
             analytics = readers.submit(store.analytics, 1, now=now)
+            sources = readers.submit(pending)
             try:
                 pinned.wait()
                 if operation == 'clear':
@@ -450,9 +456,11 @@ def test_reads_keep_schema_flags_from_before_snapshot(tmp_path, monkeypatch, ope
                 migrated.set()
             assert recent.result(timeout=5) == before_recent
             assert analytics.result(timeout=5) == before_analytics
+            assert sources.result(timeout=5) == before_pending
         expected = [] if operation == 'clear' else [dict(kept, sequence=1)]
         assert store.recent(**filters)['events'] == expected
         assert store.analytics(1, now=now)['blocked'] == len(expected)
+        assert sum(item['count'] for item in pending()['items']) == len(expected)
 
 
 def test_settings_default_off_persist_and_clear_discards_old_generation(tmp_path):

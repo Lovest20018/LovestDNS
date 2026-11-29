@@ -16,7 +16,7 @@ sudo lovestdnsctl health
 sudo lovestdnsctl password
 ```
 
-根目录 `install.py` 默认选择 `0.2.3`，按精确标签下载 GitHub Release 中的 `lovestdns-native-debian-amd64.tar.gz` 及同名 `.sha256`。安装器核对归档、路径、清单和载荷后执行包内安装器。归档和摘要由同一个 GitHub 发布账号提供。可通过 `--version` 指定不含 `v` 的其他已发布版本。
+根目录 `install.py` 默认选择 `0.2.4`，按精确标签下载 GitHub Release 中的 `lovestdns-native-debian-amd64.tar.gz` 及同名 `.sha256`。安装器核对归档、路径、清单和载荷后执行包内安装器。归档和摘要由同一个 GitHub 发布账号提供。可通过 `--version` 指定不含 `v` 的其他已发布版本。
 
 只下载且验证、不安装：
 
@@ -61,7 +61,7 @@ python3 -m venv .build/native-tools
 ```sh
 sha256sum -c lovestdns-native-debian-amd64.tar.gz.sha256
 tar -xzf lovestdns-native-debian-amd64.tar.gz
-cd lovestdns-0.2.3
+cd lovestdns-0.2.4
 cp native.env.example /root/lovestdns-install.env
 chmod 600 /root/lovestdns-install.env
 nano /root/lovestdns-install.env
@@ -123,12 +123,12 @@ Web 编辑的 `custom_env.ini` 用于 DNS 参数与规则变量。原生版禁�
 
 设置由已修改初始密码的管理员会话和 CSRF 校验写入私有 `updates/network.json`，文件权限为 `0600`，接口不回传密码。相同协议、IP、端口和账号下密码留空保留；修改其中任一项须重新填写认证信息。清除认证时，SOCKS5 同时清除账号；选择直连清除全部代理信息。任务运行期间不可改设置；保存会清除旧的版本检查结果，安装前须重新检查。设置保留在 `updates`，不随 `state` 数据回退恢复旧值。
 
-更新代理自 v0.1.0 起提供。正式版通道默认开启，预览通道需显式选择。变更通道后需要重新检查发行版，再确认安装。[当前发行说明](releases/v0.2.3.md) · [已知限制](roadmap.md)
+更新代理自 v0.1.0 起提供。正式版通道默认开启，预览通道需显式选择。变更通道后需要重新检查发行版，再确认安装。[当前发行说明](releases/v0.2.4.md) · [已知限制](roadmap.md)
 
 首次从不含更新助手的版本迁移，需要通过当前安装入口升级一次，并保留实际实例名；之后可在前端完成同实例软件升级：
 
 ```sh
-sudo python3 install.py --version 0.2.3 --instance <实例名>
+sudo python3 install.py --version 0.2.4 --instance <实例名>
 ```
 
 默认实例省略 `--instance`。Docker 部署继续由宿主机 Compose 管理。网页更新仅允许已修改初始密码的管理员会话与 CSRF 校验，不接受外部管理/只读 Token、任意 URL、主机命令或其他实例参数。更新开始后暂停配置、认证设置和维护任务写入，DNS 查询与状态读取仍可用；有未保存草稿时请先保存或还原。
@@ -150,6 +150,17 @@ sudo lovestdnsctl prune --dry-run
 
 升级先核对包摘要、文件清单与 Python/二进制依赖，再停止当前实例，将 DNS 数据、面板状态、服务参数和 unit 保存为一致备份。新版本启动与真实 DNS 协议探测通过后才记为成功。启动失败时恢复先前版本及其数据/配置，并尝试启动、检查原服务。显式回退同样恢复当时备份；回退后将失去升级后新增的活动配置和缓存，但被替换的数据仍单独保存在 `backups/pre-rollback-*`，便于复核。
 
+### 回退后恢复来源备注
+
+回退会一起恢复升级前的 `state/source-devices.sqlite`。如需在只支持单 IP 备注的版本里找回升级后修改的备注，从相应的 `pre-rollback-*` 备份导出一个独立的旧格式数据库。使用回退前版本的导出程序和该实例的实际路径。
+
+```sh
+sudo python3 "$release_before_rollback/app/runtime/source_devices.py" \
+  "$displaced_state/source-devices.sqlite" "$state/source-devices.recovered.sqlite"
+```
+
+导出文件只包含 IP 和名称。确认内容后，先停止旧版服务并备份它当前的 `source-devices.sqlite`，再将导出文件替换为该文件并启动服务。原 `pre-rollback-*` 备份保留设备 ID、IP 绑定、MAC 确认和接口设置。需保留这些数据时，在清理历史备份前另行归档完整数据库，待切回支持相应架构的版本后恢复。
+
 安装成功后会清理超出保留范围的历史备份、版本和相关安装收据。正在运行的版本、当前回退点以及保留备份引用的版本受保护。默认另留最近两份备份和两个未受引用保护的版本。手动清理可通过 `--keep-backups` 和 `--keep-releases` 调整数量，并用 `--dry-run` 预览。需要长期留存的历史备份应在升级前转存。
 
 升级和回退都可能短暂中断 DNS。备份保留在本机，需要给版本、数据和多份备份留足磁盘空间；本机一致备份不能替代异机备份。重新安装已经回退过的候选时会生成独立 release 目录，不覆盖先前载荷。可将已校验的新包解压后用该包的 `install.py install` 恢复升级路径。
@@ -157,6 +168,12 @@ sudo lovestdnsctl prune --dry-run
 从 `.15` 及更早版本升级到外部 API 默认关闭的版本时，请使用仓库根目录的安装入口执行 `sudo python3 install.py --package /path/to/lovestdns-native.tar.gz --sha256 <已核对的SHA-256>`。它会核对新包并使用包内的新安装器，保留已有配置并生成升级备份。旧版 `lovestdnsctl upgrade` 的健康检查依赖 Token API，会在 API 关闭后误判失败并回退；完成这次升级后可继续使用新版控制命令。
 
 `health` 检查组件与采样新鲜度，并确认 DNS 协议有应答；它不证明所有公网域名、规则、代理或 IPv6 都正常。改变初始化环境、Unbound 模板后按 Web 提示重启服务；规则更新与核心升级分开处理。
+
+## 来源设备的 MAC 建议
+
+在 **系统设置 → 来源设备 → MAC 关联建议**，根据页面列出的接口和子网选择终端直连的受信任 LAN。接口默认未选。开启查询记录后，在已备注设备的某个 IP 旁选择 **查看 MAC**，核对后选择 **确认此 MAC**。同一接口作用域里观察到该 MAC 的新 IPv4 或 IPv6 查询来源时，可从 **待备注来源** 确认关联。
+
+本功能使用系统已有的 ARP 和 IPv6 邻居缓存，要求终端直接向 LovestDNS 发出查询。邻居条目更新后，需让当前设备再发起一次 DNS 查询才能确认。经路由器或共享代理转发时，入口记录使用转发地址。子网重叠、网关或共享 MAC 会阻止确认。IPv6 链路本地来源当前缺少查询入接口信息，可手工备注。静态或陈旧邻居仅供查看，设备获得新私有 MAC 后需重新核对。确认关联会将 IP 保存为手工绑定，查询明细和排行按当前绑定显示。已确认的 MAC 可以在设备暂时没有绑定 IP 时继续保留。
 
 ## 跟进上游更新
 

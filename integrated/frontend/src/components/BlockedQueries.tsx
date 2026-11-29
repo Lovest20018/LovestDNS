@@ -5,7 +5,7 @@ import type { QueryRecords, QuerySummary } from '../queryRecords';
 import { errorText, when } from '../suiteApi';
 import { useSuiteConfig } from '../suiteContext';
 import { navigationPosition, restoreQueryPosition, useQueryHistory } from '../queryHistory';
-import { useSourceDevices } from '../sourceDevices';
+import { sourceAddressKey, useSourceDevices } from '../sourceDevices';
 import { QueryDetails } from './RecentQueries';
 import { SourceAddress } from './SourceDevices';
 import { Notice } from './SuiteUI';
@@ -16,7 +16,7 @@ type Pages = { window?: Range; snapshot?: number; cursors: number[] };
 
 export default function BlockedQueries({ windowData }: { windowData?: Pick<QuerySummary, 'start' | 'end' | 'snapshot'> }) {
   const { caps, paused } = useSuiteConfig();
-  const { devices } = useSourceDevices();
+  const { owners } = useSourceDevices();
   const memory = useQueryHistory<{ pages: Pages | null; open: string; snapshot?: number; live?: boolean }>(
     windowData ? 'homeBlocks' : 'filterBlocks', { pages: null, open: '' });
   const { pages, open } = memory.value;
@@ -76,11 +76,12 @@ export default function BlockedQueries({ windowData }: { windowData?: Pick<Query
     const position = navigationPosition(event);
     if (position) memory.write({ ...memory.value, snapshot: data?.snapshot }, { ...position, focus: open ? `block:${open}` : position.focus });
   }}>
-    <header><h3>{pages ? '拦截记录' : '最近拦截'}</h3>
+    <header><h3>{pages ? '拦截记录' : '最近拦截'}</h3><div className="suite-button-row">
+      <a className="btn btn-secondary btn-sm" href={diagnosticHash(route)}>筛选拦截记录</a>
       <button type="button" ref={expandButton} className="btn btn-secondary btn-sm" aria-expanded={!!pages} onClick={() => {
         if (pages) recent();
         else memory.write({ ...memory.value, pages: { window: range, snapshot: data?.snapshot, cursors: [] }, open: '' });
-      }}>{pages ? '收起记录' : '全部拦截记录'}</button></header>
+      }}>{pages ? '收起记录' : '全部拦截记录'}</button></div></header>
     {error && <Notice tone="error">{error} <button onClick={() => setRefresh(n => n + 1)}>重试</button></Notice>}
     {missing && <Notice tone="warning">原拦截记录可能已按保留规则清理。 <button type="button" className="btn btn-secondary btn-sm"
       data-query-focus="blocks-recent" onClick={() => { recent(true); expandButton.current?.focus(); }}>返回最近拦截</button></Notice>}
@@ -94,7 +95,7 @@ export default function BlockedQueries({ windowData }: { windowData?: Pick<Query
         <button type="button" className="query-record-expand" aria-expanded={open === event.id} data-query-focus={`block:${event.id}`}
           onClick={() => memory.write({ ...memory.value, open: open === event.id ? '' : event.id })}>{event.domain}</button>
         <a href={diagnosticHash({ ...route, source: event.source_ip, decision: '' })} data-query-focus={`block-source:${event.id}`}>
-          <SourceAddress ip={event.source_ip} name={devices[event.source_ip]} /></a>
+          <SourceAddress ip={event.source_ip} name={owners[sourceAddressKey(event.source_ip)]?.name} /></a>
         <span>{event.filter?.source || '—'}</span><time>{when(event.observed_at)}</time></div>
       {open === event.id && <QueryDetails event={event} route={route} />}
     </li>)}</ul>

@@ -69,6 +69,10 @@ HTTP 200 表示请求本身完成，不等于 DNS 解析成功。DNS 查询应�
 | GET | `/api/v1/query-records/summary` | 否 | 最近 1 或 24 小时入口统计、采集覆盖和下钻快照 |
 | GET | `/api/v1/query-records` | 否 | 按窗口、游标、来源 IP、域名与响应筛选 |
 | GET/PUT | `/api/v1/source-devices` | 否 | 读取本实例的来源 IP 备注，或提交 `{"ip":"192.0.2.2","name":"客厅电视"}`。空名称清除该地址的备注 |
+| GET/POST | `/api/v1/source-devices/groups` | 否 | 读取设备、IP 绑定和已确认 MAC，或提交设备和归属变更 |
+| GET | `/api/v1/source-devices/pending` | 否 | 按保留的入口查询分页读取待备注来源 |
+| GET/PUT | `/api/v1/source-devices/mac` | 否 | 读取可用直连 LAN 接口及已选配置，或按版本保存接口 |
+| GET | `/api/v1/source-devices/mac/evidence?ip={ip}` | 否 | 读取近期查询来源当前的邻居证据 |
 | GET | `/api/v1/dns-filter` | 否 | 已保存版本、核心活动版本、订阅预览与任务 |
 | GET | `/api/v1/dns-filter/check` | 否 | 对一个域名读取活动过滤判定 |
 | POST | `/api/v1/dns-filter/actions` | 否 | 提交过滤任务。返回 202 后以任务状态确认生效 |
@@ -77,6 +81,28 @@ HTTP 200 表示请求本身完成，不等于 DNS 解析成功。DNS 查询应�
 完整参数、响应和错误码以运行实例的 `/api/v1/openapi.json` 为准。OpenAPI 3.1 为每个业务接口定义具体返回结构，并通过真实处理函数响应的 JSON Schema 校验。
 
 开发候选 OpenAPI、确定性脱敏样例及源码摘要见 [v1 提供方基线](contracts/v1/README.md)。运行 `python scripts/export-api-contract.py --check` 可重放处理函数并检查漂移，`--write` 用于重新导出。
+
+## 来源设备与查询筛选
+
+设备 ID 隶属本实例。一台设备可绑定多个 IPv4 和 IPv6 地址，每个规范化地址只有一个归属。旧备注逐条迁移。IPv4 映射 IPv6 折算为 IPv4，重复旧备注放在待确认设备中，保留旧 IP 和备注内容，由管理员确认归属。新建同名设备需要显式确认。转移时提交界面读取并确认的 `previous_device_id`，关联未绑定地址时该字段为 `null`。归属变化返回 409。
+
+旧接口继续返回 IP 到名称的映射。旧 `PUT` 提交空名称只解绑目标地址，若请求命中原文保留的旧别名，则只处理该别名。提交同名是幂等操作。遇到有歧义的旧别名，或为多地址设备中的某个地址提交不同名称时返回 409。不能用标准 IP 表示的旧备注可在来源设备页原样移除。
+
+待备注列表按最近 1 或 24 小时的保留记录计算次数及最近出现时间，返回采集状态和覆盖范围。下一页复用首次响应的 `end`、`snapshot` 和 `catalog_revision`，并提交 `next_offset`。采集关闭或旧记录被清理时，界面按实际覆盖展示。
+
+查询记录接受 `device_id` 或 `source`。设备筛选及明细备注使用读取时的 IP 绑定，转移 IP 会改变该地址在历史明细里的显示名称。翻页复用响应的 `device_revision`、`snapshot` 及原时间范围，绑定变化时返回 409。概览可通过 `group=devices` 获取设备排行，按完整来源计数归并后再取前十。原始 IP 排行、活跃来源 IP 数和原始查询事件仍按入口地址统计。
+
+### MAC 关联建议
+
+默认关闭。Debian 原生实例可由管理员选择受信任的直连 LAN 接口。`GET /source-devices/mac` 返回可用接口 `links`、接口对应的本机子网 `link_networks`、已选 `interfaces` 和 `revision`。保存时提交 `{interfaces, revision}`，传空列表关闭建议。通过浏览器会话写入时沿用 CSRF 校验。
+
+证据同时要求查询采集开启、该 IP 在最近 120 秒出现过，以及可信接口上有可对应的直连 ARP 或 IPv6 邻居记录。只有近期确认的可达邻居可以提交确认，静态或陈旧条目只供查看。最新查询早于系统邻居记录的最近更新时返回 `query_before_neighbor`，需要当前设备再发起一次 DNS 查询。多个本机接口的子网覆盖同一来源，或在多个接口上观察到同一来源时返回 `ambiguous_interface`。发现该 MAC 对应路由器、代理或多个活跃 IPv4 地址时返回 `shared_or_gateway`。这些状态的 `evidence` 均为 `null`。当前采集没有随查询记录保存 IPv6 链路作用域，链路本地来源可继续手工备注。[原生部署说明](lovestdns-native-deployment.md#来源设备的-mac-建议)
+
+- `confirm_mac` 确认已属于设备的 IP 所对应的 `scope` 和 `mac`，同时提交 `device_id` 和 `ip`。同一个接口作用域下的 MAC 只能确认给一个设备。
+- 已确认 MAC 匹配到另一个待备注 IP 时，该条来源可带 `mac_hint`。`accept_mac` 用同样的字段确认建议并保存该 IP 的手工绑定。服务端在两类确认时均先取得设备库写锁，再重读查询和邻居证据。证据有变化或地址存在其他归属时返回 409。
+- `forget_mac` 按 `device_id`、`scope` 和 `mac` 解除确认。已确认 MAC 的设备可以暂时没有 IP。删除带 MAC 的设备需要同时提交最新的 `binding_revision` 和 `mac_revision`。
+
+读取证据和展示建议不会修改任何 IP 绑定。确认后的 IP 按当前绑定参与备注、设备筛选和排行，原始查询事件继续保存实际来源 IP。
 
 ## 时间、指标和失败语义
 
