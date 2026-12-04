@@ -1,6 +1,12 @@
 name: Build Debian native package
 
 on:
+  pull_request:
+    paths:
+      - 'packaging/native/**'
+      - 'install.py'
+      - 'scripts/build-native-package.py'
+      - '.github/workflows/native-package.yml'
   workflow_dispatch:
     inputs:
       reviewed_dnscrypt:
@@ -20,20 +26,35 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+          cache: pip
+          cache-dependency-path: |
+            web/backend/requirements.txt
+            integrated/tests/requirements.txt
+            packaging/native/requirements.lock.txt
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: npm
+          cache-dependency-path: integrated/frontend/package-lock.json
       - run: python -m venv .build/native-tools
       - run: .build/native-tools/bin/python -m pip install -r web/backend/requirements.txt -r integrated/tests/requirements.txt
+      - run: python scripts/check-version-consistency.py
       - run: .build/native-tools/bin/python -m pytest integrated/tests scripts/tests -q
       - run: .build/native-tools/bin/python scripts/export-api-contract.py --check
       - run: python scripts/build-integrated-ui.py
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27.3'
-          cache: false
+          cache: true
+          cache-dependency-path: |
+            packaging/mosdns-filter.lock.json
+            packaging/dnscrypt-source.lock.json
       - run: python packaging/components/mosdns_filter.py --output .build/mosdns-filter
       - run: .build/native-tools/bin/python scripts/test-dns-filter.py --mosdns .build/mosdns-filter/mosdns-filter
+      - uses: actions/cache@v4
+        with:
+          path: .build/component-downloads
+          key: component-downloads-${{ runner.os }}-${{ hashFiles('packaging/components.lock.json') }}
       - run: .build/native-tools/bin/python scripts/build-components.py --output .build/components-bundle
       - name: Build reviewed DNSCrypt variant
         if: inputs.reviewed_dnscrypt
@@ -74,6 +95,7 @@ jobs:
           digest=$(cut -d ' ' -f 1 .build/lovestdns-native-debian-amd64.tar.gz.sha256)
           python install.py --package .build/lovestdns-native-debian-amd64.tar.gz --sha256 "$digest" --download-only .build/verified-native
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: lovestdns-native-debian-amd64
           path: .build/verified-native/*

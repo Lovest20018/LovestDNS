@@ -13,9 +13,12 @@ let pending: { instance: string; request: MaintenanceRequest } | null = null;
 try {
   const value = JSON.parse(sessionStorage.getItem(key) ?? 'null');
   const request = value?.request;
-  if (typeof value?.instance === 'string' && request && /^[a-f0-9]{32}$/.test(request.request_id)
-    && Number.isFinite(request.created) && ['restart_dns_core', 'apply_custom_mod', 'save_redis_snapshot'].includes(request.action)
-    && (request.action === 'apply_custom_mod' ? /^[a-f0-9]{64}$/.test(request.expected_sha256) : request.expected_sha256 === null)) pending = value;
+  if (typeof value?.instance === 'string' && value.instance && request && typeof request.request_id === 'string'
+    && /^[a-f0-9]{32}$/.test(request.request_id) && Number.isFinite(request.created) && request.created >= 0
+    && ['restart_dns_core', 'apply_custom_mod', 'save_redis_snapshot'].includes(request.action)
+    && (request.retryRejected === undefined || request.retryRejected === true)
+    && (request.action === 'apply_custom_mod' ? typeof request.expected_sha256 === 'string'
+      && /^[a-f0-9]{64}$/.test(request.expected_sha256) : request.expected_sha256 === null)) pending = value;
 } catch { /* Use memory when storage is unavailable. */ }
 
 export function pendingMaintenanceRequest(instance?: string) {

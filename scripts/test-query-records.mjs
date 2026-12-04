@@ -3,12 +3,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
+import { chromeBin, python } from './lib/cdp.mjs';
 
 const root = process.cwd(), out = path.join(root, '.build', 'query-records-browser-' + Date.now());
 const profile = path.join(out, 'chrome');
 await fs.mkdir(out, { recursive: true });
-const python = process.env.LOVESTDNS_TEST_PYTHON ?? 'python';
-const chromeBin = process.env.LOVESTDNS_TEST_CHROME ?? (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : 'google-chrome');
 const fixture = spawn(python, ['-B', 'scripts/query-records-fixture.py', '--root', path.join(out, 'fixture')], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
 let fixtureOutput = '', fixtureError = '';
 fixture.stdout.on('data', data => fixtureOutput += data);

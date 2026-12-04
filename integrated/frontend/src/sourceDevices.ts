@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
-import { ApiError, errorText, suiteFetch } from './suiteApi';
-import { recordingValid } from './queryRecords';
+import { ApiError, errorText, suiteFetch } from './suiteApi.ts';
+import { recordingValid } from './queryRecords.ts';
 import type { QueryRecording } from './queryRecords';
 import { useSuiteConfig } from './suiteContext';
 

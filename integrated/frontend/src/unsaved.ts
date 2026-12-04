@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { dirtyFileDrafts } from './fileDrafts';
+import { dirtyFileDrafts } from './fileDrafts.ts';
 
 const drafts = new Set<symbol>();
 let listeners = 0;

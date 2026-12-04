@@ -11,6 +11,10 @@ on:
       - 'scripts/**'
       - 'web/**'
       - 'docs/contracts/**'
+      - 'README.md'
+      - 'docs/project-layout.md'
+      - 'docs/roadmap.md'
+      - 'docs/lovestdns-native-deployment.md'
       - 'docker-compose*.yaml'
       - '.gitignore'
       - '.gitattributes'
@@ -18,13 +22,64 @@ on:
       - '.env.integrated.example'
       - '.env.native.example'
       - 'install.py'
-      - '.github/workflows/native-package.yml'
-      - '.github/workflows/integrated-check.yml'
+      - '.github/workflows/*.yml'
 
 permissions:
   contents: read
 
 jobs:
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: |
+            web/backend/requirements.txt
+            integrated/tests/requirements.txt
+      - run: python -m pip install -r web/backend/requirements.txt -r integrated/tests/requirements.txt
+      - run: python scripts/freeze-standalone.py
+      - run: python scripts/check-version-consistency.py
+      - run: python scripts/export-api-contract.py --check
+      - run: python -m pytest web/backend/tests -q
+      - run: python -m pytest integrated/tests scripts/tests -q
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      LOVESTDNS_TEST_PYTHON: python
+      LOVESTDNS_TEST_CHROME: google-chrome
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            web/backend/requirements.txt
+            integrated/tests/requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: integrated/frontend/package-lock.json
+      - run: python -m pip install -r web/backend/requirements.txt -r integrated/tests/requirements.txt
+      - run: python scripts/build-integrated-ui.py
+      - run: node --experimental-strip-types --test integrated/frontend/tests/*.test.ts web/tests/*.test.ts
+      - run: google-chrome --version
+      - run: node scripts/test-console-navigation.mjs
+      - run: node scripts/test-home-console.mjs
+      - run: node scripts/test-query-records.mjs
+      - run: node scripts/test-ui-optimization.mjs
+
   candidate:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -33,26 +88,41 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python scripts/freeze-standalone.py
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: pip install -r web/backend/requirements.txt -r integrated/tests/requirements.txt
-      - run: python scripts/export-api-contract.py --check
-      - run: python -m pytest integrated/tests scripts/tests -q
-      - run: python -m pytest web/backend/tests -q
-      - run: python scripts/build-integrated-ui.py
-      - run: node --experimental-strip-types --test integrated/frontend/tests/*.test.ts
-      - run: node --experimental-strip-types --test web/tests/*.test.ts
+          cache: pip
+          cache-dependency-path: |
+            web/backend/requirements.txt
+            integrated/tests/requirements.txt
+      - run: python -m pip install -r web/backend/requirements.txt -r integrated/tests/requirements.txt
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27.3'
-          cache: false
+          cache: true
+          cache-dependency-path: |
+            scripts/fixtures/go.sum
+            packaging/mosdns-filter.lock.json
+      - name: Test and vet Go fixtures
+        shell: bash
+        run: |
+          for fixture in doh history-replay udp-load; do
+            (cd "scripts/fixtures/$fixture" && go test ./... && go vet ./...)
+          done
       - run: python packaging/components/mosdns_filter.py --output .build/mosdns-filter
       - run: python scripts/test-dns-filter.py --mosdns .build/mosdns-filter/mosdns-filter
+      - uses: actions/cache@v4
+        with:
+          path: .build/component-downloads
+          key: component-downloads-${{ runner.os }}-${{ hashFiles('packaging/components.lock.json') }}
       - run: python scripts/build-components.py --output .build/components-bundle
       - run: python scripts/extract-component-baseline.py --output .build/core-baseline
       - run: python scripts/test-cache-compatibility.py --baseline-home .build/core-baseline --bundle .build/components-bundle --work .build/cache-compatibility
       - run: python scripts/test-dnscrypt-compatibility.py --baseline-home .build/core-baseline --bundle .build/components-bundle --work .build/dnscrypt-compatibility
-      - run: docker build -f packaging/integrated/Dockerfile -t lovestdns:test .
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: packaging/integrated/Dockerfile
+          tags: lovestdns:test
+          load: true
+          cache-from: type=gha,scope=lovestdns-integrated
+          cache-to: type=gha,mode=max,scope=lovestdns-integrated
       - run: python scripts/test-integrated-container.py --image lovestdns:test --require-filter

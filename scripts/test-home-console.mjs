@@ -4,13 +4,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
+import { chromeBin, python } from './lib/cdp.mjs';
 
 const root=process.cwd(),stamp=Date.now();
 const out=path.join(root,'.build','home-console-'+stamp);
 const profile=path.join(out,'chrome');
 await fs.mkdir(out,{recursive:true});
-const python=process.env.LOVESTDNS_TEST_PYTHON ?? 'python';
-const chromeBin=process.env.LOVESTDNS_TEST_CHROME ?? (process.platform==='win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : 'google-chrome');
 const consoleHost='lovestdns-console.test';
 const fixture=spawn(python,['-B','scripts/home-console-fixture.py','--root',path.join(out,'fixture')],{cwd:root,stdio:['ignore','pipe','pipe'],windowsHide:true});
 let fixtureOutput='',fixtureError='';
@@ -145,7 +144,9 @@ try{
  await wait("!window.__homeReloadMarker && document.querySelector('.suite-config-workflow>summary')?.textContent.includes('查看最近任务')");
  await e("document.querySelector('.suite-config-workflow>summary').click()");
  await wait("document.querySelector('.suite-action-status')?.textContent.includes('重启完成 · DNS 已恢复应答')");
- await e("document.querySelector('.suite-action-status a').click()");
+ const verifyTarget = '.suite-action-status a[href="#config-query-domain"]';
+ await wait("document.querySelector('#config-query-domain')?.checkVisibility() && !document.querySelector('#config-query-domain').disabled");
+ await e("document.querySelector(" + JSON.stringify(verifyTarget) + ").click()");
  await wait("document.activeElement?.id==='config-query-domain'");
  await send('Emulation.setDeviceMetricsOverride',{width:1360,height:1050,deviceScaleFactor:1,mobile:false});
  await input('.suite-inline-query input','example.com');await click('验证样本查询');

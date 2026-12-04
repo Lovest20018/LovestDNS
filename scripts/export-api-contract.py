@@ -29,7 +29,7 @@ SOURCE_ROOT_FILES = (".gitignore", ".gitattributes", ".dockerignore", "install.p
                      "docker-compose.sidecar.yaml", "packaging/legacy/web-docker-ghcr.yml.disabled",
                      ".github/workflows/native-package.yml", "packaging/components.lock.json", "packaging/dnscrypt-source.lock.json",
                      "packaging/mosdns-filter.lock.json")
-TEXT_SUFFIXES = {".py", ".go", ".ts", ".tsx", ".js", ".mjs", ".css", ".json", ".html", ".md", ".yaml", ".yml", ".svg", ".txt", ".patch"}
+TEXT_SUFFIXES = {".py", ".go", ".mod", ".sum", ".ts", ".tsx", ".js", ".mjs", ".css", ".json", ".html", ".md", ".yaml", ".yml", ".svg", ".txt", ".patch"}
 BINARY_SUFFIXES = {".png"}
 
 

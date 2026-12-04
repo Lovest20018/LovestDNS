@@ -1,4 +1,4 @@
-import { suiteFetch } from './suiteApi';
+import { suiteFetch } from './suiteApi.ts';
 import type { FilterDecision } from './filterApi';
 
 export interface QueryEvent {

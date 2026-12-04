@@ -5,6 +5,9 @@ This helper reads the framed catalog produced by
 resolver endpoints. The catalog, query fingerprints and raw results are private
 cache evidence and must stay out of a public report.
 
+For fixture tests from this directory, run `go test ./...` and `go vet ./...`.
+The parent Go module pins the same DNS library version as the source archive.
+
 Build with the toolchain and vendored `github.com/miekg/dns` dependency from the
 source archive pinned by `packaging/dnscrypt-source.lock.json`. From a fresh
 directory containing that archive's `go.mod`, `go.sum` and `vendor` tree:

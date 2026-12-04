@@ -1,15 +1,14 @@
 // Reproducible browser regression against loopback-only synthetic state.
-// Build first. Set PYTHON and CHROME_BIN when the defaults are unavailable.
+// Build first. Override LOVESTDNS_TEST_PYTHON or LOVESTDNS_TEST_CHROME as needed.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { chromeBin, python } from './lib/cdp.mjs';
 
 const root = process.cwd();
 const output = path.join(root, '.build', `ui-optimization-${Date.now()}`);
 await fs.mkdir(output, { recursive: true });
-const python = process.env.PYTHON ?? 'python';
-const chromeBin = process.env.CHROME_BIN ?? (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : 'google-chrome');
 const fixture = spawn(python, ['scripts/ui-optimization-fixture.py', '--root', output], { cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
 let fixtureLog = '';
 fixture.stderr.on('data', (chunk) => { fixtureLog = (fixtureLog + chunk.toString()).slice(-20000); });
