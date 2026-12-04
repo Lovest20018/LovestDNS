@@ -105,7 +105,7 @@ def measure(root):
         deadline = time.monotonic() + 5
         while not recorder.events.empty() and time.monotonic() < deadline:
             time.sleep(.025)
-        recorder.stop.set()
+        recorder.stop()
         writer.join()
         recorder.store.close()
     state = recorder.store.summary()

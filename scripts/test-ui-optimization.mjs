@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { chromeBin, python } from './lib/cdp.mjs';
+import { chromeArgs, chromeBin, python } from './lib/cdp.mjs';
 
 const root = process.cwd();
 const output = path.join(root, '.build', `ui-optimization-${Date.now()}`);
@@ -22,10 +22,13 @@ try {
     fixture.stdout.on('data', (chunk) => { text += chunk.toString(); if (text.includes('\n')) { clearTimeout(timer); try { resolve(JSON.parse(text.split('\n')[0]).port); } catch (error) { reject(error); } } });
   });
   const origin = `http://127.0.0.1:${port}`;
-  chrome = spawn(chromeBin, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', '--user-data-dir=' + path.join(output, 'chrome'), 'about:blank'], { windowsHide: true, stdio: 'ignore' });
+  chrome = spawn(chromeBin, chromeArgs(path.join(output, 'chrome')), { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+  let chromeLog = '';
+  chrome.stderr.on('data', (chunk) => { chromeLog = (chromeLog + chunk.toString()).slice(-8000); });
+  chrome.on('error', (error) => { chromeLog += error.message; });
   let debugPort;
   for (let i = 0; i < 100; i++) { try { debugPort = (await fs.readFile(path.join(output, 'chrome/DevToolsActivePort'), 'utf8')).split('\n')[0]; break; } catch {} await sleep(100); }
-  assert(debugPort, 'Chrome debugging endpoint unavailable');
+  assert(debugPort, 'Chrome debugging endpoint unavailable: ' + chromeLog);
   const target = await (await fetch(`http://127.0.0.1:${debugPort}/json/new?about:blank`, { method: 'PUT' })).json();
   ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { ws.addEventListener('open', resolve, { once: true }); ws.addEventListener('error', reject, { once: true }); });

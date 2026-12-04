@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { chromeBin, python } from './lib/cdp.mjs';
+import { chromeArgs, chromeBin, python } from './lib/cdp.mjs';
 
 const root = process.cwd(), out = path.join(root, '.build', 'query-records-browser-' + Date.now());
 const profile = path.join(out, 'chrome');
@@ -13,7 +13,7 @@ let fixtureOutput = '', fixtureError = '';
 fixture.stdout.on('data', data => fixtureOutput += data);
 fixture.stderr.on('data', data => fixtureError = (fixtureError + data).slice(-20000));
 fixture.on('error', error => fixtureError += error.message);
-const chrome = spawn(chromeBin, ['--headless=new', '--disable-gpu', '--in-process-gpu', '--no-first-run', '--no-default-browser-check', '--no-proxy-server', '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+const chrome = spawn(chromeBin, chromeArgs(profile), { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
 let chromeError = '';
 chrome.stderr.on('data', data => chromeError = (chromeError + data).slice(-6000));
 chrome.on('error', error => chromeError += error.message);
@@ -27,7 +27,7 @@ try {
     if (port && base) break;
     await sleep(100);
   }
-  assert(port, 'isolated headless Chrome unavailable'); assert(base, 'fixture unavailable: ' + fixtureError);
+  assert(port, 'isolated headless Chrome unavailable: ' + chromeError); assert(base, 'fixture unavailable: ' + fixtureError);
   const target = await (await fetch('http://127.0.0.1:' + port + '/json/new?about:blank', { method: 'PUT' })).json();
   ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { ws.addEventListener('open', resolve, { once: true }); ws.addEventListener('error', reject, { once: true }); });

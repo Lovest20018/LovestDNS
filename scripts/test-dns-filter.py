@@ -254,7 +254,8 @@ def verify(binary, baseline, blocklist, queries):
         recorder = Recorder(work, work)
         recorder.core_events.start()
         assert recorder.core_events.listener, 'private event socket unavailable'
-        threading.Thread(target=recorder.write_loop, daemon=True).start()
+        writer = threading.Thread(target=recorder.write_loop, daemon=True)
+        writer.start()
         server = socketserver.UDPServer(('127.0.0.1', 0), Authority)
         server.calls = Counter()
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -428,8 +429,9 @@ def verify(binary, baseline, blocklist, queries):
             assert manager.status()['mode'] == 'recursive' and not manager.status()['available']
             report['restart_preserved_version'] = True
         finally:
-            recorder.stop.set()
-            recorder.core_events.listener.close()
+            recorder.stop()
+            writer.join(timeout=5)
+            recorder.store.close()
             server.shutdown()
             server.server_close()
         if blocklist:
