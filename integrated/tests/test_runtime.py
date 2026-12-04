@@ -1,12 +1,14 @@
 from contextlib import ExitStack
+import io
 import json
+import os
 from pathlib import Path
 import socket
 import socketserver
 import threading
 
 import pytest
-from runtime import observer, resources, entrypoint, component
+from runtime import observer, resources, entrypoint, component, dns_listeners
 
 
 @pytest.mark.parametrize('nonfinite', [False, True])
@@ -127,6 +129,52 @@ def test_redis_reports_persistence_and_separate_databases():
     assert result["db1"]["keys"] == 9
     assert result["rdb_last_bgsave_status"] == "err"
     assert "keyspace_hits" not in result
+
+
+def test_redis_requests_only_default_info_sections(monkeypatch):
+    info = b'# Memory\r\nused_memory:1024\r\n# Persistence\r\nloading:0\r\n# Stats\r\nkeyspace_hits:8\r\n'
+    request = []
+
+    class RedisSocket:
+        def __enter__(self): return self
+        def __exit__(self, *_): pass
+        def settimeout(self, timeout): assert timeout > 0
+        def connect(self, path): assert path == "redis.sock"
+        def sendall(self, data): request.append(data)
+        def makefile(self, mode): return io.BytesIO(b"$%d\r\n" % len(info) + info + b"\r\n")
+
+    monkeypatch.setattr(observer.socket, "AF_UNIX", object(), raising=False)
+    monkeypatch.setattr(observer.socket, "socket", lambda *_: RedisSocket())
+    assert observer.redis_stats("redis.sock") == {"used_memory": 1024, "loading": 0, "keyspace_hits": 8}
+    assert request == [b"*2\r\n$4\r\nINFO\r\n$7\r\ndefault\r\n"]
+
+
+def test_mosdns_listener_cache_tracks_in_place_and_atomic_replacement(tmp_path, monkeypatch):
+    path = tmp_path / "mosdns.yaml"
+    template = 'plugins:\n- type: udp_server\n  args:\n    listen: "127.0.0.1:{}"\n'
+    path.write_text(template.format(5353))
+    loads = []
+    load = dns_listeners.yaml.safe_load
+
+    def count(text):
+        loads.append(text)
+        return load(text)
+
+    monkeypatch.setattr(dns_listeners.yaml, "safe_load", count)
+    assert dns_listeners.configured_sockets("mosdns", tmp_path) == [("udp", "127.0.0.1", 5353)]
+    assert dns_listeners.configured_sockets("mosdns", tmp_path) == [("udp", "127.0.0.1", 5353)]
+    assert len(loads) == 1
+    first = path.stat()
+    path.write_text(template.format(5354))
+    os.utime(path, ns=(first.st_atime_ns, first.st_mtime_ns + 1_000_000_000))
+    assert dns_listeners.configured_sockets("mosdns", tmp_path) == [("udp", "127.0.0.1", 5354)]
+    second = path.stat()
+    replacement = path.with_suffix(".new")
+    replacement.write_text(template.format(5355))
+    os.utime(replacement, ns=(second.st_atime_ns, second.st_mtime_ns))
+    replacement.replace(path)
+    assert dns_listeners.configured_sockets("mosdns", tmp_path) == [("udp", "127.0.0.1", 5355)]
+    assert len(loads) == 3
 
 
 def test_cgroup_limit_and_web_reserve(tmp_path):

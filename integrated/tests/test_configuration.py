@@ -4,6 +4,7 @@ import pytest
 import yaml
 
 from runtime.configuration import Compiler, MARKERS, prepare
+from runtime.component import read_overrides
 
 
 def template():
@@ -58,6 +59,19 @@ def test_referenced_files_and_environment_are_bound_to_plan(config_root):
     (data / "custom_env.ini").write_text('CNAUTO="no"\n')
     with pytest.raises(ValueError, match="需重启"):
         prepare(data, base, {"CNAUTO": "yes"})
+
+
+def test_apply_and_component_use_the_same_literal_environment_values(config_root):
+    data, base = config_root
+    path = data / "custom_env.ini"
+    path.write_bytes(b'  # comment\r\n \tEMPTY="" \r\n LABEL=" O\'Brien " \r\n LABEL=" O\'Connor "  \r\n')
+    expected = {"EMPTY": "", "LABEL": " O'Connor "}
+    assert read_overrides(path) == expected
+    assert prepare(data, base, {"EMPTY": "existing"})["environment"] == expected
+    path.write_bytes(path.read_bytes() + b'BAD="value" trailing\r\n')
+    assert read_overrides(path) == expected
+    with pytest.raises(ValueError, match="第 5 行"):
+        prepare(data, base, {})
 
 
 @pytest.mark.parametrize("content", [

@@ -1,4 +1,4 @@
-"""Fixed core actions. All mutations run in one worker under the shared guard."""
+"""Fixed core actions coordinated with the watcher and service workers."""
 import hashlib
 import json
 import os
@@ -10,7 +10,7 @@ import time
 import xmlrpc.client
 
 from runtime.configuration import prepare, read_bounded
-from runtime.locking import maintenance_lock
+from runtime.locking import CONFIG_FILES, CORE_RELOAD, REDIS_SNAPSHOT, maintenance_locks
 from runtime.observer import UnixTransport, process_status, redis_stats
 
 
@@ -20,13 +20,15 @@ class ActionFailed(RuntimeError):
         self.details = details or {}
 
 
-def atomic_file(path, data):
+def atomic_file(path, data, *, mode=None):
     path = Path(path)
     if path.is_symlink():
         raise ValueError("Refusing symbolic-link configuration files")
     descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}-", dir=path.parent)
     try:
         with os.fdopen(descriptor, "wb") as stream:
+            if mode is not None:
+                os.chmod(temporary, mode)
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
@@ -114,7 +116,7 @@ class CoreActions:
         # The API worker may have accepted this action just before the automatic
         # watcher acquires the same guard. Its child reload has a 45s limit;
         # wait here without extending the short preview/config-write timeouts.
-        with maintenance_lock(self.state, timeout=60):
+        with maintenance_locks(self.state, CORE_RELOAD, CONFIG_FILES, timeout=60):
             env = self.environment()
             if env.get("CNAUTO") == "no":
                 raise ValueError("纯递归模式不支持 custom_mod 应用")
@@ -154,8 +156,9 @@ class CoreActions:
                 post = prepare(self.data, self.temporary / "mosdns_base.yaml", env)
                 if post["sha256"] != expected:
                     raise ValueError("应用后检测到外部配置变化")
-                self.control("start", "watcher")
+                # Even a failed start request may leave the watcher running.
                 watcher_stopped = False
+                self.control("start", "watcher")
                 self.wait_running("watcher")
                 record(self, "apply_custom_mod", recorded_inputs)
                 result = {"input_sha256": expected, "runtime_sha256": hashlib.sha256(fresh["candidate"].encode()).hexdigest(),
@@ -168,6 +171,11 @@ class CoreActions:
                     raise ActionFailed("无法暂停配置监听，未更改运行配置") from exc
                 rollback = {"attempted": True, "runtime_restored": False, "service_running": False}
                 try:
+                    if not watcher_stopped:
+                        current = self.states().get("watcher", {}).get("statename")
+                        if current in {"RUNNING", "STARTING", "BACKOFF"}:
+                            self.control("stop", "watcher")
+                        watcher_stopped = True
                     current = self.states().get("mosdns", {}).get("statename")
                     if current in {"RUNNING", "STARTING", "BACKOFF"}:
                         self.control("stop", "mosdns")
@@ -203,7 +211,7 @@ class CoreActions:
             raise ValueError("Redis 未接受后台保存请求，可能已有任务进行中")
 
     def save_snapshot(self):
-        with maintenance_lock(self.state):
+        with maintenance_locks(self.state, REDIS_SNAPSHOT):
             return self.save_snapshot_unlocked()
 
     def save_snapshot_unlocked(self):

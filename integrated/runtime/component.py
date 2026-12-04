@@ -7,6 +7,8 @@ import sys
 import time
 import tomllib
 
+from runtime.custom_env import parse_overrides
+
 RUN_DIR = Path(os.environ.get("SUITE_RUN_DIR", "/run/paopaodns-suite"))
 COMMANDS = {
     "redis": ["/usr/sbin/redis-server", "/tmp/redis.conf", "--daemonize", "no"],
@@ -22,12 +24,7 @@ COMMANDS = {
 
 
 def read_overrides(path):
-    values = {}
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
-        match = re.fullmatch(r'([_a-zA-Z0-9]+)="([^"\r\n]+)"', line)
-        if match:
-            values[match[1]] = match[2].replace("'", "")
-    return values
+    return parse_overrides(Path(path).read_bytes(), strict=False)
 
 
 def filter_command(command, env, binary, state, run):

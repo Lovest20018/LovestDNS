@@ -321,6 +321,67 @@ def test_concurrent_failed_logins_commit_at_most_five_attempts(client, monkeypat
         assert [tuple(row) for row in db.execute("SELECT address, count FROM attempts")] == [("127.0.0.1", 5)]
 
 
+@pytest.mark.parametrize("hash_step", ["check_password_hash", "generate_password_hash"])
+def test_password_change_uses_unlocked_hashing_and_compares_current_hash(client, monkeypatch, hash_step):
+    api, _, state = client
+    csrf = provision(client)
+    cookie = api.get_cookie(COOKIE).value
+    other_password = "concurrent-administrator-password"
+    replacement = browser_auth.generate_password_hash(other_password)
+    entered, release = threading.Event(), threading.Event()
+    hash_function = getattr(browser_auth, hash_step)
+
+    def paused(*args):
+        entered.set()
+        assert release.wait(5)
+        return hash_function(*args)
+
+    monkeypatch.setattr(browser_auth, hash_step, paused)
+
+    def change_password():
+        with server.app.test_client() as session:
+            session.set_cookie(COOKIE, cookie)
+            return session.post("/auth/password", headers={"X-CSRF-Token": csrf},
+                                json={"current_password": PASSWORD, "new_password": NEXT_PASSWORD})
+
+    with ThreadPoolExecutor(1) as worker:
+        change = worker.submit(change_password)
+        try:
+            assert entered.wait(3)
+            with closing(sqlite3.connect(state / "browser-auth.sqlite", timeout=.1)) as db, db:
+                assert db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("UPDATE admin SET password_hash=? WHERE id=1", (replacement,))
+        finally:
+            release.set()
+        assert change.result(timeout=3).status_code == 401
+    with database(state) as db:
+        assert db.execute("SELECT password_hash FROM admin").fetchone()[0] == replacement
+        assert db.execute("SELECT count(*) FROM sessions").fetchone()[0] == 1
+
+
+def test_gateway_guards_share_one_session_lookup_per_request(client, monkeypatch):
+    api, _, state = client
+    provision(client)
+    original = browser_auth.database
+    opens = []
+
+    def watched(root):
+        opens.append(root)
+        return original(root)
+
+    monkeypatch.setattr(browser_auth, "database", watched)
+    path = "/api/v1/gateway/config"
+    assert api.get(path).status_code == 200
+    assert opens == [state]
+    assert api.get(path).status_code == 200
+    assert opens == [state, state]
+    with original(state) as db:
+        db.execute("DELETE FROM sessions")
+    assert api.get(path).status_code == 401
+    assert opens == [state, state, state]
+
+
 def test_reset_command_supports_unicode_and_revokes_sessions(client):
     api, _, state = client
     provision(client)

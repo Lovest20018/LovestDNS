@@ -104,7 +104,7 @@ def redis_stats(path="/tmp/redis.sock"):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(2)
         sock.connect(str(path))
-        sock.sendall(b"*2\r\n$4\r\nINFO\r\n$3\r\nALL\r\n")
+        sock.sendall(b"*2\r\n$4\r\nINFO\r\n$7\r\ndefault\r\n")
         with sock.makefile("rb") as stream:
             header = stream.readline(80)
             if not re.fullmatch(rb"\$\d+\r\n", header):

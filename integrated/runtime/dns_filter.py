@@ -15,7 +15,7 @@ import uuid
 
 from runtime.filter_download import destination, download
 from runtime.filter_rules import MAX_LIST_BYTES, MAX_POLICY_BYTES, compile_policy, digest, encode_policy, encoded, normalized_domain, parse
-from runtime.locking import maintenance_lock
+from runtime.locking import CORE_RELOAD, DNS_FILTER, maintenance_locks
 from runtime.maintenance import atomic_file
 from runtime.query_wire import dns_message
 
@@ -139,8 +139,9 @@ class FilterStore:
         data = text.encode()
         key = digest(data)
         path = self.root / (key + '.list')
-        if not path.exists():
-            atomic_file(path, data)
+        with maintenance_locks(self.root.parent, DNS_FILTER):
+            if not path.exists():
+                atomic_file(path, data)
         return key
 
     def apply(self, old, model, *, allow_only=False):
@@ -156,7 +157,7 @@ class FilterStore:
             policy, total = compile_policy(model, self.list_text, cutoff)
         new = digest(policy)
         meta = {**model, 'rules': total}
-        with maintenance_lock(self.root.parent, timeout=5):
+        with maintenance_locks(self.root.parent, CORE_RELOAD, DNS_FILTER, timeout=5):
             if self.revision() != old:
                 raise ValueError('过滤配置已变化，请刷新后重试')
             atomic_file(self.root / (new + '.policy'), policy)
@@ -180,15 +181,16 @@ class FilterStore:
         return new
 
     def prune(self):
-        revisions = {self.revision(), self.revision('previous')} - {''}
-        contents = {item['content'] for revision in revisions for item in self.model(revision)['sources']}
-        for path in self.root.iterdir():
-            if not REVISION.fullmatch(path.stem):
-                continue
-            if path.suffix == '.list' and path.stem not in contents:
-                path.unlink(missing_ok=True)
-            if path.suffix in ('.policy', '.model') and path.stem not in revisions:
-                path.unlink(missing_ok=True)
+        with maintenance_locks(self.root.parent, DNS_FILTER):
+            revisions = {self.revision(), self.revision('previous')} - {''}
+            contents = {item['content'] for revision in revisions for item in self.model(revision)['sources']}
+            for path in self.root.iterdir():
+                if not REVISION.fullmatch(path.stem):
+                    continue
+                if path.suffix == '.list' and path.stem not in contents:
+                    path.unlink(missing_ok=True)
+                if path.suffix in ('.policy', '.model') and path.stem not in revisions:
+                    path.unlink(missing_ok=True)
 
 
 def validate_action(value):
@@ -361,8 +363,8 @@ class FilterManager:
         if runtime['revision'] != revision:
             # The durable pointer wins over a candidate left in RAM by an
             # interrupted manager. Never replay an uncommitted job.
-            with maintenance_lock(self.store.root.parent, timeout=.05):
-                activate_core(self.store.run, revision, verify=False)
+            with maintenance_locks(self.store.root.parent, CORE_RELOAD, DNS_FILTER, timeout=.05):
+                activate_core(self.store.run, self.store.revision(), verify=False)
             self.store.prune()
             return
         now = time.time()

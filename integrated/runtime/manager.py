@@ -6,7 +6,7 @@ from pathlib import Path
 import socketserver
 import threading
 
-from runtime.locking import MaintenanceBusy, maintenance_lock
+from runtime.locking import CONFIG_FILES, MaintenanceBusy, maintenance_locks
 from runtime.maintenance import ActionFailed, CoreActions
 from runtime.tasks import TaskStore, validate_submission
 
@@ -84,7 +84,7 @@ class Manager:
             if not self.inspection.acquire(blocking=False):
                 raise RuntimeError('配置检查正在进行，请稍后重试')
             try:
-                with maintenance_lock(self.actions.state, timeout=0.05):
+                with maintenance_locks(self.actions.state, CONFIG_FILES, timeout=0.05):
                     if operation == 'plan':
                         return self.actions.plan()
                     from runtime.config_state import status
@@ -180,7 +180,7 @@ def main():
     path = run / "manager.sock"
     path.unlink(missing_ok=True)
     # Bound admission before spawning threads. Slow previews cannot monopolize
-    # tasks/capabilities reads, and mutations remain protected by the core lock.
+    # tasks/capabilities reads, and mutations retain their domain locks.
     class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         daemon_threads = True
 

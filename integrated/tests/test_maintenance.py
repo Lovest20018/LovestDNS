@@ -8,7 +8,7 @@ import pytest
 
 from runtime import maintenance
 from runtime.maintenance import ActionFailed, CoreActions
-from runtime.locking import MaintenanceBusy, maintenance_lock
+from runtime.locking import CONFIG_FILES, CORE_RELOAD, DNS_FILTER, REDIS_SNAPSHOT, MaintenanceBusy, maintenance_lock, maintenance_locks
 from runtime.manager import Manager
 from runtime.tasks import TaskStore
 from test_configuration import template
@@ -150,11 +150,46 @@ def test_failed_start_restores_previous_runtime_and_environment(tmp_path):
     assert not (core.state / "last-application.json").exists()
 
 
-def test_guard_blocks_concurrent_config_writer(tmp_path):
+@pytest.mark.parametrize("domain", [CONFIG_FILES, CORE_RELOAD, DNS_FILTER, REDIS_SNAPSHOT])
+def test_full_guard_blocks_all_maintenance_domains(tmp_path, domain):
     with maintenance_lock(tmp_path):
         with pytest.raises(MaintenanceBusy):
-            with maintenance_lock(tmp_path, timeout=0.01):
+            with maintenance_locks(tmp_path, domain, timeout=0.01):
                 pytest.fail("Concurrent writer entered")
+
+
+@pytest.mark.parametrize("domains", [(REDIS_SNAPSHOT,), (CORE_RELOAD, DNS_FILTER)])
+def test_config_inspection_runs_during_unrelated_maintenance(tmp_path, domains):
+    core = FakeCore(tmp_path)
+    manager = Manager(core, TaskStore(core.state))
+    with maintenance_locks(core.state, *domains):
+        assert manager.dispatch({"operation": "plan"})["sha256"] == core.plan()["sha256"]
+        assert manager.dispatch({"operation": "config_state"})["files"]
+
+
+@pytest.mark.parametrize("stage", ["receipt", "last-application.json"])
+def test_apply_restops_watcher_before_rolling_back_publication_failure(tmp_path, monkeypatch, stage):
+    from runtime import config_state
+    core = FakeCore(tmp_path)
+    atomic = maintenance.atomic_file
+
+    def fail_publication(path, data):
+        if path.name == stage:
+            raise OSError("injected publication failure")
+        if path.name == "mosdns.yaml":
+            assert core.states()["watcher"]["statename"] == "STOPPED"
+        return atomic(path, data)
+
+    monkeypatch.setattr(maintenance, "atomic_file", fail_publication)
+    if stage == "receipt":
+        def fail_record(*_):
+            raise OSError("injected receipt failure")
+        monkeypatch.setattr(config_state, "record", fail_record)
+    with pytest.raises(ActionFailed) as failure:
+        core.apply(core.plan()["sha256"])
+    assert failure.value.details["rollback"]["runtime_restored"]
+    assert (core.temporary / "mosdns.yaml").read_text() == "old running configuration"
+    assert core.events[-4:] == [("stop", "watcher"), ("stop", "mosdns"), ("start", "mosdns"), ("start", "watcher")]
 
 
 def test_task_idempotency_serialization_and_crash_recovery(tmp_path):
@@ -300,10 +335,12 @@ def test_manager_dispatch_whitelists_operations(tmp_path):
 
 def test_snapshot_confirms_new_successful_rdb(tmp_path, monkeypatch):
     core = FakeCore(tmp_path)
-    old = int(time.time()) - 10
+    now = 1800000000
+    monkeypatch.setattr(maintenance.time, "time", lambda: now)
+    old = now - 10
     (core.data / "redis_dns_v2.rdb").write_bytes(b"REDIS0011payload")
     before = {"loading": 0, "rdb_bgsave_in_progress": 0, "rdb_last_save_time": old}
-    after = {**before, "rdb_last_save_time": int(time.time()), "rdb_last_bgsave_status": "ok", "rdb_changes_since_last_save": 3}
+    after = {**before, "rdb_last_save_time": now, "rdb_last_bgsave_status": "ok", "rdb_changes_since_last_save": 3}
     replies = iter((before, after))
     monkeypatch.setattr(maintenance, "redis_stats", lambda: next(replies))
     calls = []

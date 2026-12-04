@@ -2,6 +2,7 @@ import runpy
 from copy import deepcopy
 from pathlib import Path
 import sys
+import time
 
 import pytest
 
@@ -27,6 +28,16 @@ def test_local_fixture_checks_addresses_ipv6_negative_and_tcp_fallback(threaded_
     from dns_lab import Fixture, query
     fixture = Fixture(threaded_udp=threaded_udp)
     try:
+        # Verify UDP readiness before testing the answers. The Windows loopback
+        # path can drop the first packet sent to a newly bound UDP socket.
+        deadline = time.monotonic() + 2
+        while True:
+            try:
+                query(fixture.port, 'ready.cache.test', timeout=.2)
+                break
+            except TimeoutError:
+                if time.monotonic() >= deadline:
+                    raise
         assert query(fixture.port, 'valid.cache.test')['answers'][0]['value'] == '192.0.2.10'
         assert query(fixture.port, 'valid.cache.test', qtype=28)['answers'][0]['value'] == '2001:db8::10'
         assert query(fixture.port, 'missing.cache.test')['rcode'] == 3

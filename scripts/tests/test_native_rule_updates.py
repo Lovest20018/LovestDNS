@@ -142,7 +142,7 @@ def test_apply_rearms_watcher_after_atomic_publish(rules, core, monkeypatch, tmp
     core.control = lambda action, name: calls.append((action, name))
     core.wait_running = lambda name: calls.append(("wait", name))
     core.probe = lambda: calls.append(("probe",))
-    monkeypatch.setattr(rules, "maintenance_lock", lambda *args, **kwargs: nullcontext())
+    monkeypatch.setattr(rules, "maintenance_locks", lambda *args, **kwargs: nullcontext())
     monkeypatch.setattr(rules, "runtime_backup", lambda core: SimpleNamespace(restore=lambda: calls.append(("restore",))))
     monkeypatch.setattr(rules, "desired_files", lambda *args: {target: b"next"})
     def run(*args, **kwargs):
@@ -164,7 +164,7 @@ def test_failed_apply_restores_live_and_runtime_files_and_watcher(rules, core, m
     core.control = lambda action, name: calls.append((action, name))
     core.wait_running = lambda name: None
     core.probe = lambda: None
-    monkeypatch.setattr(rules, "maintenance_lock", lambda *args, **kwargs: nullcontext())
+    monkeypatch.setattr(rules, "maintenance_locks", lambda *args, **kwargs: nullcontext())
     monkeypatch.setattr(rules, "runtime_backup", lambda core: SimpleNamespace(restore=lambda: calls.append(("restore",))))
     monkeypatch.setattr(rules, "desired_files", lambda *args: {target: b"next"})
     def failed(*args, **kwargs):
@@ -190,7 +190,7 @@ def test_root_hints_restart_uses_supervisor_without_legacy_ps_probe(rules, core,
     core.control = lambda *args: None
     core.wait_running = lambda name: None
     core.probe = lambda: None
-    monkeypatch.setattr(rules, "maintenance_lock", lambda *args, **kwargs: nullcontext())
+    monkeypatch.setattr(rules, "maintenance_locks", lambda *args, **kwargs: nullcontext())
     monkeypatch.setattr(rules, "runtime_backup", lambda core: SimpleNamespace(restore=lambda: None))
     monkeypatch.setattr(rules, "desired_files", lambda *args: {target: b"next"})
     def forbidden(*args, **kwargs):

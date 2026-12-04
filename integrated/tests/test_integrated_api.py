@@ -9,6 +9,7 @@ import pytest
 from werkzeug.exceptions import NotFound
 import server
 from history import History
+from runtime.locking import CONFIG_FILES, CORE_RELOAD, DNS_FILTER, REDIS_SNAPSHOT, maintenance_locks
 
 AUTH = {"Authorization": "Bearer integrated-test"}
 
@@ -109,6 +110,36 @@ def test_history_is_bounded_and_filename_scoped(client):
     assert len(revisions) == 20
     assert api.get(f'/api/history/custom_mod.yaml/{revisions[0]["id"]}', headers=AUTH).status_code == 404
     assert api.get("/api/history/redis_dns_v2.rdb", headers=AUTH).status_code == 403
+
+
+@pytest.mark.parametrize("domains", [(REDIS_SNAPSHOT,), (CORE_RELOAD, DNS_FILTER)])
+def test_unrelated_maintenance_does_not_block_config_reads_or_writes(client, domains):
+    api, data, state = client
+    filename = "custom_env.ini"
+    (data / filename).write_bytes(b'VALUE="old"\r\n')
+    path = f"/api/v1/file/{filename}"
+    with maintenance_locks(state, *domains):
+        read = api.get(path, headers=AUTH)
+        assert read.status_code == 200
+        value = read.get_json()["data"]
+        assert value["content"] == 'VALUE="old"\n'
+        assert read.get_etag() == (server.file_revision(b'VALUE="old"\r\n'), False)
+        save = api.put(path, json={"content": 'VALUE="new"\n', "expected_revision": value["revision"]}, headers=AUTH)
+        assert save.status_code == 200
+
+
+def test_file_read_uses_published_bytes_while_config_write_has_a_pending_intent(client):
+    api, data, state = client
+    filename = "custom_env.ini"
+    original = b'VALUE="old"\n'
+    (data / filename).write_bytes(original)
+    with maintenance_locks(state, CONFIG_FILES):
+        server.history.prepare_write(filename, original, b'VALUE="new"\n')
+        read = api.get(f"/api/v1/file/{filename}", headers=AUTH)
+        assert read.status_code == 200
+        assert read.get_json()["data"]["content"] == original.decode()
+        assert read.get_etag() == (server.file_revision(original), False)
+        assert server.history.has_pending(filename)
 
 
 def test_history_failure_prevents_configuration_write(client, monkeypatch):

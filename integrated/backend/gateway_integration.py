@@ -16,7 +16,7 @@ from urllib.parse import urlsplit, urlencode
 from flask import jsonify, request
 from werkzeug.exceptions import BadRequest, Conflict, Forbidden, ServiceUnavailable, BadGateway
 from browser_auth import current_session, csrf_valid
-from runtime.locking import maintenance_lock, MaintenanceBusy
+from runtime.locking import CONFIG_FILES, MaintenanceBusy, maintenance_locks
 from runtime.admission import slots, CapacityBusy
 
 LIMIT = 512 * 1024
@@ -121,7 +121,7 @@ class Store:
     def save(self, value, expected):
         # Random revision carries no secret-derived digest. State is included by existing native/container backups.
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with maintenance_lock(self.root / 'gateway-config-lock'):
+        with maintenance_locks(self.root / 'gateway-config-lock', CONFIG_FILES):
             if self.read().get('revision') != expected: raise Conflict('联动配置已改变，请重新读取')
             value = {**value, 'revision': uuid.uuid4().hex}
             temp = self.root / ('.gateway-' + uuid.uuid4().hex)

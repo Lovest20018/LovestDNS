@@ -1,12 +1,14 @@
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+import io
 import ipaddress
 import json
 import os
 from pathlib import Path
 import queue
 import socket
+import socketserver
 import sqlite3
 import struct
 import time
@@ -15,7 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 from runtime.query_wire import Correlator, dns_message, name_at, MAX_PENDING, WAIT_SECONDS
-from runtime.query_store import Store
+from runtime.query_store import BLOCK_INDEX, STORAGE_BYTES, Store
 from runtime.query_recorder import Recorder, validate_request
 from runtime.query_capture import filter_program
 from runtime import filter_events, query_recorder
@@ -101,6 +103,54 @@ def test_tcp_gap_never_guesses_a_new_frame():
     frame = struct.pack('!H', len(dns())) + dns()
     recorder.feed(packet(frame, tcp=True, seq=105), 101, 3)
     assert recorder.counters['tcp_gaps'] == 1 and not events and not recorder.pending
+
+
+def test_tcp_activity_orders_stream_expiry_and_scans_are_throttled():
+    recorder, _ = correlator('tcp')
+    recorder.feed(packet(b'', tcp=True, seq=100, flags=2), 100, 1)
+    recorder.feed(packet(b'', reply=True, tcp=True, seq=200, flags=0x12), 100.1, 1.1)
+    recorder.feed(packet(b'', tcp=True, seq=101, flags=0x10), 109, 10)
+    assert [key[2] for key in recorder.streams] == [15453, 32123]
+    recorder.expire(11.05)
+    recorder.expire(11.15)
+    assert len(recorder.streams) == 2
+    recorder.expire(11.26)
+    assert [key[2] for key in recorder.streams] == [32123]
+    assert recorder.counters['tcp_idle_expirations'] == 1
+
+
+def test_saturated_recorder_replies_with_structured_retry():
+    class Server(query_recorder.RecorderAdmission, socketserver.TCPServer):
+        pass
+
+    def unexpectedly_admitted(*_):
+        pytest.fail('The saturated request was admitted')
+
+    accepted, peer = socket.socketpair()
+    with accepted, peer, Server(('127.0.0.1', 0), unexpectedly_admitted) as service:
+        assert all(service.slots.acquire(blocking=False) for _ in range(4))
+        service.process_request(accepted, None)
+        peer.settimeout(1)
+        with peer.makefile('rb') as stream:
+            line = stream.readline()
+            assert line.endswith(b'\n')
+            assert json.loads(line) == {'ok': False, 'code': 'query_retry', 'error': '查询记录服务繁忙，请重试'}
+            assert stream.read() == b''
+
+
+def test_client_reads_retry_sent_before_it_could_send_request(monkeypatch):
+    class RejectedSocket:
+        def __enter__(self): return self
+        def __exit__(self, *_): pass
+        def settimeout(self, _): pass
+        def connect(self, _): pass
+        def sendall(self, _): raise BrokenPipeError
+        def makefile(self, _): return io.BytesIO(query_recorder.IPC_BUSY_RESPONSE)
+
+    monkeypatch.setattr(socket, 'AF_UNIX', object(), raising=False)
+    monkeypatch.setattr(socket, 'socket', lambda *_: RejectedSocket())
+    with pytest.raises(query_recorder.QueryRetry, match='查询记录服务繁忙，请重试'):
+        server.runtime_client.query_records_request({'operation': 'status'})
 
 
 def test_only_confirmed_local_entry_is_correlated_and_pending_is_bounded():
@@ -237,13 +287,31 @@ def test_old_query_database_preserves_events_but_coverage_is_unknown(tmp_path):
 
 
 def test_store_physical_cap_applies_to_every_new_connection(tmp_path):
-    store = Store(tmp_path, max_bytes=128 * 1024)
-    with store.connect() as db:
-        assert db.execute('PRAGMA max_page_count').fetchone()[0] == 32
-    for batch in range(10):
-        store.append([event(batch * 100 + i) for i in range(100)])
-    assert store.path.stat().st_size <= 128 * 1024
-    assert store.path.with_name('events.sqlite-journal').stat().st_size == 0
+    with closing(Store(tmp_path, max_bytes=128 * 1024)) as store:
+        with closing(store.connect()) as db:
+            assert db.execute('PRAGMA max_page_count').fetchone()[0] == 32
+            assert db.execute('PRAGMA journal_mode').fetchone()[0] == 'wal'
+        for batch in range(10):
+            store.append([event(batch * 100 + i) for i in range(100)])
+            assert sum(path.stat().st_size for path in tmp_path.glob('events.sqlite*')) <= STORAGE_BYTES
+        assert store.path.stat().st_size <= 128 * 1024
+        assert not (tmp_path / 'events.sqlite-journal').exists()
+
+
+def test_wal_backpressure_bounds_disk_use_while_a_reader_pins_the_log(tmp_path):
+    with closing(Store(tmp_path, max_bytes=128 * 1024)) as store:
+        store.append([event()])
+        with closing(store.connect()) as reader:
+            reader.execute('BEGIN')
+            assert reader.execute('SELECT count(*) FROM events').fetchone() == (1,)
+            with pytest.raises(sqlite3.OperationalError, match='wal_budget'):
+                for i in range(128):
+                    store.append([event(i)])
+            assert reader.execute('SELECT count(*) FROM events').fetchone() == (1,)
+        assert sum(path.stat().st_size for path in tmp_path.glob('events.sqlite*')) <= STORAGE_BYTES
+        count = store.row_count
+        store.append([event(count + 1)])
+        assert store.row_count == count + 1
 
 
 def test_store_reuses_writer_and_reopens_after_errors_or_close(tmp_path, sqlite_trace):
@@ -257,8 +325,10 @@ def test_store_reuses_writer_and_reopens_after_errors_or_close(tmp_path, sqlite_
         store.analytics(1)
         store.clear()
         assert store._writer is writer
-        assert sqlite_trace.count('PRAGMA journal_mode=TRUNCATE') == 1
-        assert writer.execute('PRAGMA journal_mode').fetchone() == ('truncate',)
+        assert sqlite_trace.count('PRAGMA journal_mode=WAL') == 1
+        assert writer.execute('PRAGMA journal_mode').fetchone() == ('wal',)
+        assert writer.execute('PRAGMA wal_autocheckpoint').fetchone() == (store.wal_autocheckpoint,)
+        assert writer.execute('PRAGMA journal_size_limit').fetchone() == (store.wal_retain_bytes,)
 
         writer.close()
         store.append([event()])
@@ -274,7 +344,7 @@ def test_store_reuses_writer_and_reopens_after_errors_or_close(tmp_path, sqlite_
         store.close()
         store.append([event()])
         assert store.summary()['retained_rows'] == 3
-        assert sqlite_trace.count('PRAGMA journal_mode=TRUNCATE') == 4
+        assert sqlite_trace.count('PRAGMA journal_mode=WAL') == 4
 
 
 def test_six_column_store_migrates_and_filters_mixed_event_versions(tmp_path, monkeypatch):
@@ -287,12 +357,15 @@ def test_six_column_store_migrates_and_filters_mixed_event_versions(tmp_path, mo
     ]
     with closing(sqlite3.connect(tmp_path / 'events.sqlite')) as db, db:
         create_legacy_events_table(db)
+        db.execute("""CREATE INDEX blocked_seq ON events(seq) WHERE json_extract(payload,'$.filter.action') = 'block'""")
         for value in values:
             insert_legacy_event(db, value)
     with closing(Store(tmp_path)) as store:
         store.append(values)
         with closing(store.connect()) as db:
             assert db.execute('SELECT schema_ver FROM events ORDER BY seq').fetchall() == [(0,)] * 3 + [(1,)] * 3
+            assert db.execute("SELECT sql FROM sqlite_master WHERE name='blocked_seq'").fetchone() == (BLOCK_INDEX,)
+            assert db.execute("SELECT seq FROM events WHERE filter_action='block' ORDER BY seq").fetchall() == [(1,), (4,)]
         overview = store.analytics(1, now=now)
         assert overview['total'] == overview['evaluated'] == 6
         assert overview['blocked'] == 2 and overview['p95_ms'] == 9 and overview['latency_samples'] == 4
@@ -402,7 +475,7 @@ def test_full_legacy_database_recovers_schema_after_space_is_freed(tmp_path, mon
         store.append([kept])
         assert store.recent(decision='block')['events'] == [dict(kept, sequence=total + 1), *expected]
         assert store.path.stat().st_size == 128 * 1024
-        assert store.path.with_name('events.sqlite-journal').stat().st_size == 0
+        assert sum(path.stat().st_size for path in tmp_path.glob('events.sqlite*')) <= STORAGE_BYTES
 
 
 @pytest.mark.parametrize('operation', ['clear', 'prune'])
@@ -439,9 +512,6 @@ def test_reads_keep_schema_flags_from_before_snapshot(tmp_path, monkeypatch, ope
         before_pending = pending()
         assert len(before_recent['events']) == before_analytics['blocked'] == 2
         assert before_pending['total'] == 1 and before_pending['items'][0]['count'] == 2
-        # WAL lets the writer commit a schema change while both readers keep their old snapshots.
-        with store._write_connection() as db:
-            assert db.execute('PRAGMA journal_mode=WAL').fetchone() == ('wal',)
         with monkeypatch.context() as patch:
             patch.setattr(sqlite3, 'connect',
                           lambda *args, **kwargs: connect(*args, factory=PausedReadConnection, **kwargs))

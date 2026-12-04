@@ -8,6 +8,8 @@ from urllib.parse import urlsplit
 
 import yaml
 
+from runtime.custom_env import parse_overrides
+
 MAX_BYTES = 2 * 1024 * 1024
 MARKERS = ("zones_dns", "zones_seq", "zones_qname_top", "zones_qname_top6", "zones_qname_list", "swaps_match")
 TEMPLATE_ENV = {"CNAUTO", "CNFALL", "IPV6", "CUSTOM_FORWARD", "CUSTOM_FORWARD_TTL", "AUTO_FORWARD",
@@ -26,20 +28,6 @@ def read_bounded(path, limit=MAX_BYTES):
     if len(data) > limit:
         raise ValueError(f"文件过大：{path.name}")
     return data
-
-
-def overrides(data):
-    values = {}
-    for number, line in enumerate(data.decode("utf-8-sig").splitlines(), 1):
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        match = re.fullmatch(r'([_a-zA-Z0-9]+)="([^"\r\n]*)"', line)
-        if not match:
-            raise ValueError(f"custom_env.ini 第 {number} 行需要 KEY=\"VALUE\" 格式")
-        # Match the upstream exporter: empty overrides are not exported.
-        if match[2]:
-            values[match[1]] = match[2].replace("'", "")
-    return values
 
 
 def _domain(value):
@@ -254,7 +242,7 @@ def prepare(data_dir, template_path, boot_environment):
     data_dir = Path(data_dir)
     raw_env = read_bounded(data_dir / "custom_env.ini", 256 * 1024)
     env = dict(boot_environment)
-    values = overrides(raw_env)
+    values = parse_overrides(raw_env)
     if boot_environment.get('LOVESTDNS_SYSTEMD') == '1':
         from native.environment import validate
         validate(values)

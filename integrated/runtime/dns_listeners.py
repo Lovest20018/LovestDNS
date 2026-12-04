@@ -1,4 +1,5 @@
 """Bounded Linux process-socket observations, never host NAT or client-path claims."""
+from functools import lru_cache
 import ipaddress
 import os
 from pathlib import Path
@@ -19,6 +20,29 @@ def read_text(path):
     return data.decode('utf-8')
 
 
+@lru_cache(maxsize=16)
+def _mosdns_sockets(path, _inode, _mtime_ns, _size):
+    config = yaml.safe_load(read_text(path))
+    plugins = config.get('plugins') if isinstance(config, dict) else None
+    if not isinstance(plugins, list) or len(plugins) > 2048:
+        raise ValueError('unknown_mosdns_config')
+    result = []
+    for plugin in plugins:
+        if not isinstance(plugin, dict) or plugin.get('type') not in {'udp_server', 'tcp_server'}:
+            continue
+        args = plugin.get('args')
+        listen = args.get('listen') if isinstance(args, dict) else None
+        if not isinstance(listen, str):
+            continue
+        match = re.fullmatch(r'(\[[0-9a-fA-F:]+\]|[0-9.]*):(\d+)', listen)
+        if match:
+            address = match[1].strip('[]')
+            if address:
+                address = str(ipaddress.ip_address(address))
+            result.append((plugin['type'].split('_')[0], address, int(match[2])))
+    return tuple(result)
+
+
 def configured_sockets(component, directory):
     """Identify DNS listeners in generated files; omit unknown/custom syntax.
 
@@ -26,25 +50,9 @@ def configured_sockets(component, directory):
     files classifies its purpose, not whether every rule was loaded/applied.
     """
     if component == 'mosdns':
-        config = yaml.safe_load(read_text(directory / 'mosdns.yaml'))
-        plugins = config.get('plugins') if isinstance(config, dict) else None
-        if not isinstance(plugins, list) or len(plugins) > 2048:
-            raise ValueError('unknown_mosdns_config')
-        result = []
-        for plugin in plugins:
-            if not isinstance(plugin, dict) or plugin.get('type') not in {'udp_server', 'tcp_server'}:
-                continue
-            args = plugin.get('args')
-            listen = args.get('listen') if isinstance(args, dict) else None
-            if not isinstance(listen, str):
-                continue
-            match = re.fullmatch(r'(\[[0-9a-fA-F:]+\]|[0-9.]*):(\d+)', listen)
-            if match:
-                address = match[1].strip('[]')
-                if address:
-                    address = str(ipaddress.ip_address(address))
-                result.append((plugin['type'].split('_')[0], address, int(match[2])))
-        return result
+        path = directory / 'mosdns.yaml'
+        info = path.stat()
+        return list(_mosdns_sockets(path, info.st_ino, info.st_mtime_ns, info.st_size))
     role = {'unbound-raw': 'raw', 'unbound-forward': 'forward'}[component]
     text = read_text(directory / f'unbound_{role}.conf')
     section, port, interfaces = '', None, []

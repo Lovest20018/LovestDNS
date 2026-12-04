@@ -29,6 +29,7 @@ SUMMARY_WAIT_SECONDS = 1.5
 SUMMARY_BUSY = '正在计算解析概览'
 PENDING_BUSY = '正在读取待备注来源，请重试'
 SUMMARY_STATE_CHANGED = '查询记录采集状态已改变，请重试'
+IPC_BUSY_RESPONSE = '{"ok":false,"code":"query_retry","error":"查询记录服务繁忙，请重试"}\n'.encode()
 NEIGHBOR_CACHE_SECONDS = 3
 RECORD_FILTERS = {'limit', 'before', 'source', 'domain', 'qtype', 'exact', 'response', 'start', 'end', 'snapshot',
                   'decision', 'device_id', 'device_revision'}
@@ -39,6 +40,36 @@ OBSERVED_NUMBERS = {'hours': (1, 24), 'limit': (1, 100), 'offset': (0, 100000),
 COVERAGE_LOSS = ('kernel_drops', 'queue_drops', 'storage_drops', 'storage_errors', 'pending_evictions',
                  'stream_evictions', 'tcp_gaps', 'tcp_untracked_packets', 'discarded_pending',
                  'discarded_events', 'unparsed_packets', 'invalid_timing', 'capture_errors', 'core_event_drops')
+
+
+class RecorderAdmission(socketserver.ThreadingMixIn):
+    daemon_threads = True
+
+    def __init__(self, *args):
+        self.slots = threading.BoundedSemaphore(4)
+        super().__init__(*args)
+
+    def process_request(self, request, address):
+        if not self.slots.acquire(blocking=False):
+            try:
+                request.setblocking(False)
+                request.sendall(IPC_BUSY_RESPONSE)
+            except OSError:
+                pass
+            finally:
+                self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, address)
+        except BaseException:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, address):
+        try:
+            super().process_request_thread(request, address)
+        finally:
+            self.slots.release()
 
 
 class QueryRetry(RuntimeError):
@@ -513,6 +544,8 @@ class Recorder:
                                 if coverage and still_recording:
                                     self.store.record_coverage(*coverage)
                                     recorded_until = coverage[1]
+                            except sqlite3.Error:
+                                self.count('storage_errors')
                             finally:
                                 self.storage_lock.release()
                     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
@@ -585,25 +618,8 @@ def main():
     path = run / 'query-recorder.sock'
     path.unlink(missing_ok=True)
 
-    class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
-        daemon_threads = True
-        slots = threading.BoundedSemaphore(4)
-
-        def process_request(self, request, address):
-            if not self.slots.acquire(blocking=False):
-                self.shutdown_request(request)
-                return
-            try:
-                super().process_request(request, address)
-            except BaseException:
-                self.slots.release()
-                raise
-
-        def process_request_thread(self, request, address):
-            try:
-                super().process_request_thread(request, address)
-            finally:
-                self.slots.release()
+    class Server(RecorderAdmission, socketserver.UnixStreamServer):
+        pass
 
     try:
         with Server(str(path), Handler) as service:

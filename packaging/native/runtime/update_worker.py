@@ -107,8 +107,8 @@ def apply(root, p, value, instance, *, opener, channel='stable'):
         if manifest.get('version') != value['version'] or manifest.get('installation_receipt_v1') is not True:
             raise protocol.UpdateError('安装包版本或安装收据协议不匹配，未开始安装')
         space_for_install(p, package)
-        # The shared guard waits for an existing core task and prevents a new
-        # one from overlapping the installer's consistent data/state backup.
+        # Hold all maintenance domains through backup and install. The full
+        # guard acquires them in the same order as the service workers.
         with maintenance_lock(p['storage'] / 'state'):
             if installed_version(p['home']) != previous:
                 raise protocol.UpdateError('当前安装版本已变化，请重新检查更新')

@@ -9,7 +9,7 @@ import secrets
 import sqlite3
 import time
 
-from flask import jsonify, request
+from flask import g, jsonify, request
 from werkzeug.security import check_password_hash, generate_password_hash
 from state_database import create_database_inode, database_inode
 
@@ -45,6 +45,11 @@ def _open_database(path, inode):
         db.row_factory = sqlite3.Row
         if inode is None or _schema_inodes.get(path) != inode:
             path.chmod(0o600)
+            if db.in_transaction:
+                db.commit()
+            if db.execute("PRAGMA journal_mode=WAL").fetchone()[0] != 'wal':
+                raise sqlite3.OperationalError('Browser authentication requires SQLite WAL mode')
+            db.execute("BEGIN IMMEDIATE")
             db.execute("CREATE TABLE IF NOT EXISTS admin (id INTEGER PRIMARY KEY CHECK(id=1), password_hash TEXT NOT NULL, initial INTEGER NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, csrf TEXT NOT NULL, expires REAL NOT NULL, remembered INTEGER NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS attempts (address TEXT PRIMARY KEY, started REAL NOT NULL, count INTEGER NOT NULL)")
@@ -103,13 +108,19 @@ def session_digest(value):
 
 
 def current_session(root):
+    active_request = request._get_current_object()
+    cached = g.get("browser_auth_session")
+    if cached is not None and cached[0] is active_request and cached[1] == root:
+        return cached[2]
     cookie = request.cookies.get(COOKIE, "")
-    if not cookie or len(cookie) > 128:
-        return None
-    with database(root) as db:
-        row = db.execute("SELECT sessions.*, admin.initial FROM sessions JOIN admin ON admin.id=1 WHERE sessions.id=? AND expires>?",
-                         (session_digest(cookie), time.time())).fetchone()
-        return dict(row) if row else None
+    session = None
+    if cookie and len(cookie) <= 128:
+        with database(root) as db:
+            row = db.execute("SELECT sessions.*, admin.initial FROM sessions JOIN admin ON admin.id=1 WHERE sessions.id=? AND expires>?",
+                             (session_digest(cookie), time.time())).fetchone()
+        session = dict(row) if row else None
+    g.browser_auth_session = (active_request, root, session)
+    return session
 
 
 def same_origin():
@@ -283,13 +294,21 @@ def register(server):
         if not isinstance(next_password, str) or not 8 <= len(next_password) <= 256:
             return failure("管理员密码需为 8–256 个字符", 400)
         with database(server.STATE_DIR) as db:
-            db.execute("BEGIN IMMEDIATE")
             admin = db.execute("SELECT password_hash FROM admin WHERE id=1").fetchone()
-            if not check_password_hash(admin["password_hash"], current):
+        if admin is None or not check_password_hash(admin["password_hash"], current):
+            return failure("当前密码不正确", 401)
+        if hmac.compare_digest(current.encode(), next_password.encode()):
+            return failure("新密码需与当前密码不同", 400)
+        encoded = generate_password_hash(next_password)
+        with database(server.STATE_DIR) as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT 1 FROM sessions WHERE id=? AND expires>?",
+                              (session["id"], time.time())).fetchone():
+                return failure("请先登录", 401)
+            updated = db.execute("UPDATE admin SET password_hash=?, initial=0 WHERE id=1 AND password_hash=?",
+                                 (encoded, admin["password_hash"]))
+            if updated.rowcount != 1:
                 return failure("当前密码不正确", 401)
-            if hmac.compare_digest(current.encode(), next_password.encode()):
-                return failure("新密码需与当前密码不同", 400)
-            db.execute("UPDATE admin SET password_hash=?, initial=0 WHERE id=1", (generate_password_hash(next_password),))
             db.execute("DELETE FROM sessions")
             db.execute("DELETE FROM attempts")
             value, csrf = create_session(db, bool(session["remembered"]))

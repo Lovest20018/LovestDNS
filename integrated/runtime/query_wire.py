@@ -9,6 +9,7 @@ MAX_PENDING = 2048
 MAX_STREAMS = 128  # Directional streams, each at most one 65535-byte DNS frame.
 MAX_FRAME = 65537
 WAIT_SECONDS = 10
+EXPIRY_INTERVAL = .2
 TYPES = {1: 'A', 2: 'NS', 5: 'CNAME', 6: 'SOA', 12: 'PTR', 15: 'MX',
          16: 'TXT', 28: 'AAAA', 33: 'SRV', 64: 'SVCB', 65: 'HTTPS', 255: 'ANY'}
 RCODES = {0: 'NOERROR', 1: 'FORMERR', 2: 'SERVFAIL', 3: 'NXDOMAIN',
@@ -121,7 +122,7 @@ def ip_packet(data):
     if protocol not in (6, 17) or len(payload) < (20 if protocol == 6 else 8):
         raise ValueError('short_transport')
     sport, dport = struct.unpack_from('!HH', payload)
-    result = {'source': str(ipaddress.ip_address(source)), 'target': str(ipaddress.ip_address(target)),
+    result = {'source': ipaddress.ip_address(source), 'target': ipaddress.ip_address(target),
               'sport': sport, 'dport': dport, 'transport': 'tcp' if protocol == 6 else 'udp'}
     if protocol == 17:
         length = struct.unpack_from('!H', payload, 4)[0]
@@ -138,13 +139,19 @@ def ip_packet(data):
 
 class Correlator:
     def __init__(self, endpoints, emit, counters=None, session=None, local_addresses=None, *, counter_lock=None):
-        self.endpoints, self.emit = endpoints, emit
+        self.endpoints = {}
+        for item in endpoints:
+            key = item['transport'], item['port']
+            self.endpoints.setdefault(key, []).append((ipaddress.ip_address(item['address']), item))
+        self.emit = emit
         self.counters = counters if counters is not None else Counter()
         self.counter_lock = counter_lock if counter_lock is not None else threading.Lock()
         self.session = session or uuid.uuid4().hex
         self.pending, self.streams = OrderedDict(), OrderedDict()
         self.serial = 0
-        self.local_addresses = local_addresses
+        self.local_addresses = (None if local_addresses is None
+                                else {ipaddress.ip_address(address) for address in local_addresses})
+        self.next_expiry = -float('inf')
 
     def _count(self, key, amount=1):
         with self.counter_lock:
@@ -154,34 +161,34 @@ class Correlator:
         self._count('discarded_pending', len(self.pending))
         self.pending.clear()
         self.streams.clear()
+        self.next_expiry = -float('inf')
 
     def endpoint(self, packet, reply):
         address, port = (packet['source'], packet['sport']) if reply else (packet['target'], packet['dport'])
-        for item in self.endpoints:
-            if item['transport'] != packet['transport'] or item['port'] != port:
-                continue
-            configured = ipaddress.ip_address(item['address'])
-            actual = ipaddress.ip_address(address)
-            if self.local_addresses is not None and address not in self.local_addresses and not actual.is_loopback:
-                continue
+        candidates = self.endpoints.get((packet['transport'], port), ())
+        if not candidates or (self.local_addresses is not None
+                              and address not in self.local_addresses and not address.is_loopback):
+            return None
+        for configured, item in candidates:
             # IPv6 wildcard sockets can also own IPv4 service traffic.
-            if str(configured) == address or configured.is_unspecified and (configured.version == actual.version or configured.version == 6):
+            if configured == address or configured.is_unspecified and (configured.version == address.version or configured.version == 6):
                 return item
         return None
 
     def feed(self, data, wall, mono):
         try:
             packet = ip_packet(data)
-            if not self.endpoint(packet, False) and not self.endpoint(packet, True):
+            endpoints = self.endpoint(packet, False), self.endpoint(packet, True)
+            if endpoints == (None, None):
                 return
             if packet['transport'] == 'udp':
-                self.message(packet, packet['payload'], wall, mono)
+                self.message(packet, endpoints, packet['payload'], wall, mono)
             else:
-                self.tcp(packet, wall, mono)
+                self.tcp(packet, endpoints, wall, mono)
         except (ValueError, struct.error):
             self._count('unparsed_packets')
 
-    def tcp(self, packet, wall, mono):
+    def tcp(self, packet, endpoints, wall, mono):
         key = tuple(packet[k] for k in ('source', 'target', 'sport', 'dport'))
         reverse = (key[1], key[0], key[3], key[2])
         flags, seq, payload = packet['flags'], packet['seq'], packet['payload']
@@ -196,6 +203,9 @@ class Correlator:
                 self._count('stream_evictions')
             seq = (seq + 1) & 0xffffffff
         stream = self.streams.get(key)
+        if stream is not None:
+            stream['seen'] = mono
+            self.streams.move_to_end(key)
         if payload and stream is None:
             self._count('tcp_untracked_packets')
         if payload and stream is not None:
@@ -211,7 +221,6 @@ class Correlator:
                 if not stream['data']:
                     stream['wall'], stream['mono'] = wall, mono
                 stream['next'] = (stream['next'] + len(payload)) & 0xffffffff
-                stream['seen'] = mono
                 stream['data'].extend(payload)
                 if len(stream['data']) > MAX_FRAME:
                     self.streams.pop(key, None)
@@ -227,17 +236,17 @@ class Correlator:
                         break
                     message = bytes(stream['data'][2:length + 2])
                     del stream['data'][:length + 2]
-                    self.message(packet, message, stream['wall'], stream['mono'])
+                    self.message(packet, endpoints, message, stream['wall'], stream['mono'])
                     stream['wall'], stream['mono'] = wall, mono
         if flags & 5:
             self.streams.pop(key, None)
             if flags & 4:
                 self.streams.pop(reverse, None)
 
-    def message(self, packet, data, wall, mono):
+    def message(self, packet, endpoints, data, wall, mono):
         message = dns_message(data)
         reply = message['response']
-        endpoint = self.endpoint(packet, reply)
+        endpoint = endpoints[reply]
         if endpoint is None:
             return
         client = (packet['target'], packet['dport']) if reply else (packet['source'], packet['sport'])
@@ -250,8 +259,8 @@ class Correlator:
                 return
             self.serial += 1
             self.pending[key] = {'id': f'{self.session}:{self.serial}', 'observed_at': wall,
-                '_mono': mono, 'source_ip': client[0], 'source_port': client[1],
-                'entry_address': server[0], 'entry_port': server[1], 'component': endpoint['component'],
+                '_mono': mono, 'source_ip': str(client[0]), 'source_port': client[1],
+                'entry_address': str(server[0]), 'entry_port': server[1], 'component': endpoint['component'],
                 'transport': packet['transport'], 'domain': message['domain'], 'qtype': message['qtype'],
                 'record_type': TYPES.get(message['qtype'], str(message['qtype'])), 'qclass': message['qclass'],
                 'same_key_packets': 1, 'rcode': None, 'rcode_value': None, 'answer_count': None,
@@ -282,6 +291,9 @@ class Correlator:
         self.emit(event)
 
     def expire(self, mono):
+        if mono < self.next_expiry:
+            return
+        self.next_expiry = mono + EXPIRY_INTERVAL
         while self.pending:
             key, event = next(iter(self.pending.items()))
             if mono - event['_mono'] < WAIT_SECONDS:
@@ -289,7 +301,9 @@ class Correlator:
             del self.pending[key]
             self.publish(event)
             self._count('no_response_observed')
-        for key, stream in list(self.streams.items()):
-            if mono - stream['seen'] > WAIT_SECONDS:
-                del self.streams[key]
-                self._count('tcp_idle_expirations')
+        while self.streams:
+            key, stream = next(iter(self.streams.items()))
+            if mono - stream['seen'] <= WAIT_SECONDS:
+                break
+            del self.streams[key]
+            self._count('tcp_idle_expirations')

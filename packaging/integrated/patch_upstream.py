@@ -63,6 +63,21 @@ def patch_watcher(text):
 fi
 while true; do
     file_list=''')
+    # Watch directory entries so an atomic replacement and an in-place edit
+    # both wake the watcher. Keep upstream's mode-dependent file list.
+    text = replace_once(text, 'inotifywait -e modify,delete $file_list && sleep 1 && reload_dns check',
+                        '''watch_dirs=
+    watch_pattern=
+    for watched in $file_list; do
+        dir="${watched%/*}/"
+        case " $watch_dirs " in
+            *" $dir "*) ;;
+            *) watch_dirs="$watch_dirs $dir" ;;
+        esac
+        escaped=$(printf '%s' "$watched" | sed 's/[.]/[.]/g')
+        watch_pattern="${watch_pattern:+$watch_pattern|}$escaped"
+    done
+    inotifywait -e close_write,moved_to,delete --include "^($watch_pattern)$" $watch_dirs && sleep 1 && reload_dns check''')
     # Preserve the requested force flag; upstream overwrites it inside CNAUTO.
     text = replace_once(text, '    if [ "$CNAUTO" != "no" ]; then\n        export reload_mosdns=0',
                         '    if [ "$CNAUTO" != "no" ]; then\n        : # Keep force reload flag')

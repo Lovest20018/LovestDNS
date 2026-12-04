@@ -91,9 +91,17 @@ def query_records_request(payload):
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(4)
             sock.connect(str(path))
-            sock.sendall(json.dumps(payload).encode() + b'\n')
+            rejected = False
+            try:
+                sock.sendall(json.dumps(payload).encode() + b'\n')
+            except BrokenPipeError:
+                # Admission may reply and shut down before the client sends.
+                # Read any queued retry response before treating it as offline.
+                rejected = True
             with sock.makefile('rb') as stream:
                 raw = stream.readline(512 * 1024 + 1)
+            if rejected and not raw:
+                raise RuntimeError('查询记录服务暂不可用')
         if len(raw) > 512 * 1024 or not raw.endswith(b'\n'):
             raise RuntimeError('查询记录响应超过上限')
         value = json.loads(raw)

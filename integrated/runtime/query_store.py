@@ -13,9 +13,14 @@ from runtime.source_devices import address_owners, observed_ip
 MAX_ROWS = 100000
 MAX_AGE = 24 * 3600
 DATABASE_BYTES = 31 * 1024 * 1024
-STORAGE_BYTES = 64 * 1024 * 1024  # Reserve room for rollback page/header overhead too.
+STORAGE_BYTES = 64 * 1024 * 1024
+PAGE_BYTES = 4096
+WAL_FRAME_BYTES = PAGE_BYTES + 24
+WAL_HEADER_BYTES = 32
+WAL_INDEX_RESERVE = 256 * 1024
 MAX_COVERAGE_INTERVALS = 2048
-BLOCK_PREDICATE = "json_extract(payload,'$.filter.action') = 'block'"
+BLOCK_PREDICATE = "filter_action = 'block'"
+BLOCK_INDEX = f'CREATE INDEX blocked_seq ON events(seq) WHERE {BLOCK_PREDICATE}'
 TYPED_COLUMNS = {
     'schema_ver': 'INTEGER NOT NULL DEFAULT 0',
     'outcome': 'TEXT',
@@ -51,17 +56,29 @@ class Store:
             raise ValueError('query_database_exceeds_limit')
         self.lock = threading.RLock()
         self.max_rows, self.max_age, self.max_bytes = max_rows, max_age, max_bytes
+        self.page_limit = max_bytes // PAGE_BYTES
+        self.wal_path = self.path.with_suffix('.sqlite-wal')
+        self.wal_autocheckpoint = max(1, min(64, self.page_limit // 4))
+        self.wal_retain_bytes = WAL_HEADER_BYTES + self.wal_autocheckpoint * WAL_FRAME_BYTES
+        # Reserve a full database's worth of WAL frames for one transaction,
+        # plus space for SQLite's shared-memory WAL index.
+        transaction_bytes = WAL_HEADER_BYTES + self.page_limit * WAL_FRAME_BYTES
+        self.wal_headroom = min(4 * self.wal_retain_bytes,
+                                STORAGE_BYTES - max_bytes - transaction_bytes - WAL_INDEX_RESERVE)
+        if self.wal_headroom < 0:
+            raise ValueError('query_database_exceeds_limit')
         self._writer = None
         self.has_typed_columns = self.has_block_index = False
         self.has_coverage = self.has_retention = self.has_time_index = False
         columns = ', '.join(f'{name} {definition}' for name, definition in TYPED_COLUMNS.items())
         try:
-            with self._write_connection() as db:
+            with self._write_connection() as db, self._transaction(db):
                 db.execute(f'''CREATE TABLE IF NOT EXISTS events (
                     seq INTEGER PRIMARY KEY AUTOINCREMENT, observed REAL NOT NULL,
                     source TEXT NOT NULL, domain TEXT NOT NULL, qtype INTEGER NOT NULL,
                     payload TEXT NOT NULL, {columns})''')
                 self.row_count = db.execute('SELECT count(*) FROM events').fetchone()[0]
+            with self._write_connection() as db:
                 self._ensure_optional_schema(db)
             self.path.chmod(0o600)
             self.prune()
@@ -73,20 +90,41 @@ class Store:
         db = sqlite3.connect(self.path, timeout=2, check_same_thread=not writer)
         try:
             if writer:
-                db.execute('PRAGMA page_size=4096')
-                if db.execute('PRAGMA page_size').fetchone()[0] != 4096:
+                db.execute(f'PRAGMA page_size={PAGE_BYTES}')
+                if db.execute('PRAGMA page_size').fetchone()[0] != PAGE_BYTES:
                     raise ValueError('query_database_page_size')
-                # Rollback journal mode is connection-local. Readers leave it alone.
-                if db.execute('PRAGMA journal_mode=TRUNCATE').fetchone()[0] != 'truncate':
+                if db.execute('PRAGMA journal_mode=WAL').fetchone()[0] != 'wal':
                     raise sqlite3.OperationalError('query_database_journal_mode')
-            page_limit = self.max_bytes // 4096
-            if db.execute(f'PRAGMA max_page_count={page_limit}').fetchone()[0] != page_limit:
+                db.execute(f'PRAGMA wal_autocheckpoint={self.wal_autocheckpoint}')
+                db.execute(f'PRAGMA journal_size_limit={self.wal_retain_bytes}')
+                # Commit each changed page once, even during clear or migration.
+                db.execute('PRAGMA cache_spill=OFF')
+            if db.execute(f'PRAGMA max_page_count={self.page_limit}').fetchone()[0] != self.page_limit:
                 raise ValueError('query_database_exceeds_limit')
-            db.execute('PRAGMA journal_size_limit=0')
         except BaseException:
             db.close()
             raise
         return db
+
+    @contextmanager
+    def _transaction(self, db):
+        try:
+            wal_bytes = self.wal_path.stat().st_size
+        except FileNotFoundError:
+            wal_bytes = 0
+        if wal_bytes > self.wal_headroom:
+            # Autocheckpoint cannot reclaim pages pinned by an active reader.
+            # Skip the write if the log can't make room without waiting on one.
+            db.execute('PRAGMA busy_timeout=0')
+            try:
+                busy, _, _ = db.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()
+            finally:
+                db.execute('PRAGMA busy_timeout=2000')
+            if busy:
+                raise sqlite3.OperationalError('query_database_wal_budget')
+        with db:
+            db.execute('BEGIN')
+            yield
 
     @contextmanager
     def _write_connection(self):
@@ -111,10 +149,10 @@ class Store:
                 self._writer.close()
                 self._writer = None
 
-    @staticmethod
-    def _create_if_space(db, statement):
+    def _create_if_space(self, db, statement):
         try:
-            db.execute(statement)
+            with self._transaction(db):
+                db.execute(statement)
         except sqlite3.Error as exc:
             if getattr(exc, 'sqlite_errorcode', None) != sqlite3.SQLITE_FULL:
                 raise
@@ -132,8 +170,7 @@ class Store:
         if not self.has_typed_columns:
             columns = {row[1] for row in db.execute('PRAGMA table_info(events)')}
             try:
-                with db:
-                    db.execute('BEGIN')
+                with self._transaction(db):
                     for name, definition in TYPED_COLUMNS.items():
                         if name not in columns:
                             db.execute(f'ALTER TABLE events ADD COLUMN {name} {definition}')
@@ -142,13 +179,27 @@ class Store:
                     raise
             else:
                 self.has_typed_columns = True
-        if not self.has_block_index:
-            self.has_block_index = self._create_if_space(
-                db, f'CREATE INDEX IF NOT EXISTS blocked_seq ON events(seq) WHERE {BLOCK_PREDICATE}')
+        if self.has_typed_columns and not self.has_block_index:
+            existing = db.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name='blocked_seq'").fetchone()
+            if existing == (BLOCK_INDEX,):
+                self.has_block_index = True
+                return
+            try:
+                with self._transaction(db):
+                    db.execute('DROP INDEX IF EXISTS blocked_seq')
+                    # Older events still read their other fields from the payload.
+                    db.execute("""UPDATE events SET filter_action=json_extract(payload,'$.filter.action')
+                                  WHERE schema_ver=0 AND json_extract(payload,'$.filter.action') IN ('block','allow','pass')""")
+                    db.execute(BLOCK_INDEX)
+            except sqlite3.Error as exc:
+                if getattr(exc, 'sqlite_errorcode', None) != sqlite3.SQLITE_FULL:
+                    raise
+            else:
+                self.has_block_index = True
 
     def prune(self, now=None):
         with self._write_connection() as db:
-            with db:
+            with self._transaction(db):
                 cutoff = (time.time() if now is None else now) - self.max_age
                 removed_coverage = (db.execute('DELETE FROM coverage WHERE end <= ?', (cutoff,)).rowcount
                                     if self.has_coverage else 0)
@@ -175,7 +226,7 @@ class Store:
     def record_coverage(self, start, end):
         if start >= end:
             return
-        with self._write_connection() as db, db:
+        with self._write_connection() as db, self._transaction(db):
             if not self.has_coverage:
                 return
             previous = db.execute('SELECT start,end FROM coverage ORDER BY start DESC LIMIT 1').fetchone()
@@ -187,7 +238,7 @@ class Store:
                            (MAX_COVERAGE_INTERVALS - 1,))
 
     def invalidate_coverage_after(self, cutoff):
-        with self._write_connection() as db, db:
+        with self._write_connection() as db, self._transaction(db):
             if not self.has_coverage:
                 return
             db.execute('DELETE FROM coverage WHERE start >= ?', (cutoff,))
@@ -215,7 +266,7 @@ class Store:
                 values.append(row)
 
             def insert():
-                with db:
+                with self._transaction(db):
                     excess = max(0, self.row_count + len(values) - self.max_rows)
                     removed = self.evict(db, excess) if excess else 0
                     db.executemany(f'INSERT INTO events({columns}) VALUES({placeholders})', values)
@@ -230,7 +281,7 @@ class Store:
                     raise
                 # FULL rolls back the batch. Bounded eviction+one retry avoids
                 # growth, a retry loop, and any dependency on the DNS process.
-                with db:
+                with self._transaction(db):
                     removed = self.evict(db, 1024)
                 self.row_count -= removed
                 if removed:
@@ -311,10 +362,13 @@ class Store:
         start = end - hours * 3600
         width = 300 if hours == 1 else 3600
         cutoff = end - self.max_age
+        window = 'observed>=? AND observed<?'
+        bounds = max(cutoff, start), end
         # Read one SQLite snapshot without holding the producer's application lock.
-        # Release it before counting, sorting or serializing.
         with closing(self.connect()) as db:
+            db.execute('PRAGMA temp_store=MEMORY')
             has_typed = self.has_typed_columns
+            has_block_index = self.has_block_index
             has_retention = self.has_retention
             has_coverage = self.has_coverage
             db.execute('BEGIN')
@@ -324,46 +378,72 @@ class Store:
             if has_coverage:
                 coverage = db.execute('SELECT start,end FROM coverage WHERE end>? AND start<? ORDER BY start',
                                       (max(start, lost_before), end)).fetchall()
-            rows = db.execute(f'''SELECT observed,source,domain,
-                CASE WHEN {self._event_column('outcome', 'outcome', has_typed)}='response_observed'
-                     THEN {self._event_column('elapsed_ms', 'elapsed_ms', has_typed)} END,
-                {self._event_column('filter_action', 'filter.action', has_typed)},
-                {self._event_column('timing_scope', 'timing_scope', has_typed)}
-                FROM events WHERE observed>=? AND observed<?''', (max(cutoff, start), end)).fetchall()
-        buckets = [{'start': left, 'end': left + width, 'count': 0,
+            # Large windows often include almost all retained events. Scan in
+            # row order instead of chasing one table page per time-index entry.
+            table = 'events'
+            if self.has_time_index:
+                first = db.execute('SELECT observed FROM events ORDER BY observed LIMIT 1').fetchone()
+                if first and bounds[0] <= first[0] < end:
+                    table = 'events NOT INDEXED'
+            action = 'filter_action' if has_block_index else self._event_column('filter_action', 'filter.action', has_typed)
+            block = f"{action} = 'block'"
+            counts = dict(db.execute(f'''SELECT CAST((observed-?)/? AS INTEGER), count(*)
+                    FROM {table} WHERE {window} GROUP BY 1''', (start, width, *bounds)))
+            domains = db.execute(f'''SELECT domain,count(*) FROM {table} WHERE {window}
+                GROUP BY domain ORDER BY count(*) DESC,domain LIMIT 10''', bounds).fetchall()
+            source_count, evaluated, blocked, sources, blocked_sources, grouped_rows = db.execute(f'''
+                WITH by_source AS MATERIALIZED (
+                    SELECT source,count(*) AS total,
+                        count(*) FILTER (WHERE {action} IN ('block','allow','pass')) AS evaluated,
+                        count(*) FILTER (WHERE {block}) AS blocked
+                    FROM {table} WHERE {window} GROUP BY source
+                )
+                SELECT count(*),coalesce(sum(evaluated),0),coalesce(sum(blocked),0),
+                       (SELECT json_group_array(json_array(source,total)) FROM
+                           (SELECT source,total FROM by_source ORDER BY total DESC,source LIMIT 10)),
+                       (SELECT json_group_array(json_array(source,blocked)) FROM
+                           (SELECT source,blocked FROM by_source WHERE blocked>0 ORDER BY blocked DESC,source LIMIT 10)),
+                       (SELECT json_group_array(json_array(source,total,blocked)) FROM by_source WHERE ?)
+                FROM by_source''',
+                (*bounds, devices is not None)).fetchone()
+
+            outcome = self._event_column('outcome', 'outcome', has_typed)
+            elapsed = self._event_column('elapsed_ms', 'elapsed_ms', has_typed)
+            scope = self._event_column('timing_scope', 'timing_scope', has_typed)
+            samples, p95, scopes = db.execute(f'''
+                WITH samples AS MATERIALIZED (
+                    SELECT {elapsed} AS ms, COALESCE(NULLIF(NULLIF({scope}, ''), 0), 'unknown') AS scope
+                    FROM {table} WHERE {window} AND {outcome}='response_observed'
+                      AND typeof({elapsed}) IN ('integer','real') AND {elapsed} BETWEEN 0 AND ?
+                ), totals AS (SELECT count(*) AS n FROM samples)
+                SELECT n,
+                       (SELECT ms FROM samples ORDER BY ms DESC LIMIT 1
+                        OFFSET (SELECT n/20 FROM totals)),
+                       (SELECT json_group_object(scope,n) FROM (SELECT scope,count(*) AS n FROM samples GROUP BY scope))
+                FROM totals''', (*bounds, float_info.max)).fetchone()
+
+        buckets = [{'start': left, 'end': left + width, 'count': counts.get(i, 0),
                     'coverage': bucket_coverage(left, left + width, coverage, lost_before)}
-                   for left in range(start, end, width)]
-        sources, domains, blocked_sources, elapsed, scopes = Counter(), Counter(), Counter(), [], Counter()
-        evaluated = 0
-        for observed, source, domain, sample, action, scope in rows:
-            buckets[int((observed - start) // width)]['count'] += 1
-            sources[source] += 1
-            domains[domain] += 1
-            if type(sample) in (int, float) and 0 <= sample < float('inf'):
-                elapsed.append(sample)
-                scopes[scope or 'unknown'] += 1
-            if action in ('block', 'allow', 'pass'):
-                evaluated += 1
-            if action == 'block':
-                blocked_sources[source] += 1
-        elapsed.sort()
+                   for i, left in enumerate(range(start, end, width))]
         overview = {'start': start, 'end': end, 'snapshot': snapshot[0] if snapshot else 0,
-                'total': len(rows), 'source_count': len(sources), 'latency_samples': len(elapsed), 'latency_scopes': dict(scopes),
-                'p95_ms': elapsed[(95 * len(elapsed) + 99) // 100 - 1] if elapsed else None,
-                'buckets': buckets, 'domains': rank(domains), 'sources': rank(sources),
-                'evaluated': evaluated, 'blocked': sum(blocked_sources.values()), 'blocked_sources': rank(blocked_sources)}
+                'total': sum(counts.values()), 'source_count': source_count,
+                'latency_samples': samples, 'latency_scopes': json.loads(scopes), 'p95_ms': p95,
+                'buckets': buckets, 'domains': [{'value': v, 'count': n} for v, n in domains],
+                'sources': [{'value': v, 'count': n} for v, n in json.loads(sources)],
+                'evaluated': evaluated, 'blocked': blocked,
+                'blocked_sources': [{'value': v, 'count': n} for v, n in json.loads(blocked_sources)]}
         if devices is not None:
             owners = address_owners(devices)
             groups = {device['device_id']: device for device in devices}
             grouped, grouped_blocks = Counter(), Counter()
-            for source, count in sources.items():
+            for source, count, blocked_count in json.loads(grouped_rows):
                 key = owners.get(source)
                 if key is None:
                     ip = observed_ip(source)
                     key = owners.get(ip, ip)
                 grouped[key] += count
-                if source in blocked_sources:
-                    grouped_blocks[key] += blocked_sources[source]
+                if blocked_count:
+                    grouped_blocks[key] += blocked_count
             overview.update(device_sources=device_rank(grouped, groups),
                             blocked_device_sources=device_rank(grouped_blocks, groups))
         return overview
@@ -409,7 +489,7 @@ class Store:
 
     def clear(self):
         with self._write_connection() as db:
-            with db:
+            with self._transaction(db):
                 db.execute('DELETE FROM events')
                 if self.has_coverage:
                     db.execute('DELETE FROM coverage')

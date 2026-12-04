@@ -20,7 +20,7 @@ from dns_wire import RECORD_TYPES, TYPE_NAMES, parse_response
 from history import History
 import runtime_client
 from config_versions import revision as file_revision, expected_revision, check_revision
-from runtime.locking import MaintenanceBusy, maintenance_lock
+from runtime.locking import CONFIG_FILES, MaintenanceBusy, maintenance_locks
 from runtime.maintenance import atomic_file
 from runtime.tasks import validate_submission
 from runtime.admission import CapacityBusy, slots
@@ -69,7 +69,7 @@ def _configuration_stamp(path):
 
 
 def _original_write(filename, payload, before, stamp):
-    """Write exact UTF-8 bytes while retaining the upstream inotify contract."""
+    """Publish exact UTF-8 bytes for readers and the directory watcher."""
     path = base._safe_path(filename)
     if path is None:
         return False, "File not allowed"
@@ -79,25 +79,20 @@ def _original_write(filename, payload, before, stamp):
     if _configuration_stamp(path) != stamp:
         before = _configuration_bytes(filename, path)
     try:
-        with base.WRITE_LOCKS[filename]:
-            Path(path).parent.mkdir(parents=True, exist_ok=True)
-            if before is not None:
-                try:
-                    backup = Path(str(path) + ".bak")
-                    if not backup.is_symlink() and (
-                        not backup.exists() or (backup.is_file() and not backup.samefile(path))
-                    ):
-                        atomic_file(backup, before)
-                except (OSError, ValueError):
-                    pass  # The durable intent is the authoritative backup.
+        target = Path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        mode = None
+        if before is not None:
+            mode = target.stat().st_mode & 0o777
             try:
-                with open(path, "wb") as target:
-                    target.write(payload)
-                    target.flush()
-                    os.fsync(target.fileno())
-            except OSError:
-                _restore_failed_write(path, before is not None, before or b"")
-                raise
+                backup = target.with_name(target.name + ".bak")
+                if not backup.is_symlink() and (
+                    not backup.exists() or (backup.is_file() and not backup.samefile(target))
+                ):
+                    atomic_file(backup, before)
+            except (OSError, ValueError):
+                pass  # The durable intent is the authoritative backup.
+        atomic_file(target, payload, mode=mode)
         return True, ""
     except OSError as exc:
         return False, str(exc)
@@ -105,7 +100,7 @@ def _original_write(filename, payload, before, stamp):
 
 def historized_write(filename, content):
     try:
-        with maintenance_lock(STATE_DIR):
+        with maintenance_locks(STATE_DIR, CONFIG_FILES):
             return _write_with_history(filename, content)
     except MaintenanceBusy as exc:
         raise Conflict(str(exc)) from exc
@@ -139,11 +134,12 @@ def _write_with_history(filename, content):
 
 
 def _configuration_bytes(filename, path):
-    if not Path(path).exists():
-        return None
     limit = base.FILE_SIZE_LIMITS.get(filename, base.FILE_SIZE_LIMITS["_default"])
-    with Path(path).open("rb") as source:
-        content = source.read(limit + 1)
+    try:
+        with Path(path).open("rb") as source:
+            content = source.read(limit + 1)
+    except FileNotFoundError:
+        return None
     if len(content) > limit:
         raise ValueError("Existing configuration exceeds history size limit")
     return content
@@ -338,12 +334,14 @@ def recover_configuration_history():
     # Lazy recovery also works for prefork workers and after a process crash.
     # The mutation path does this under its own lock immediately before writing.
     filename = (request.view_args or {}).get("filename")
-    if request.method == "GET" and filename in base.ALLOWED_FILES:
+    operation = request.endpoint or ''
+    if (request.method == "GET" and filename in base.ALLOWED_FILES
+            and operation in {"list_history", "read_history", "v1.history_list", "v1.history_read"}):
         path = base._safe_path(filename)
         if path is not None:
             try:
                 if history.has_pending(filename):
-                    with maintenance_lock(STATE_DIR):
+                    with maintenance_locks(STATE_DIR, CONFIG_FILES):
                         history.complete_write(filename, _configuration_bytes(filename, path))
             except MaintenanceBusy as exc:
                 raise Conflict(str(exc)) from exc
@@ -548,21 +546,21 @@ def source_device_groups():
     except ValueError as exc:
         return jsonify({'error': str(exc)}), 400
     try:
+        if action is not None and action['action'] in source_devices.MAC_CONFIRMATIONS:
+            # IPC only samples the neighbor. The transaction below still checks
+            # the current catalog and ownership before it accepts the sample.
+            result = runtime_client.query_records_request({'operation': 'mac_evidence', 'ip': action['ip']})
+            evidence = result.get('evidence')
+            if (not evidence or not evidence['confirmable']
+                    or (evidence['scope'], evidence['mac']) != (action['scope'], action['mac'])):
+                raise source_devices.SourceConflict(source_devices.MAC_CHANGED)
         with _source_device_db(write=action is not None) as db:
             if action is not None:
-                if action['action'] in source_devices.MAC_CONFIRMATIONS:
-                    # Recheck after reserving the write so a competing update cannot delay
-                    # the mutation until after the sampled evidence has already changed.
-                    result = runtime_client.query_records_request({'operation': 'mac_evidence', 'ip': action['ip']})
-                    evidence = result.get('evidence')
-                    if (not evidence or not evidence['confirmable']
-                            or (evidence['scope'], evidence['mac']) != (action['scope'], action['mac'])):
-                        raise source_devices.SourceConflict(source_devices.MAC_CHANGED)
                 source_devices.mutate(db, action)
             elif not db.in_transaction:
                 db.execute('BEGIN')
             groups = source_devices.catalog(db)
-            return jsonify({'instance_id': instance, 'groups': groups, 'catalog_revision': source_devices.catalog_revision(groups)})
+        return jsonify({'instance_id': instance, 'groups': groups, 'catalog_revision': source_devices.catalog_revision(groups)})
     except source_devices.SourceConflict as exc:
         return jsonify({'error': str(exc)}), 409
     except QueryRetry as exc:
@@ -652,25 +650,24 @@ def api_read_file(filename):
     path = base._safe_path(filename)
     if path is None:
         return jsonify({'error': 'File not allowed'}), 403
+    limit = base.FILE_SIZE_LIMITS.get(filename, base.FILE_SIZE_LIMITS['_default'])
+    target = Path(path)
     try:
-        with maintenance_lock(STATE_DIR):
-            target = Path(path)
-            if not target.exists():
-                return jsonify({'error': 'File not found', 'revision': 'missing'}), 404
-            limit = base.FILE_SIZE_LIMITS.get(filename, base.FILE_SIZE_LIMITS['_default'])
-            if target.stat().st_size > limit:
-                return jsonify({'error': 'File too large'}), 413
-            data = target.read_bytes()
-            if len(data) > limit:
-                return jsonify({'error': 'File too large'}), 413
-            response = jsonify({'filename': filename, 'content': data.decode('utf-8', errors='replace').replace('\r\n', '\n'),
-                                'revision': file_revision(data), **reload_info(filename)})
-            response.set_etag(file_revision(data))
-            return response
-    except MaintenanceBusy as exc:
-        return jsonify({'error': str(exc)}), 409
+        if target.stat().st_size > limit:
+            return jsonify({'error': 'File too large'}), 413
+        with target.open('rb') as source:
+            data = source.read(limit + 1)
+    except FileNotFoundError:
+        return jsonify({'error': 'File not found', 'revision': 'missing'}), 404
     except OSError:
         return jsonify({'error': 'Failed to read file'}), 503
+    if len(data) > limit:
+        return jsonify({'error': 'File too large'}), 413
+    revision = file_revision(data)
+    response = jsonify({'filename': filename, 'content': data.decode('utf-8', errors='replace').replace('\r\n', '\n'),
+                        'revision': revision, **reload_info(filename)})
+    response.set_etag(revision)
+    return response
 
 
 @app.get('/api/config/state')

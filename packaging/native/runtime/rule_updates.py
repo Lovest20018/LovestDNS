@@ -12,7 +12,7 @@ import tempfile
 import time
 import urllib.request
 
-from runtime.locking import maintenance_lock
+from runtime.locking import CONFIG_FILES, CORE_RELOAD, maintenance_locks
 from runtime.maintenance import CoreActions, atomic_file
 from native.backup import create as runtime_backup
 
@@ -230,7 +230,7 @@ def reload_environment(core, env):
 
 def apply(core, home, env, values):
     """Publish under the normal maintenance guard, then rearm inode watches."""
-    with maintenance_lock(core.state, timeout=90):
+    with maintenance_locks(core.state, CORE_RELOAD, CONFIG_FILES, timeout=90):
         core.environment()
         before = core.states()
         if before.get("watcher", {}).get("statename") != "RUNNING":

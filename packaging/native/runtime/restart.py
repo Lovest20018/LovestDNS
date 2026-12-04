@@ -1,10 +1,11 @@
 """Restart only the fixed DNS components; keep Web, collector and task worker alive."""
+from contextlib import ExitStack
 import time
 import xmlrpc.client
 
 from native.environment import validate
 from runtime.component import read_overrides
-from runtime.locking import maintenance_lock
+from runtime.locking import CONFIG_FILES, CORE_RELOAD, DNS_FILTER, REDIS_SNAPSHOT, maintenance_locks
 from runtime.maintenance import ActionFailed
 from native.backup import create as create_runtime_backup
 from runtime.observer import UnixTransport, UnixHTTPConnection
@@ -40,21 +41,28 @@ def stop(core):
             control('stop', name)
 
 
+def preflight(core):
+    core.environment()
+    validate(read_overrides(core.data / 'custom_env.ini'))
+    before = core.states()
+    if before.get('bootstrap', {}).get('statename') in ACTIVE:
+        raise ValueError('核心正在初始化，请稍后重试')
+    if before.get('redis', {}).get('statename') != 'RUNNING':
+        raise ValueError('Redis 未运行，请先在主机检查服务')
+    return before
+
+
 def restart(core):
-    with maintenance_lock(core.state):
-        core.environment()
-        validate(read_overrides(core.data / 'custom_env.ini'))
-        from runtime.config_state import inputs, record
-        recorded_inputs = inputs(core.data)
-        before = core.states()
-        if before.get('bootstrap', {}).get('statename') in ACTIVE:
-            raise ValueError('核心正在初始化，请稍后重试')
-        if before.get('redis', {}).get('statename') != 'RUNNING':
-            raise ValueError('Redis 未运行，请先在主机检查服务')
-        backup = create_runtime_backup(core)
+    with maintenance_locks(core.state, REDIS_SNAPSHOT), ExitStack() as locks:
+        preflight(core)
         # A verified BGSAVE happens before any service is stopped. Redis is stopped
         # last and started first, retaining both databases across mode changes.
         core.save_snapshot_unlocked()
+        locks.enter_context(maintenance_locks(core.state, CORE_RELOAD, DNS_FILTER, CONFIG_FILES))
+        before = preflight(core)
+        from runtime.config_state import inputs, record
+        recorded_inputs = inputs(core.data)
+        backup = create_runtime_backup(core)
         changed = False
         try:
             changed = True

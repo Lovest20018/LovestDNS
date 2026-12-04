@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager
+from contextlib import closing
 import ipaddress
 import json
 from pathlib import Path
@@ -249,20 +249,20 @@ def test_mac_suggestions_require_recent_queries_trust_and_explicit_confirmation(
         assert data(api.get(GROUPS, headers=AUTH))['groups'][0]['macs'] == []
         evidence_state['confirmable'] = True
 
-        database = server._source_device_db
+        query = server.runtime_client.query_records_request
+        sampled = []
 
-        @contextmanager
-        def neighbor_changes_before_write(write=False):
-            with database(write=write) as db:
-                if write:
-                    evidence_state['mac'] = '02:00:00:00:00:09'
-                yield db
+        def sample_without_write_lock(payload):
+            if payload['operation'] == 'mac_evidence':
+                with closing(sqlite3.connect(state / DATABASE, timeout=.1)) as db, db:
+                    db.execute('BEGIN IMMEDIATE')
+                    sampled.append(payload['ip'])
+            return query(payload)
 
         with monkeypatch.context() as patch:
-            patch.setattr(server, '_source_device_db', neighbor_changes_before_write)
-            assert action('confirm_mac', phone, **confirmation).status_code == 409
-        evidence_state['mac'] = mac
-        confirmed = data(action('confirm_mac', phone, **confirmation))['groups'][0]
+            patch.setattr(server.runtime_client, 'query_records_request', sample_without_write_lock)
+            confirmed = data(action('confirm_mac', phone, **confirmation))['groups'][0]
+        assert sampled == [v4]
         assert confirmed['binding_revision'] == group['binding_revision']
         assert confirmed['mac_revision'] != group['mac_revision']
         assert action('delete', phone, binding_revision=group['binding_revision'],
