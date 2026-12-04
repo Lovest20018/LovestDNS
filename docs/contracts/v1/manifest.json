@@ -251,7 +251,7 @@
       "packaging/mosdns-filter.lock.json": "6a2f158fbce4e848e089f1b2f343d60fdb40ded9c6c30d230e3e5eaa57fcb2f0",
       "packaging/native/adapt_upstream.py": "814adb6c49657e5d1198cb732e8114c97da191f6e815739e5882134076d28495",
       "packaging/native/install.py": "d6c0554e2bd82fddffa18427f54f54d5bb180a17c9022fc567933f5ccab16613",
-      "packaging/native/requirements.lock.txt": "0b63aa4fd0e4abe316ac8b6524ecdbe243e1b9b1690c20ace3b2ede18d9b9922",
+      "packaging/native/requirements.lock.txt": "edd233ba3e037434180c627309fc876d81de0302766a6ecd1a4e604f9de0b59c",
       "packaging/native/runtime/__init__.py": "d07fe518abd1ce934cdac25faa4c56c051788a38b58a64bce6576272d07b7955",
       "packaging/native/runtime/backup.py": "fe44e73198078b5450acde8049081c7434ed6abb9a23430a98ed786a13451219",
       "packaging/native/runtime/component.py": "11e01b15db617894ef6d9f23755bad89953829ff1ac3b251dbf110c2a64dde06",
@@ -438,7 +438,7 @@
       "packaging/dnscrypt-source.lock.json",
       "packaging/mosdns-filter.lock.json"
     ],
-    "sha256": "13b259acf34c1c2b83ce0a31e5b576e278c9b0669acdf4b5f9cef51a082c17a6"
+    "sha256": "0975c82cc0df389379528fdfee40607cd3fc681619ed5adc26f0188cc214193b"
   },
   "stable_release": false,
   "standalone_checkpoint": "standalone-20261024",
