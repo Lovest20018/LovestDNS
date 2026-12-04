@@ -186,6 +186,22 @@ def test_corrupt_request_is_quarantined_without_path_trigger_loop(worker, instan
     assert protocol.read_json(root / 'status.json')['phase'] == 'failed'
 
 
+@pytest.mark.parametrize('orphaned', [True, False])
+def test_recovery_distinguishes_orphaned_and_claimable_requests(worker, instance, monkeypatch, orphaned):
+    root = instance['storage'] / 'updates'
+    queued = protocol.queue(root, {'action': 'check'}, CURRENT_VERSION)
+    request = root / 'request.json'
+    if orphaned:
+        request.unlink()
+    monkeypatch.setattr(worker, 'healthy_current', lambda *_: pytest.fail('Queued job reached health probe'))
+    monkeypatch.setattr(protocol, 'checked_release', lambda *_: pytest.fail('Queued job reached the network'))
+    worker.recover(instance)
+    value = protocol.read_json(root / 'status.json')
+    assert value['phase'] == ('failed' if orphaned else 'queued')
+    assert value['job_id'] == queued['job_id']
+    assert request.exists() is not orphaned
+
+
 @pytest.mark.parametrize('healthy', [True, False])
 def test_recovery_confirms_actual_installation_instead_of_replaying(worker, instance, monkeypatch, healthy):
     root = instance['storage'] / 'updates'

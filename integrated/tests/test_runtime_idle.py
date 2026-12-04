@@ -44,7 +44,7 @@ def test_history_pending_check_uses_only_reads_with_an_existing_writer(tmp_path,
         assert sqlite_trace == ["PRAGMA user_version", "SELECT 1 FROM write_intents WHERE filename='custom_env.ini'"]
 
 
-class StopWorker(Exception):
+class StopWorker(BaseException):
     pass
 
 

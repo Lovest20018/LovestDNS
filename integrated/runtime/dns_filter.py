@@ -3,6 +3,7 @@ from collections import OrderedDict
 import copy
 import ipaddress
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -18,6 +19,7 @@ from runtime.locking import maintenance_lock
 from runtime.maintenance import atomic_file
 from runtime.query_wire import dns_message
 
+LOGGER = logging.getLogger('paopaodns.dns_filter')
 REVISION = re.compile('[a-f0-9]{64}')
 ID = re.compile('[a-f0-9]{32}')
 INTERVALS = (0, 21600, 86400, 604800)
@@ -164,11 +166,13 @@ class FilterStore:
                 if new != old:
                     atomic_file(self.root / 'previous', old.encode())
                 atomic_file(self.root / 'active', new.encode())
-            except (OSError, ValueError, KeyError) as exc:
+            except Exception as exc:
+                LOGGER.exception('DNS filter activation failed')
                 try:
                     committed = self.revision()
                     activate_core(self.run, committed, verify=False)
-                except (OSError, ValueError, KeyError):
+                except Exception:
+                    LOGGER.exception('DNS filter recovery failed')
                     raise ValueError('过滤应用失败，核心尚未确认磁盘活动版本，后台会继续核对') from exc
                 if committed == new:
                     raise ValueError('核心已载入新版本，磁盘同步尚未确认') from exc
@@ -238,13 +242,18 @@ class FilterManager:
         self.lock = threading.Lock()
         self.wakeup = threading.Event()
         self.poll_interval = 10.0
+        self.worker = None
         self.jobs = {}
         self.work = None
         self.draft = None
         self.retries = {}
 
     def start(self):
-        threading.Thread(target=self.run, name='dns-filter-manager', daemon=True).start()
+        self.worker = threading.Thread(target=self.run, name='dns-filter-manager', daemon=True)
+        self.worker.start()
+
+    def healthy(self):
+        return bool(self.worker and self.worker.is_alive())
 
     def supported(self):
         if (self.store.run / 'dns-filter.sock').exists():
@@ -316,8 +325,8 @@ class FilterManager:
             self.wakeup.clear()
             try:
                 self.step()
-            except (OSError, ValueError, RuntimeError, KeyError):
-                pass
+            except Exception:
+                LOGGER.exception('DNS filter worker iteration failed')
             with self.lock:
                 pending = self.work is not None
             if not pending:
@@ -328,20 +337,22 @@ class FilterManager:
             work = self.work
         if work:
             job, data = work
+            phase, message = 'failed', '过滤任务失败，请检查运行状态'
             try:
                 message = self.execute(data)
                 phase = 'succeeded'
             except (ValueError, RuntimeError) as exc:
-                phase, message = 'failed', str(exc)
-            except (OSError, KeyError):
-                phase, message = 'failed', '过滤任务失败，请检查运行状态'
-            with self.lock:
-                self.jobs[job] = {**self.jobs[job], 'phase': phase, 'message': message}
-                self.work = None
+                message = str(exc)
+            except Exception:
+                LOGGER.exception('DNS filter job failed job_id=%s action=%s', job, data['action'])
+            finally:
+                with self.lock:
+                    self.work = None
+                    self.jobs[job] = {**self.jobs[job], 'phase': phase, 'message': message}
             try:
                 self.store.prune()
-            except (OSError, ValueError):
-                pass
+            except Exception:
+                LOGGER.exception('DNS filter cleanup failed')
             return
         revision = self.store.revision()
         _, runtime = self.core_status()

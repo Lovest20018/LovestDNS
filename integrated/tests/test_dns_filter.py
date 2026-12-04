@@ -1,12 +1,15 @@
 import json
 from io import BytesIO
+import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
 from runtime import dns_filter, filter_download
 from runtime.filter_download import destination, public_address
 from runtime.filter_rules import compile_policy, parse
+from runtime.manager import Manager
 from runtime.query_recorder import Recorder
 from test_integrated_api import client
 
@@ -151,6 +154,81 @@ def test_failed_candidate_restores_durable_policy_and_restart_reconciles(service
         manager.submit({'action': 'configure', 'revision': '', 'enabled': False, 'local_rules': ''})
 
 
+def test_unexpected_job_failure_releases_work_and_logs_traceback(service, monkeypatch, caplog):
+    manager, _, _, _, _ = service
+
+    def fail(_):
+        raise TypeError('injected download failure')
+
+    monkeypatch.setattr(manager, 'download', fail)
+    _, job = run(manager, 'preview', url='https://example.test/filter', name='test', interval=0)
+    assert job['phase'] == 'failed' and job['message'] == '过滤任务失败，请检查运行状态'
+    assert manager.work is None
+    assert any(record.exc_info and record.exc_info[0] is TypeError for record in caplog.records)
+    _, next_job = run(manager, 'configure', enabled=True, local_rules='||one.example.test^')
+    assert next_job['phase'] == 'succeeded'
+
+
+def test_unexpected_activation_error_restores_durable_revision(service, monkeypatch):
+    manager, loaded, _, _, _ = service
+    value, _ = run(manager, 'configure', enabled=True, local_rules='||one.example.test^')
+    previous = value['revision']
+
+    def activate(_, revision, verify=True):
+        loaded['revision'] = revision
+        if verify:
+            raise TypeError('injected activation failure after core loaded candidate')
+
+    monkeypatch.setattr(dns_filter, 'activate_core', activate)
+    value, job = run(manager, 'configure', enabled=True, local_rules='||two.example.test^')
+    assert job['phase'] == 'failed'
+    assert loaded['revision'] == value['revision'] == previous
+
+
+def test_worker_continues_polling_after_unexpected_iteration_error(service, monkeypatch, caplog):
+    manager, _, _, _, _ = service
+    calls = []
+
+    class StopPolling(Exception):
+        pass
+
+    def step():
+        calls.append('step')
+        if len(calls) == 1:
+            raise ArithmeticError('injected polling failure')
+
+    def wait(_):
+        if len(calls) == 2:
+            raise StopPolling
+
+    monkeypatch.setattr(manager, 'step', step)
+    monkeypatch.setattr(manager.wakeup, 'wait', wait)
+    with pytest.raises(StopPolling):
+        manager.run()
+    assert len(calls) == 2
+    assert any(record.exc_info and record.exc_info[0] is ArithmeticError for record in caplog.records)
+
+
+def test_maintenance_health_checks_supported_filter_worker(service, monkeypatch):
+    filter_manager, _, _, _, _ = service
+    manager = Manager(None, None, filter_manager)
+    manager.worker = SimpleNamespace(is_alive=lambda: True)
+    monkeypatch.setattr(filter_manager, 'supported', lambda: True)
+    assert not filter_manager.healthy() and not manager.healthy()
+
+    done = threading.Event()
+    monkeypatch.setattr(filter_manager, 'run', done.wait)
+    filter_manager.start()
+    try:
+        assert filter_manager.healthy() and manager.healthy()
+    finally:
+        done.set()
+        filter_manager.worker.join(timeout=2)
+    assert not filter_manager.healthy() and not manager.healthy()
+    monkeypatch.setattr(filter_manager, 'supported', lambda: False)
+    assert manager.healthy()
+
+
 def test_subscription_preview_partial_refresh_and_protected_failure(service):
     manager, _, feed, _, _ = service
     feed[0] += '\n||else.example.test^$dnstype=A'
@@ -225,7 +303,8 @@ def test_clear_and_disable_discard_delayed_core_events(tmp_path):
     recorder.configure(True)
     generation = recorder.generation
     token, epoch = 'a' * 32, 'b' * 32
-    recorder.core_events.session = (generation, 9000, token, epoch)
+    with recorder.lock:
+        recorder.core_events.session = (generation, 9000, token, epoch)
     now = time.time_ns() // 1000
     value = {'token': token, 'epoch': epoch, 'sequence': 1, 'client': '127.0.0.1:12121',
              'entry': '127.0.0.1:5533', 'name': 'ad.example.test.', 'started_us': now, 'finished_us': now,
@@ -235,7 +314,8 @@ def test_clear_and_disable_discard_delayed_core_events(tmp_path):
     recorder.core_events.ingest(value)
     assert recorder.events.get_nowait()[1]['filter']['action'] == 'block'
     recorder.request({'operation': 'clear'})
-    recorder.core_events.session = (recorder.generation, 9000, token, 'd' * 32)
+    with recorder.lock:
+        recorder.core_events.session = (recorder.generation, 9000, token, 'd' * 32)
     recorder.core_events.ingest(value)
     assert recorder.events.empty()
     recorder.configure(False)

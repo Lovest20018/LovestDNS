@@ -1,9 +1,12 @@
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import ipaddress
 import json
 import os
+from pathlib import Path
 import queue
+import socket
 import sqlite3
 import struct
 import time
@@ -15,7 +18,7 @@ from runtime.query_wire import Correlator, dns_message, name_at, MAX_PENDING, WA
 from runtime.query_store import Store
 from runtime.query_recorder import Recorder, validate_request
 from runtime.query_capture import filter_program
-from runtime import query_recorder
+from runtime import filter_events, query_recorder
 from test_integrated_api import client, AUTH
 import server
 
@@ -479,6 +482,99 @@ def test_settings_default_off_persist_and_clear_discards_old_generation(tmp_path
     assert not Recorder(state, run).enabled
 
 
+def test_recorder_counter_writers_share_the_snapshot_lock(tmp_path):
+    recorder = Recorder(tmp_path, tmp_path)
+
+    class LockedCounters(Counter):
+        def __setitem__(self, key, value):
+            assert recorder.lock._is_owned()
+            super().__setitem__(key, value)
+
+    recorder.counters = LockedCounters()
+    recorder.events = queue.Queue(1)
+    recorder.emit(0, event())
+    capture, _ = correlator(counters=recorder.counters, counter_lock=recorder.lock)
+    start = threading.Barrier(3)
+
+    def count_packets():
+        start.wait(timeout=2)
+        for _ in range(200):
+            capture.feed(packet(b'invalid'), 1, 1)
+
+    def count_queue_drops():
+        start.wait(timeout=2)
+        for _ in range(200):
+            recorder.emit(0, event())
+
+    with closing(recorder.store), ThreadPoolExecutor(max_workers=2) as calls:
+        capture_result = calls.submit(count_packets)
+        emit_result = calls.submit(count_queue_drops)
+        start.wait(timeout=2)
+        for _ in range(100):
+            counts = recorder.status()['counters']
+            assert all(0 < value <= 200 for value in counts.values())
+        capture_result.result(timeout=2)
+        emit_result.result(timeout=2)
+        assert recorder.status()['counters'] == {'unparsed_packets': 200, 'queue_drops': 200}
+
+
+def test_core_events_times_out_partial_frame_and_closes_listener(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(filter_events, 'READ_TIMEOUT', .15)
+    recorder = Recorder(tmp_path, Path('.'))
+    events = queue.Queue()
+    monkeypatch.setattr(recorder.core_events, 'ingest', events.put_nowait)
+
+    has_unix = hasattr(socket, 'AF_UNIX')
+    if not has_unix:
+        # Exercise real stream reads and shutdown on Windows Python too.
+        class LoopbackListener(socket.socket):
+            def bind(self, name):
+                Path(name).touch()
+                super().bind(('127.0.0.1', 0))
+
+        monkeypatch.setattr(filter_events, 'socket', SimpleNamespace(
+            AF_UNIX=socket.AF_INET, SOCK_STREAM=socket.SOCK_STREAM, socket=LoopbackListener))
+
+    def connect():
+        connection = socket.socket(listener.family, socket.SOCK_STREAM)
+        connection.settimeout(2)
+        try:
+            connection.connect(address)
+        except OSError:
+            connection.close()
+            raise
+        return connection
+
+    try:
+        recorder.core_events.start()
+        listener = recorder.core_events.listener
+        assert listener is not None
+        address = str(recorder.core_events.socket) if has_unix else listener.getsockname()
+        with connect() as stalled:
+            stalled.sendall(b'{')
+            assert stalled.recv(1) == b''
+
+        with connect() as idle:
+            idle.sendall(b'{"sequence":1}\n')
+            assert events.get(timeout=2) == {'sequence': 1}
+            time.sleep(.2)
+            idle.sendall(b'{"sequence":2}\n')
+            assert events.get(timeout=2) == {'sequence': 2}
+            with connect() as replacement:
+                replacement.sendall(b'{"sequence":3}\n')
+                assert events.get(timeout=2) == {'sequence': 3}
+                assert recorder.status()['counters']['core_event_drops'] == 1
+                recorder.stop()
+                assert replacement.recv(1) == b''
+
+        assert listener.fileno() == -1 and not recorder.core_events.worker.is_alive()
+        assert not recorder.core_events.socket.exists()
+    finally:
+        recorder.stop()
+        recorder.store.close()
+
+
 def test_slow_write_keeps_status_and_emit_responsive_and_clear_fences_old_events(tmp_path, monkeypatch):
     recorder = Recorder(tmp_path, tmp_path)
     recorder.configure(True)
@@ -531,7 +627,7 @@ def test_slow_write_keeps_status_and_emit_responsive_and_clear_fences_old_events
                 release_append.set()
                 release_clear.set()
     finally:
-        recorder.stop.set()
+        recorder.stop()
         writer.join(timeout=2)
         recorder.store.close()
     assert not writer.is_alive()
@@ -572,7 +668,7 @@ def test_disabling_recording_waits_for_in_flight_write(tmp_path, monkeypatch):
             finally:
                 release_append.set()
     finally:
-        recorder.stop.set()
+        recorder.stop()
         writer.join(timeout=2)
         recorder.store.close()
     assert not writer.is_alive()
@@ -791,12 +887,13 @@ def test_live_records_can_keep_snapshot_without_a_fixed_time_window(tmp_path):
 
 @pytest.mark.parametrize('ipv6', [False, True])
 @pytest.mark.parametrize('wall_step', [0, .2, -.2])
-def test_slow_entry_check_keeps_pending_query_but_real_clock_step_resets(monkeypatch, ipv6, wall_step):
+def test_slow_entry_check_keeps_pending_query_but_real_clock_step_resets(tmp_path, monkeypatch, ipv6, wall_step):
     # Exercise the actual capture loop and wire correlator without real sockets.
     # A query stays pending while the next entry check takes 150 ms instead of
     # 10 ms. Both clocks advance together unless an actual wall step is given.
     clock = SimpleNamespace(mono=0.0, step=0.0, checks=0, receives=0)
-    stop = threading.Event()
+    recorder = Recorder(tmp_path, tmp_path)
+    recorder.configure(True)
     events, captures = [], []
 
     def endpoints(_):
@@ -822,7 +919,7 @@ def test_slow_entry_check_keeps_pending_query_but_real_clock_step_resets(monkeyp
             clock.receives += 1
             clock.mono += 1
             if clock.receives == 3:
-                stop.set()
+                recorder.stop()
                 return None
             reply = clock.receives == 2
             return packet(dns(reply), reply=reply, ipv6=ipv6), wall()
@@ -834,13 +931,10 @@ def test_slow_entry_check_keeps_pending_query_but_real_clock_step_resets(monkeyp
     monkeypatch.setattr(query_recorder, 'entry_endpoints', endpoints)
     monkeypatch.setattr(query_recorder, 'local_addresses', lambda: {'192.0.2.1', '2001:db8::1'})
     monkeypatch.setattr(query_recorder, 'PacketSocket', Capture)
-    recorder = SimpleNamespace(stop=stop, enabled=True, generation=1, lock=threading.RLock(), run=None,
-                               storage_lock=threading.Lock(),
-                               session='clock-regression', counters=query_recorder.Counter(),
-                               store=SimpleNamespace(invalidate_coverage_after=lambda _: None),
-                               core_events=SimpleNamespace(renew=lambda *_: None),
-                               emit=lambda generation, value: events.append(value))
-    Recorder.capture_loop(recorder)
+    monkeypatch.setattr(recorder.core_events, 'renew', lambda *_: None)
+    monkeypatch.setattr(recorder, 'emit', lambda generation, value: events.append(value))
+    with closing(recorder.store):
+        recorder.capture_loop()
     assert len(captures) == 1 and captures[0].closed
     assert recorder.counters['clock_resets'] == int(bool(wall_step))
     assert recorder.counters['discarded_pending'] == int(bool(wall_step))

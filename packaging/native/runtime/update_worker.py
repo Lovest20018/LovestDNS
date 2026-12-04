@@ -174,7 +174,7 @@ def run(p, instance):
 
 def recover(p):
     root = p['storage'] / 'updates'
-    value = protocol.read_json(root / 'status.json', {})
+    value = protocol.read_status(root)
     if value.get('phase') not in protocol.BUSY - {'queued'}:
         return
     if value.get('action') == 'apply':

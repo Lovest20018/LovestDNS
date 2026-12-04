@@ -159,7 +159,7 @@ class Recorder:
         self.enabled = False
         self.phase, self.reason, self.endpoints = 'disabled', None, []
         self.updated_at = time.time()
-        self.stop = threading.Event()
+        self.stopped = threading.Event()
         self.settings = state / 'query-recording.json'
         if self.settings.exists():
             if self.settings.is_symlink() or self.settings.stat().st_size > 1024:
@@ -175,6 +175,14 @@ class Recorder:
         self.summary_flights = {}
         self.neighbor_lock = threading.Lock()
         self.neighbor_cache = None
+
+    def stop(self):
+        self.stopped.set()
+        self.core_events.stop()
+
+    def count(self, key, amount=1):
+        with self.lock:
+            self.counters[key] += amount
 
     def configure(self, enabled):
         # Complete any admitted write before acknowledging the new capture state.
@@ -389,11 +397,11 @@ class Recorder:
         try:
             self.events.put_nowait((generation, event))
         except queue.Full:
-            self.counters['queue_drops'] += 1
+            self.count('queue_drops')
 
     def write_loop(self):
         deadline = 0
-        while not self.stop.is_set():
+        while not self.stopped.is_set():
             try:
                 generation, event = self.events.get(timeout=.2)
                 batch = [(generation, event)]
@@ -417,13 +425,13 @@ class Recorder:
             except queue.Empty:
                 pass
             except (OSError, ValueError, sqlite3.Error):
-                self.counters['storage_drops'] += len(batch)
+                self.count('storage_drops', len(batch))
             if time.monotonic() >= deadline:
                 try:
                     with self.storage_lock:
                         self.store.prune()
                 except (OSError, sqlite3.Error):
-                    self.counters['storage_errors'] += 1
+                    self.count('storage_errors')
                 deadline = time.monotonic() + 5
 
     def capture_loop(self):
@@ -433,7 +441,7 @@ class Recorder:
         streak_start, last_check, recorded_until, previous_loss = None, None, None, None
         invalidate_after = None
         try:
-            while not self.stop.is_set():
+            while not self.stopped.is_set():
                 mono = time.monotonic()
                 if mono >= deadline:
                     deadline = mono + 1
@@ -457,7 +465,8 @@ class Recorder:
                             if enabled and core_epoch is None:
                                 capture = PacketSocket([e['port'] for e in endpoints])
                                 correlator = Correlator(endpoints, lambda event, generation=generation: self.emit(generation, event),
-                                                        self.counters, f'{self.session}:{generation}:{uuid.uuid4().hex}', addresses)
+                                                        self.counters, f'{self.session}:{generation}:{uuid.uuid4().hex}', addresses,
+                                                        counter_lock=self.lock)
                             signature = current
                         # Entry validation can block. Pair fresh clocks here so
                         # its duration cannot look like a wall-clock step.
@@ -465,11 +474,11 @@ class Recorder:
                         clock_step = abs(offset - clock_offset) > .1
                         if clock_step and correlator:
                             correlator.reset()
-                            self.counters['clock_resets'] += 1
+                            self.count('clock_resets')
                         if capture:
                             drops = capture.drops()
                             if drops:
-                                self.counters['kernel_drops'] += drops
+                                self.count('kernel_drops', drops)
                                 correlator.reset()
                         coverage = None
                         with self.lock:
@@ -519,7 +528,7 @@ class Recorder:
                             self.core_events.session = None
                             self.updated_at = time.time()
                 if capture is None:
-                    self.stop.wait(.2)
+                    self.stopped.wait(.2)
                     continue
                 try:
                     received = capture.receive()
@@ -530,7 +539,7 @@ class Recorder:
                 except socket.timeout:
                     correlator.expire(time.monotonic())
                 except ValueError:
-                    self.counters['capture_errors'] += 1
+                    self.count('capture_errors')
                 except OSError:
                     capture.close()
                     correlator.reset()
@@ -601,7 +610,7 @@ def main():
             path.chmod(0o600)
             service.serve_forever(poll_interval=.2)
     finally:
-        recorder.stop.set()
+        recorder.stop()
         writer.join()
         capture.join()
         recorder.store.close()

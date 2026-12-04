@@ -28,7 +28,8 @@ class Manager:
         self.inspection = threading.BoundedSemaphore(1)
 
     def healthy(self):
-        return bool(self.worker and self.worker.is_alive() and not self.degraded)
+        return bool(self.worker and self.worker.is_alive() and not self.degraded
+                    and (not self.dns_filter or self.dns_filter.healthy() or not self.dns_filter.supported()))
 
     def start(self):
         self.worker = threading.Thread(target=self.run, name="maintenance-worker", daemon=True)

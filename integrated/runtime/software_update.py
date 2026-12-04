@@ -132,8 +132,32 @@ def supported(root):
     return (read_json(root / 'protocol.json', {}) or {}).get('schema_version') == 1
 
 
-def status(root, current_version):
-    value = read_json(Path(root) / 'status.json', {})
+def reconcile_status(root):
+    """Read and repair queued status while holding protocol_lock."""
+    root = Path(root)
+    value = read_json(root / 'status.json', {})
+    if value.get('phase') == 'queued':
+        # The worker moves to checking before removing the request. A missing
+        # request here means publication was interrupted before it could claim.
+        try:
+            (root / 'request.json').lstat()
+        except FileNotFoundError:
+            value.update(phase='failed', message='更新任务提交中断，请重试', finished_at=time.time())
+            atomic_json(root / 'status.json', value)
+    return value
+
+
+def read_status(root):
+    root = Path(root)
+    value = read_json(root / 'status.json', {})
+    if value.get('phase') == 'queued':
+        with protocol_lock(root):
+            return reconcile_status(root)
+    return value
+
+
+def status(root, current_version, *, locked=False):
+    value = reconcile_status(root) if locked else read_status(root)
     release = value.get('release')
     relation = release_relation(current_version, release.get('version')) if isinstance(release, dict) else None
     if value.get('phase') == 'ready' and relation is not None:
@@ -155,7 +179,7 @@ def queue(root, body, current_version):
     if set(body) != fields:
         raise UpdateError('更新参数无效')
     with protocol_lock(root):
-        previous = status(root, current_version)
+        previous = status(root, current_version, locked=True)
         if previous['phase'] in BUSY or (root / 'request.json').exists():
             raise UpdateBusy('已有更新操作进行中，请等待完成')
         if action == 'apply':
@@ -174,14 +198,10 @@ def queue(root, body, current_version):
             job.update(version=body['version'], archive_sha256=body['archive_sha256'])
         queued = {**previous, **job, 'phase': 'queued', 'finished_at': None,
                   'message': '等待主机检查更新' if action == 'check' else '更新任务已提交，正在准备'}
-        # Readers and the worker share this lock. Publish the complete job
-        # atomically; systemd's PathExists also handles jobs queued at shutdown.
+        # Publish status before waking the worker. If the producer exits before
+        # writing the request, the next reader or submitter repairs the status.
         atomic_json(root / 'status.json', queued)
-        try:
-            atomic_json(root / 'request.json', job)
-        except BaseException:
-            atomic_json(root / 'status.json', previous)
-            raise
+        atomic_json(root / 'request.json', job)
         return queued
 
 

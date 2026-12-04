@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import copy
 import json
+import threading
 import time
 import urllib.request
 
@@ -106,6 +107,74 @@ def test_expired_check_cannot_be_applied(updates):
     update.atomic_json(updates / 'status.json', {**status, 'checked_at': time.time() - 3601})
     with pytest.raises(update.UpdateError, match='重新检查'):
         update.queue(updates, payload, '0.2.3-rc.1')
+
+
+def test_lost_apply_request_no_longer_blocks_api_writes(client, updates):
+    csrf = provision(client)
+    api, data, _ = client
+    queued = update.queue(updates, checked(updates), server.VERSION)
+    (updates / 'request.json').unlink()
+
+    saved = api.put('/api/v1/file/custom_env.ini', json={'content': 'CNAUTO="no"\n'},
+                    headers={'X-CSRF-Token': csrf})
+    assert saved.status_code == 200 and (data / 'custom_env.ini').exists()
+    status = api.get('/auth/software-update').get_json()
+    assert status['phase'] == 'failed' and status['job_id'] == queued['job_id']
+
+
+def test_status_repairs_interrupted_queue_publication(updates, monkeypatch):
+    atomic_json = update.atomic_json
+
+    def interrupt(path, value):
+        if path.name == 'request.json':
+            raise InterruptedError
+        atomic_json(path, value)
+
+    monkeypatch.setattr(update, 'atomic_json', interrupt)
+    with pytest.raises(InterruptedError):
+        update.queue(updates, {'action': 'check'}, server.VERSION)
+    assert update.read_json(updates / 'status.json')['phase'] == 'queued'
+    value = update.status(updates, server.VERSION)
+    assert value['phase'] == 'failed' and value['finished_at'] is not None
+    assert update.read_json(updates / 'status.json')['phase'] == 'failed'
+
+
+def test_queue_replaces_orphan_without_a_status_read(updates):
+    original = update.queue(updates, {'action': 'check'}, server.VERSION)
+    (updates / 'request.json').unlink()
+
+    replacement = update.queue(updates, {'action': 'check'}, server.VERSION)
+    assert replacement['phase'] == 'queued' and replacement['job_id'] != original['job_id']
+    assert update.read_json(updates / 'request.json')['job_id'] == replacement['job_id']
+
+
+def test_status_waits_for_a_live_queue_to_publish_its_request(updates, monkeypatch):
+    atomic_json = update.atomic_json
+    publishing, observed, finish = threading.Event(), threading.Event(), threading.Event()
+
+    def pause(path, value):
+        if path.name == 'request.json':
+            publishing.set()
+            assert finish.wait(2)
+        atomic_json(path, value)
+
+    def observe():
+        observed.set()
+        return update.status(updates, server.VERSION)
+
+    monkeypatch.setattr(update, 'atomic_json', pause)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        queued = pool.submit(update.queue, updates, {'action': 'check'}, server.VERSION)
+        try:
+            assert publishing.wait(2)
+            status = pool.submit(observe)
+            assert observed.wait(2)
+            with pytest.raises(TimeoutError):
+                status.result(timeout=.1)
+        finally:
+            finish.set()
+        assert status.result(timeout=2)['job_id'] == queued.result(timeout=2)['job_id']
+        assert status.result()['phase'] == 'queued'
 
 
 @pytest.mark.parametrize(('version', 'relation', 'message'), [

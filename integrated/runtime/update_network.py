@@ -63,7 +63,7 @@ def save(root, body, current_version):
             or (body.get('password') and body.get('clear_password'))):
         raise protocol.UpdateError('更新网络参数无效')
     with protocol.protocol_lock(root):
-        previous = protocol.status(root, current_version)
+        previous = protocol.status(root, current_version, locked=True)
         if previous['phase'] in protocol.BUSY or (root / 'request.json').exists():
             raise protocol.UpdateBusy('更新任务进行中，完成后才能修改更新网络')
         old = load(root)

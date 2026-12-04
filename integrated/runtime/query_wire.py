@@ -2,6 +2,7 @@
 from collections import Counter, OrderedDict
 import ipaddress
 import struct
+import threading
 import uuid
 
 MAX_PENDING = 2048
@@ -136,16 +137,21 @@ def ip_packet(data):
 
 
 class Correlator:
-    def __init__(self, endpoints, emit, counters=None, session=None, local_addresses=None):
+    def __init__(self, endpoints, emit, counters=None, session=None, local_addresses=None, *, counter_lock=None):
         self.endpoints, self.emit = endpoints, emit
         self.counters = counters if counters is not None else Counter()
+        self.counter_lock = counter_lock if counter_lock is not None else threading.Lock()
         self.session = session or uuid.uuid4().hex
         self.pending, self.streams = OrderedDict(), OrderedDict()
         self.serial = 0
         self.local_addresses = local_addresses
 
+    def _count(self, key, amount=1):
+        with self.counter_lock:
+            self.counters[key] += amount
+
     def reset(self):
-        self.counters['discarded_pending'] += len(self.pending)
+        self._count('discarded_pending', len(self.pending))
         self.pending.clear()
         self.streams.clear()
 
@@ -173,7 +179,7 @@ class Correlator:
             else:
                 self.tcp(packet, wall, mono)
         except (ValueError, struct.error):
-            self.counters['unparsed_packets'] += 1
+            self._count('unparsed_packets')
 
     def tcp(self, packet, wall, mono):
         key = tuple(packet[k] for k in ('source', 'target', 'sport', 'dport'))
@@ -187,20 +193,20 @@ class Correlator:
             self.streams.move_to_end(key)
             while len(self.streams) > MAX_STREAMS:
                 self.streams.popitem(last=False)
-                self.counters['stream_evictions'] += 1
+                self._count('stream_evictions')
             seq = (seq + 1) & 0xffffffff
         stream = self.streams.get(key)
         if payload and stream is None:
-            self.counters['tcp_untracked_packets'] += 1
+            self._count('tcp_untracked_packets')
         if payload and stream is not None:
             delta = (seq - stream['next'] + (1 << 31)) % (1 << 32) - (1 << 31)
             if delta > 0:
                 self.streams.pop(key, None)
-                self.counters['tcp_gaps'] += 1
+                self._count('tcp_gaps')
                 return  # Wait for a new handshake; never guess DNS frame alignment.
             if delta < 0:
                 payload = payload[min(-delta, len(payload)):]
-                self.counters['tcp_retransmitted_packets'] += 1
+                self._count('tcp_retransmitted_packets')
             if payload:
                 if not stream['data']:
                     stream['wall'], stream['mono'] = wall, mono
@@ -209,13 +215,13 @@ class Correlator:
                 stream['data'].extend(payload)
                 if len(stream['data']) > MAX_FRAME:
                     self.streams.pop(key, None)
-                    self.counters['stream_evictions'] += 1
+                    self._count('stream_evictions')
                     return
                 while len(stream['data']) >= 2:
                     length = struct.unpack_from('!H', stream['data'])[0]
                     if length < 12:
                         self.streams.pop(key, None)
-                        self.counters['unparsed_packets'] += 1
+                        self._count('unparsed_packets')
                         return
                     if len(stream['data']) < length + 2:
                         break
@@ -240,7 +246,7 @@ class Correlator:
         if not reply:
             if key in self.pending:
                 self.pending[key]['same_key_packets'] += 1
-                self.counters['same_key_queries'] += 1
+                self._count('same_key_queries')
                 return
             self.serial += 1
             self.pending[key] = {'id': f'{self.session}:{self.serial}', 'observed_at': wall,
@@ -252,18 +258,18 @@ class Correlator:
                 'addresses': [], 'addresses_complete': False, 'truncated': None,
                 'elapsed_ms': None, 'response_at': None, 'outcome': 'no_response_observed',
                 'timing_scope': 'passive_entry_packet_interval', 'branch': None, 'cache_hit': None}
-            self.counters['queries_observed'] += 1
+            self._count('queries_observed')
             while len(self.pending) > MAX_PENDING:
                 self.pending.popitem(last=False)
-                self.counters['pending_evictions'] += 1
+                self._count('pending_evictions')
         else:
             event = self.pending.pop(key, None)
             if event is None:
-                self.counters['unmatched_responses'] += 1
+                self._count('unmatched_responses')
                 return
             elapsed = (wall - event['observed_at']) * 1000
             if not 0 <= elapsed <= WAIT_SECONDS * 1000:
-                self.counters['invalid_timing'] += 1
+                self._count('invalid_timing')
                 return
             event.update(response_at=wall, elapsed_ms=round(elapsed, 3), outcome='response_observed',
                          rcode=RCODES.get(message['rcode'], str(message['rcode'])), rcode_value=message['rcode'],
@@ -282,8 +288,8 @@ class Correlator:
                 break
             del self.pending[key]
             self.publish(event)
-            self.counters['no_response_observed'] += 1
+            self._count('no_response_observed')
         for key, stream in list(self.streams.items()):
             if mono - stream['seen'] > WAIT_SECONDS:
                 del self.streams[key]
-                self.counters['tcp_idle_expirations'] += 1
+                self._count('tcp_idle_expirations')

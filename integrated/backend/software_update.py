@@ -20,7 +20,7 @@ def update_in_progress():
     root = update_root()
     if root is None or not protocol.supported(root):
         return False
-    value = protocol.read_json(root / 'status.json', {})
+    value = protocol.read_status(root)
     return value.get('action') == 'apply' and value.get('phase') in protocol.BUSY
 
 

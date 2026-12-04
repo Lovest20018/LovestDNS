@@ -5,12 +5,17 @@ import math
 import os
 from pathlib import Path
 import re
+from select import select
 import socket
 import threading
 import time
 
 from runtime.dns_filter import ID, REVISION, core_call
 from runtime.query_wire import RCODES, TYPES
+
+MAX_EVENT_BYTES = 4096
+READ_TIMEOUT = 1.0
+POLL_INTERVAL = .2
 
 
 def address(value):
@@ -88,27 +93,35 @@ class CoreEvents:
         self.losses = 0
         self.epoch = None
         self.listener = None
+        self.worker = None
 
     def renew(self, endpoints, generation):
-        if not self.listener or not endpoints or endpoints[0]['component'] != 'mosdns' or not self.control.exists():
-            self.session = None
-            return None
+        recorder = self.recorder
+        with recorder.lock:
+            if recorder.generation != generation:
+                return None
+            if (not self.listener or not recorder.enabled or not endpoints
+                    or endpoints[0]['component'] != 'mosdns' or not self.control.exists()):
+                self.session = None
+                return None
+            previous = self.session
         pid = endpoints[0]['pid']
-        previous = self.session
         token = previous[2] if previous and previous[:2] == (generation, pid) else os.urandom(16).hex()
         try:
-            reply = core_call(self.recorder.run, 'record', token=token)
+            reply = core_call(recorder.run, 'record', token=token)
             if reply.get('pid') != pid or not ID.fullmatch(reply.get('epoch', '')):
                 raise ValueError('filter_event_owner_changed')
         except (OSError, ValueError):
-            self.session = None
+            with recorder.lock:
+                if recorder.generation == generation and self.session == previous:
+                    self.session = None
             raise
         session = generation, pid, token, reply['epoch']
-        with self.recorder.lock:
-            if self.recorder.generation != generation or not self.recorder.enabled:
+        with recorder.lock:
+            if not self.listener or recorder.generation != generation or not recorder.enabled:
                 return None
             if self.epoch == reply['epoch']:
-                self.recorder.counters['core_event_drops'] += max(0, reply['drops'] - self.losses)
+                recorder.counters['core_event_drops'] += max(0, reply['drops'] - self.losses)
             self.losses = reply['drops']
             self.epoch = reply['epoch']
             self.session = session
@@ -123,33 +136,79 @@ class CoreEvents:
             listener.bind(str(self.socket))
             self.socket.chmod(0o600)
             listener.listen(2)
-            self.listener = listener
+            listener.settimeout(POLL_INTERVAL)
         except OSError:
             listener.close()
             return
-        threading.Thread(target=self.receive, daemon=True).start()
+        with self.recorder.lock:
+            self.listener = listener
+        self.worker = threading.Thread(target=self.receive, args=(listener,), daemon=True)
+        self.worker.start()
 
-    def receive(self):
-        while not self.recorder.stop.is_set():
-            try:
-                connection, _ = self.listener.accept()
-            except OSError:
-                return
-            try:
-                with connection, connection.makefile('rb') as stream:
-                    while raw := stream.readline(4097):
-                        if len(raw) > 4096 or not raw.endswith(b'\n'):
-                            break
-                        self.ingest(json.loads(raw))
-            except (OSError, ValueError, TypeError, KeyError, AttributeError):
-                self.recorder.counters['core_event_drops'] += 1
+    def stop(self):
+        if self.worker is not None:
+            self.worker.join()
+
+    def receive(self, listener):
+        try:
+            with listener:
+                while not self.recorder.stopped.is_set():
+                    try:
+                        connection, _ = listener.accept()
+                    except TimeoutError:
+                        continue
+                    except OSError:
+                        return
+                    try:
+                        with connection:
+                            connection.settimeout(READ_TIMEOUT)
+                            self.read_connection(connection, listener)
+                    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                        if not self.recorder.stopped.is_set():
+                            self.recorder.count('core_event_drops')
+        finally:
+            with self.recorder.lock:
+                self.listener = None
+                self.session = None
+            self.socket.unlink(missing_ok=True)
+
+    def read_connection(self, connection, listener):
+        # MosDNS reuses its connection across idle periods. Time out partial
+        # frames and let a new connection replace one left open by an old core.
+        pending, deadline = b'', None
+        while not self.recorder.stopped.is_set():
+            timeout = POLL_INTERVAL if deadline is None else min(POLL_INTERVAL, deadline - time.monotonic())
+            if timeout <= 0:
+                raise TimeoutError('Incomplete core event timed out')
+            ready, _, _ = select([listener, connection], [], [], timeout)
+            if connection in ready:
+                received = connection.recv(MAX_EVENT_BYTES + 1 - len(pending))
+                if not received:
+                    break
+                lines = (pending + received).split(b'\n')
+                pending = lines.pop()
+                for line in lines:
+                    if len(line) >= MAX_EVENT_BYTES:
+                        raise ValueError('Core event too large')
+                    self.ingest(json.loads(line))
+                if len(pending) >= MAX_EVENT_BYTES:
+                    raise ValueError('Core event too large')
+                if not pending:
+                    deadline = None
+                elif deadline is None or lines:
+                    deadline = time.monotonic() + READ_TIMEOUT
+            if listener in ready:
+                break
+        if pending:
+            raise ValueError('Incomplete core event')
 
     def ingest(self, value):
-        session = self.session
+        recorder = self.recorder
+        with recorder.lock:
+            session = self.session
         if session is None or value.get('token') != session[2] or value.get('epoch') != session[3]:
             return
         event = decode(value)
-        recorder = self.recorder
         with recorder.lock:
             if session == self.session and recorder.enabled and recorder.generation == session[0]:
                 recorder.counters['queries_observed'] += 1

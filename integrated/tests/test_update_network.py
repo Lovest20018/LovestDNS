@@ -65,11 +65,14 @@ def test_empty_password_retains_only_same_identity_and_direct_clears_credentials
     assert network.load(updates) == network.DEFAULT
 
 
-def test_network_cannot_change_during_check_or_install(updates):
-    for phase in protocol.BUSY:
+@pytest.mark.parametrize('phase', sorted(protocol.BUSY))
+def test_network_cannot_change_during_check_or_install(updates, phase):
+    if phase == 'queued':
+        protocol.queue(updates, {'action': 'check'}, 'test.old')
+    else:
         protocol.atomic_json(updates / 'status.json', {'phase': phase})
-        with pytest.raises(protocol.UpdateBusy):
-            network.save(updates, PROFILE, 'test.old')
+    with pytest.raises(protocol.UpdateBusy):
+        network.save(updates, PROFILE, 'test.old')
     assert not (updates / 'network.json').exists()
 
 
