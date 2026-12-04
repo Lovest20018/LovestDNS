@@ -2657,7 +2657,7 @@
         },
         "method": "POST",
         "path": "/api/v1/dns-compare",
-        "role": "observer"
+        "role": "admin"
       },
       "response": {
         "body": {
@@ -2755,6 +2755,44 @@
           "X-Request-ID": "contract-dns_compare_mixed"
         },
         "status": 200
+      }
+    },
+    {
+      "id": "dns_observer_target_forbidden",
+      "operation_id": "dns_query",
+      "provenance": {
+        "inputs": "observer requests a different resolver; real authorization guard denies it",
+        "response": "real_flask_handler",
+        "scenario": "synthetic_test"
+      },
+      "request": {
+        "body": {
+          "domain": "example.com",
+          "server": "192.0.2.54"
+        },
+        "headers": {
+          "X-Request-ID": "contract-dns_observer_target_forbidden"
+        },
+        "method": "POST",
+        "path": "/api/v1/dns-test",
+        "role": "observer"
+      },
+      "response": {
+        "body": {
+          "error": {
+            "code": "FORBIDDEN",
+            "message": "只读接入仅可查询实例的默认 DNS 地址和端口"
+          },
+          "meta": {
+            "api_version": "1",
+            "request_id": "contract-dns_observer_target_forbidden"
+          }
+        },
+        "headers": {
+          "Cache-Control": "no-store",
+          "X-Request-ID": "contract-dns_observer_target_forbidden"
+        },
+        "status": 403
       }
     },
     {

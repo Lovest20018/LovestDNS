@@ -1,9 +1,12 @@
 from pathlib import Path
 import json
+import os
 import struct
 import sqlite3
+import threading
 
 import pytest
+from werkzeug.exceptions import NotFound
 import server
 from history import History
 
@@ -264,3 +267,155 @@ def test_dns_api_includes_debug_without_changing_rcode(client, monkeypatch):
     assert result["rcode"] == "NXDOMAIN"
     assert result["available"] is False
     assert result["debug"][0]["value"] == "From: recursive"
+
+
+@pytest.mark.parametrize('prefix', ['/api', '/api/v1'])
+@pytest.mark.parametrize('host', ['169.254.169.254', 'fe80::a%2', '::ffff:169.254.1.1', '0.0.0.0', '::'])
+def test_diagnostics_reject_unsafe_literal_targets(client, monkeypatch, prefix, host):
+    def unexpected(*_):
+        pytest.fail('Invalid DNS target reached the socket layer')
+
+    monkeypatch.setattr(server.socket, 'getaddrinfo', unexpected)
+    monkeypatch.setattr(server.socket, 'socket', unexpected)
+    response = client[0].post(prefix + '/dns-test', json={'domain': 'example.com', 'server': host}, headers=AUTH)
+    assert response.status_code == 400
+
+
+def test_diagnostics_reject_hostnames_with_any_unsafe_resolved_address(client, monkeypatch):
+    family, kind = server.socket.AF_INET, server.socket.SOCK_DGRAM
+    monkeypatch.setattr(server.socket, 'getaddrinfo', lambda *_: [
+        (family, kind, 0, '', ('192.168.1.2', 53)), (family, kind, 0, '', ('169.254.169.254', 53))])
+    monkeypatch.setattr(server.socket, 'socket', lambda *_: pytest.fail('Unsafe resolution was dialed'))
+    response = client[0].post('/api/v1/dns-compare', headers=AUTH, json={
+        'domain': 'example.com', 'targets': [{'server': 'mixed.example.test'}]})
+    assert response.status_code == 400 and response.get_json()['error']['code'] == 'INVALID_ARGUMENT'
+
+
+def test_diagnostics_resolver_timeout_keeps_stalled_lookups_bounded(client, monkeypatch):
+    entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+    calls = []
+
+    def resolve(host, *_):
+        calls.append(host)
+        entered.set()
+        try:
+            assert release.wait(3)
+            return []
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(server, 'DNS_RESOLUTION_TIMEOUT', .05)
+    monkeypatch.setattr(server, 'DNS_RESOLUTION_SLOTS', threading.BoundedSemaphore(1))
+    monkeypatch.setattr(server.socket, 'getaddrinfo', resolve)
+    try:
+        for host in ('slow.example.test', 'other.example.test'):
+            response = client[0].post('/api/v1/dns-test', headers=AUTH, json={'domain': 'example.com', 'server': host})
+            assert response.status_code == 200 and response.get_json()['data']['status'] == 'timeout'
+        assert entered.is_set() and not finished.is_set()
+        assert calls == ['slow.example.test']
+    finally:
+        release.set()
+        assert finished.wait(2)
+
+
+@pytest.mark.parametrize(('host', 'address'), [('resolver.example.test', '192.168.1.2'),
+                                              ('192.0.2.54', '192.0.2.54'), ('127.0.0.1', '127.0.0.1')])
+def test_diagnostics_connect_to_validated_addresses(client, monkeypatch, host, address):
+    resolved, connected = [], []
+
+    def resolve(name, port, _family, kind):
+        resolved.append(name)
+        return [(server.socket.AF_INET, kind, 0, '', (address, port))]
+
+    class DnsSocket:
+        def __init__(self, *_):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def settimeout(self, timeout):
+            assert 0 < timeout <= server.base.DNS_TEST_TIMEOUT
+
+        def connect(self, target):
+            connected.append(target)
+
+        def send(self, query):
+            self.query = query
+
+        def recv(self, _size):
+            return self.query[:2] + b'\x81\x83' + self.query[4:]
+
+    monkeypatch.setattr(server.socket, 'getaddrinfo', resolve)
+    monkeypatch.setattr(server.socket, 'socket', DnsSocket)
+    response = client[0].post('/api/v1/dns-test', headers=AUTH, json={
+        'domain': 'example.com', 'server': host, 'port': 5300})
+    assert response.status_code == 200
+    assert response.get_json()['data']['rcode'] == 'NXDOMAIN'
+    assert resolved == ([host] if host != address else [])
+    assert connected == [(address, 5300)]
+
+
+def test_spa_rejects_traversal_before_probing_and_sets_security_headers(client, tmp_path, monkeypatch):
+    static = tmp_path / 'dist'
+    static.mkdir()
+    (static / 'index.html').write_text('console')
+    (static / 'app.js').write_text('asset')
+    (tmp_path / 'outside.txt').write_text('outside')
+    monkeypatch.setattr(server.app, 'static_folder', str(static))
+    exists = os.path.exists
+
+    def guarded_exists(path):
+        if isinstance(path, (str, bytes, os.PathLike)):
+            assert '..' not in Path(os.fsdecode(path)).parts
+        return exists(path)
+
+    monkeypatch.setattr(os.path, 'exists', guarded_exists)
+    with server.app.test_request_context():
+        serve = server.app.view_functions['serve_spa']
+        for path in ('../outside.txt', '../absent.txt'):
+            with pytest.raises(NotFound):
+                serve(path)
+
+    api = client[0]
+    for path, status, body in (('/app.js', 200, b'asset'), ('/', 200, b'console'),
+                               ('/%2e%2e/outside.txt', 404, None), ('/%2e%2e/absent.txt', 404, None),
+                               ('/api/v1/instance', 401, None), ('/auth/session', 200, None)):
+        response = api.get(path)
+        assert response.status_code == status, path
+        if body is not None:
+            assert response.data == body
+        assert response.headers['X-Content-Type-Options'] == 'nosniff'
+        assert response.headers['X-Frame-Options'] == 'DENY'
+
+
+def test_core_logs_reject_symlink_before_reading(client, tmp_path, monkeypatch):
+    api, _, state = client
+    secret = tmp_path / 'private.txt'
+    secret.write_text('private fixture data')
+    path = state / 'logs/redis.log'
+    path.parent.mkdir()
+    try:
+        path.symlink_to(secret)
+    except OSError as exc:
+        if os.name != 'nt' or exc.winerror != 1314:
+            raise
+        # Emulate symlink metadata on Windows runners without link privileges.
+        path.write_bytes(secret.read_bytes())
+        is_symlink = Path.is_symlink
+        monkeypatch.setattr(Path, 'is_symlink', lambda entry: entry == path or is_symlink(entry))
+
+    opened = Path.open
+
+    def guarded_open(entry, *args, **kwargs):
+        assert entry != path
+        return opened(entry, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'open', guarded_open)
+    response = api.get('/api/v1/core-logs/redis', headers=AUTH)
+    assert response.status_code == 200
+    assert response.get_json()['data']['lines'] == []
+    assert response.get_json()['data']['error'] == '日志尚不可用'

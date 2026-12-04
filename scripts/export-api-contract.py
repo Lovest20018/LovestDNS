@@ -305,11 +305,14 @@ def collect_samples(server, stack, temp):
             capture(case_id, "/dns-test", "dns_query", method="POST",
                     body={"domain": domain, "record_type": "A", "server": "127.0.0.1", "port": 53},
                     scenario="synthetic DNS wire packet at exchange boundary; real lookup/parser; fixed clock yields 0ms")
-        capture("dns_compare_mixed", "/dns-compare", "dns_compare", method="POST",
+        capture("dns_compare_mixed", "/dns-compare", "dns_compare", method="POST", role="admin",
                 body={"domain": "example.com", "record_type": "A", "targets": [
                     {"label": "core", "server": "127.0.0.1", "port": 53, "transport": "udp"},
                     {"label": "comparison", "server": "192.0.2.54", "port": 53, "transport": "tcp"}]},
                 scenario="two synthetic wire replies: NOERROR and NXDOMAIN; real parallel comparison handler")
+        capture("dns_observer_target_forbidden", "/dns-test", "dns_query", method="POST", status=403,
+                body={"domain": "example.com", "server": "192.0.2.54"},
+                scenario="observer requests a different resolver; real authorization guard denies it")
         capture("dns_health", "/health-check", "dns_health", scenario="synthetic successful A replies for actual built-in sample domains; real health handler")
         capture('gateway_token_forbidden', '/gateway/config', 'gateway_config', status=403,
                 scenario='external observer credential cannot access browser-only optional integration')

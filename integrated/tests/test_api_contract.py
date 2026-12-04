@@ -40,6 +40,13 @@ def test_schema_itself_and_all_documented_success_responses_have_concrete_types(
                 assert '$ref' in success['content']['application/json']['schema']
 
 
+def test_openapi_operations_have_unique_parameters():
+    for methods in openapi_document('test')['paths'].values():
+        for method in methods.values():
+            pairs = [(parameter['name'], parameter['in']) for parameter in method.get('parameters', [])]
+            assert len(pairs) == len(set(pairs)), method['operationId']
+
+
 def test_runtime_and_metrics_contracts_and_stale_data(client, monkeypatch, snapshot):
     api = client[0]
     monkeypatch.setattr(server.runtime_client, 'snapshot', lambda: snapshot)

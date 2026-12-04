@@ -5890,7 +5890,7 @@
     },
     "/dns-compare": {
       "post": {
-        "description": "管理或只读 Token",
+        "description": "管理 Token 可指定诊断目标。只读 Token 仅可使用实例默认 DNS 地址及端口。",
         "operationId": "dns_compare",
         "parameters": [
           {
@@ -7179,7 +7179,7 @@
     },
     "/dns-test": {
       "post": {
-        "description": "管理或只读 Token",
+        "description": "管理 Token 可指定诊断目标。只读 Token 仅可使用实例默认 DNS 地址及端口。",
         "operationId": "dns_query",
         "parameters": [
           {
@@ -8165,22 +8165,6 @@
             "required": true,
             "schema": {
               "type": "string"
-            }
-          },
-          {
-            "description": "单个引号包围的强SHA-256版本；在共享写锁内检查",
-            "in": "header",
-            "name": "If-Match",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "仅当文件不存在时创建",
-            "in": "header",
-            "name": "If-None-Match",
-            "schema": {
-              "const": "*"
             }
           },
           {
@@ -9886,7 +9870,7 @@
     },
     "/health-check": {
       "get": {
-        "description": "管理或只读 Token",
+        "description": "管理 Token 可指定诊断目标。只读 Token 仅可使用实例默认 DNS 地址及端口。",
         "operationId": "dns_health",
         "parameters": [
           {
@@ -10899,22 +10883,6 @@
             "schema": {
               "minimum": 0,
               "type": "integer"
-            }
-          },
-          {
-            "description": "单个引号包围的强SHA-256版本；在共享写锁内检查",
-            "in": "header",
-            "name": "If-Match",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "仅当文件不存在时创建",
-            "in": "header",
-            "name": "If-None-Match",
-            "schema": {
-              "const": "*"
             }
           },
           {

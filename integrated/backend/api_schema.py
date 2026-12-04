@@ -1,6 +1,6 @@
 """Concrete OpenAPI 3.1 schemas, shared by docs and response contract tests."""
 import re
-from api_v1 import OPERATIONS, READ_OPERATIONS
+from api_v1 import DIAGNOSTIC_OPERATIONS, OPERATIONS, READ_OPERATIONS
 
 
 def ref(name):
@@ -269,9 +269,6 @@ def openapi_document(version):
         parameters = [{"name": "X-Request-ID", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9_-]{8,64}$"}}]
         for name in re.findall(r"{(\w+)}", route):
             parameters.append({"name": name, "in": "path", "required": True, "schema": integer if name == "revision" else text})
-        if operation in {'file_write', 'history_restore'}:
-            parameters += [{'name': 'If-Match', 'in': 'header', 'schema': text, 'description': '单个引号包围的强SHA-256版本；在共享写锁内检查'},
-                           {'name': 'If-None-Match', 'in': 'header', 'schema': {'const': '*'}, 'description': '仅当文件不存在时创建'}]
         if operation == "dns_health":
             parameters += [{"name": name, "in": "query", "schema": prop} for name, prop in (("server", text), ("port", port))]
         if operation == 'query_records_recent':
@@ -303,6 +300,8 @@ def openapi_document(version):
                 "content": {"application/json": {"schema": ref(output[operation] + "Response") if operation != "schema" else {"type": "object"}}}},
                 **{str(code): {"description": label, "content": {"application/json": {"schema": ref("Error")}}} for code, label in [(400, "输入无效"), (401, "未认证"), (403, "权限不足"), (404, "对象不存在或已过保留期"), (405, "方法不支持"), (409, "冲突"), (412, "文件版本已改变"), (413, "内容过大"), (415, "内容类型无效"), (500, "服务异常"), (503, "采集/维护服务不可用或样本过期")]}}
         }
+        if operation in DIAGNOSTIC_OPERATIONS:
+            endpoint['description'] = '管理 Token 可指定诊断目标。只读 Token 仅可使用实例默认 DNS 地址及端口。'
         for response in endpoint["responses"].values():
             response["headers"] = {"X-Request-ID": {"schema": schemas["Meta"]["properties"]["request_id"]},
                                    "Cache-Control": {"schema": {"type": "string", "const": "no-store"}}}

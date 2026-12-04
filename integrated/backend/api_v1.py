@@ -1,6 +1,7 @@
 """Stable integration boundary over the same services used by the legacy API."""
 import hmac
 from contextlib import closing
+import ipaddress
 import logging
 import math
 import os
@@ -17,8 +18,8 @@ from state_database import create_database_inode, database_inode
 
 
 # Only these operations are exposed to the external observer credential.
-READ_OPERATIONS = {"instance", "capabilities", "runtime", "metrics", "schema",
-                   "dns_query", "dns_compare", "dns_health"}
+DIAGNOSTIC_OPERATIONS = {"dns_query", "dns_compare", "dns_health"}
+READ_OPERATIONS = {"instance", "capabilities", "runtime", "metrics", "schema"} | DIAGNOSTIC_OPERATIONS
 LOGGER = logging.getLogger("paopaodns.api")
 if not LOGGER.handlers:
     LOGGER.addHandler(logging.StreamHandler())
@@ -67,6 +68,36 @@ OPERATIONS = [
 
 
 _instance_identities = {}
+
+
+def _dns_host_key(host):
+    try:
+        return ipaddress.ip_address(host)
+    except ValueError:
+        return host.lower() if host.isascii() else host
+
+
+def _uses_default_diagnostic_targets(server, operation):
+    base = server.base
+    if operation == "dns_health":
+        targets = [request.args]
+    else:
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return True  # The diagnostic handler reports malformed input.
+        targets = body.get("targets") if operation == "dns_compare" else [body]
+        if not isinstance(targets, list) or not 1 <= len(targets) <= 4:
+            return True
+        if not all(isinstance(target, dict) for target in targets):
+            return True
+    default_host = _dns_host_key(base.DNS_TEST_SERVER.strip())
+    default_port = server.diagnostic_default_port()
+    for target in targets:
+        host, _ = base._normalize_dns_server(target.get("server", ""))
+        port, _ = base._normalize_dns_port(target.get("port"))
+        if (host is not None and _dns_host_key(host) != default_host) or (port is not None and port != default_port):
+            return False
+    return True
 
 
 def instance_identity(root):
@@ -192,8 +223,11 @@ def register(server):
             if request.routing_exception and request.routing_exception.code == 405:
                 return error(405, "此 API 不支持该 HTTP 方法")
             return error(404, "API 路径不存在")
-        if g.api_role == "observer" and operation not in READ_OPERATIONS:
-            return error(403, "只读接入不能访问配置、日志或维护任务")
+        if g.api_role == "observer":
+            if operation not in READ_OPERATIONS:
+                return error(403, "只读接入不能访问配置、日志或维护任务")
+            if operation in DIAGNOSTIC_OPERATIONS and not _uses_default_diagnostic_targets(server, operation):
+                return error(403, "只读接入仅可查询实例的默认 DNS 地址和端口")
 
     # Replace, rather than append after the legacy guard: observer tokens must
     # work only on the new allowlist and can never authorize legacy admin routes.

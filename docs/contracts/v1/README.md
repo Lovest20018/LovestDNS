@@ -58,7 +58,7 @@ python scripts/export-api-contract.py --write --output .build/api-contract-revie
 
 ## 必须保持的兼容语义
 
-1. 只读 API 客户端使用 `SUITE_READ_TOKEN`，先接 instance/capabilities/runtime/metrics，再接 dns-test/dns-compare/health-check。配置、日志、历史和维护不在 observer 权限内，配置操作深链到 DNS 面板 `#/config` 等入口。`/api/configs` 仍为 404；observer 访问 `/api/v1/file/...` 是预期 403。不要在鉴权或采集失败时自动回退旧接口。
+1. 只读 API 客户端使用 `SUITE_READ_TOKEN`，先接 instance/capabilities/runtime/metrics，再接 dns-test/dns-compare/health-check。诊断请求可省略地址和端口，或使用 `capabilities.dns_defaults` 公布的目标。observer 指定其他诊断目标会收到 403。配置、日志、历史和维护需要管理权限，配置操作深链到 DNS 面板 `#/config` 等入口。访问 `/api/configs` 返回 404。observer 访问 `/api/v1/file/...` 返回 403。客户端应直接处理鉴权或采集错误。
 2. 采集目标周期 5 秒，新鲜度上限 25 秒，恰好 25 秒有效；超过 25 秒、未来或无效采样时间返回 HTTP 503 / `STALE_DATA`。采集不可连接返回 503 / `UNAVAILABLE`。客户端可保留最后证据，但必须显示过期/失败。
 3. `sampled_at` 等数值时间为 Unix UTC **秒**，可含小数；`checked_at`/`started_utc` 是带时区文本。快照新鲜不等于核心健康，HTTP 200 也不证明 DNS 解析或客户端业务正常。
 4. 指标保留 source/layer/unit/window_seconds/available/unavailable_reason；真实无查询的 QPS 可以为 0，命中率无分母为 null；首次采样、计数重置、进程变化或组件不可用用 null。两路 Unbound 不相加伪造 MosDNS 入口总量。

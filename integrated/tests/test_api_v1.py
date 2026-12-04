@@ -149,6 +149,51 @@ def test_observer_can_query_but_cannot_submit_tasks(client, monkeypatch):
     assert calls[0][1] == "TXT"
 
 
+def _diagnostic_request(api, route, headers, target):
+    path = '/api/v1/' + route
+    if route == 'health-check':
+        return api.get(path, headers=headers, query_string=target)
+    body = {'domain': 'example.com'}
+    if route == 'dns-compare':
+        body['targets'] = [{'label': 'default'}, {'label': 'selected', **target}]
+    else:
+        body.update(target)
+    return api.post(path, headers=headers, json=body)
+
+
+@pytest.mark.parametrize('route', ['dns-test', 'dns-compare', 'health-check'])
+@pytest.mark.parametrize('target', [{'server': '192.0.2.53'}, {'server': '10.9.8.7'}, {'port': 5353}])
+def test_observer_cannot_choose_other_diagnostic_targets(client, monkeypatch, route, target):
+    monkeypatch.setattr(server.base, 'DNS_TEST_SERVER', '127.0.0.1')
+    monkeypatch.setattr(server.base, 'DNS_TEST_PORT', 53)
+    monkeypatch.setattr(server.base, '_dns_lookup', lambda *_: pytest.fail('Diagnostic was dispatched'))
+    result = _diagnostic_request(client[0], route, READ, target)
+    assert result.status_code == 403
+    assert result.get_json()['error']['code'] == 'FORBIDDEN'
+
+
+@pytest.mark.parametrize('route', ['dns-test', 'dns-compare', 'health-check'])
+@pytest.mark.parametrize('target', [{}, {'server': '0:0:0:0:0:0:0:1', 'port': '5353'}])
+def test_observer_can_use_the_advertised_diagnostic_target(client, monkeypatch, route, target):
+    monkeypatch.setattr(server.base, 'DNS_TEST_SERVER', '::1')
+    monkeypatch.delenv('DNS_TEST_PORT', raising=False)
+    monkeypatch.delenv('SUITE_DNS_PORT', raising=False)
+    monkeypatch.setattr(server, 'boot_env', lambda: {'CNAUTO': 'no', 'DNSPORT': '5353'})
+    calls = []
+
+    def lookup(_domain, _record, host, port, *_):
+        calls.append((host, port))
+        return {'available': True}
+
+    monkeypatch.setattr(server.base, '_dns_lookup', lookup)
+    api = client[0]
+    caps = api.get('/api/v1/capabilities', headers=READ).get_json()['data']
+    assert caps['dns_defaults'] == {'server': '::1', 'port': 5353}
+    result = _diagnostic_request(api, route, READ, target)
+    assert result.status_code == 200
+    assert calls and all(port == 5353 and host in ('::1', '0:0:0:0:0:0:0:1') for host, port in calls)
+
+
 def test_spec_routes_match_and_are_tool_consumable(client):
     response = client[0].get("/api/v1/openapi.json", headers=READ)
     doc = response.get_json()

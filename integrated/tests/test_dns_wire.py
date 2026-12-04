@@ -2,7 +2,7 @@ import struct
 
 import pytest
 import server
-from dns_wire import parse_response
+from dns_wire import parse_response, read_name
 
 
 def packet(kind, data, section="answers", flags=0x8180):
@@ -23,7 +23,7 @@ def packet(kind, data, section="answers", flags=0x8180):
     ("HTTPS", b"\x00\x01\x00\x00\x03\x00\x02\x01\xbb", "1 . key3=0x01bb"),
 ])
 def test_supported_types_and_compression(kind, data, expected):
-    result = parse_response(packet(kind, data), 7, "example.com", kind, server.base._read_dns_name)
+    result = parse_response(packet(kind, data), 7, "example.com", kind)
     assert result["answers"][0]["value"] == expected
     assert result["answers"][0]["ttl"] == 0
 
@@ -32,11 +32,27 @@ def test_supported_types_and_compression(kind, data, expected):
                                      ("HTTPS", b"\x00\x01\x00\x00\x03\x00\x05\x01")])
 def test_malformed_rdata_is_rejected(kind, data):
     with pytest.raises(ValueError):
-        parse_response(packet(kind, data), 7, "example.com", kind, server.base._read_dns_name)
+        parse_response(packet(kind, data), 7, "example.com", kind)
 
 
 def test_authority_and_additional_are_not_target_answers():
-    result = parse_response(packet("TXT", b"\x03abc", "additional"), 7, "example.com", "TXT", server.base._read_dns_name)
+    result = parse_response(packet("TXT", b"\x03abc", "additional"), 7, "example.com", "TXT")
     assert result["answers"] == []
     assert result["additional"][0]["value"] == "abc"
     assert result["debug"] == []
+
+
+def test_compression_expanded_length_counts_label_lengths_and_root():
+    suffix = (b'\x3f' + b'a' * 63) * 3 + b'\0'
+    label = b'b' * 61
+    compressed = bytes([len(label)]) + label + b'\xc0\x00'
+    name, end = read_name(suffix + compressed, len(suffix))
+    assert name == '.'.join(['b' * 61, *(['a' * 63] * 3)])
+    assert end == len(suffix + compressed)
+    with pytest.raises(ValueError, match='255 octets'):
+        read_name(suffix + b'\x3e' + label + b'b\xc0\x00', len(suffix))
+
+
+def test_name_reader_rejects_a_cycle_through_a_label():
+    with pytest.raises(ValueError, match='compression pointer loop'):
+        read_name(b'\x01a\xc0\x00', 0)

@@ -1,4 +1,4 @@
-"""Bounded DNS record decoding shared by both editions."""
+"""Bounded DNS record decoding for integrated diagnostics."""
 import socket
 import struct
 
@@ -9,7 +9,38 @@ RCODE_NAMES = {0: "NOERROR", 1: "FORMERR", 2: "SERVFAIL", 3: "NXDOMAIN",
                4: "NOTIMP", 5: "REFUSED", 16: "BADVERS"}
 
 
-def parse_response(packet, query_id, domain, record_type, read_name):
+def read_name(packet, offset):
+    labels, seen = [], set()
+    end, expanded, pointers = None, 1, 0  # The root label also takes one octet.
+    while 0 <= offset < len(packet):
+        if offset in seen:
+            raise ValueError("DNS name compression pointer loop")
+        seen.add(offset)
+        size = packet[offset]
+        offset += 1
+        if not size:
+            return ".".join(labels), offset if end is None else end
+        if size & 0xc0 == 0xc0:
+            if offset >= len(packet):
+                raise ValueError("DNS compression pointer exceeds packet length")
+            pointers += 1
+            if pointers > 10:
+                raise ValueError("DNS name has too many compression pointers")
+            if end is None:
+                end = offset + 1
+            offset = ((size & 0x3f) << 8) | packet[offset]
+            continue
+        if size & 0xc0 or offset + size > len(packet):
+            raise ValueError("Invalid DNS label")
+        expanded += size + 1
+        if expanded > 255:
+            raise ValueError("DNS name exceeds 255 octets")
+        labels.append(packet[offset:offset + size].decode("ascii", errors="replace"))
+        offset += size
+    raise ValueError("DNS name exceeds packet length")
+
+
+def parse_response(packet, query_id, domain=None, record_type=None, read_name=read_name):
     if len(packet) < 12:
         raise ValueError("DNS response too short")
     response_id, flags, qd, an, ns, ar = struct.unpack("!HHHHHH", packet[:12])
