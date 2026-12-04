@@ -6,6 +6,8 @@ import { clearMaintenanceRequests, createMaintenanceRequest, pendingMaintenanceR
 import { isActiveTask, MaintenanceContext, requestExpired } from './maintenanceContext';
 import type { Submission } from './maintenanceContext';
 import { useSuiteConfig } from './suiteContext';
+import { pollWhileVisible } from './visiblePolling';
+import { reuseIfEqual } from './reuseIfEqual';
 
 export default function MaintenanceProvider({ instance, allowed, children }: { instance?: string; allowed: boolean; children: ReactNode }) {
   const { paused } = useSuiteConfig();
@@ -25,18 +27,21 @@ export default function MaintenanceProvider({ instance, allowed, children }: { i
   const receive = useCallback((items: MaintenanceTask[], accepted?: MaintenanceTask) => {
     const before = latest.current;
     const completed = items.some(task => !isActiveTask(task) && before.some(old => old.id === task.id && isActiveTask(old)));
-    latest.current = items;
-    setTasks(items);
+    const next = reuseIfEqual(before, items);
+    if (next !== before) {
+      latest.current = next;
+      setTasks(next);
+    }
     if (completed || (accepted && !isActiveTask(accepted))) {
       window.dispatchEvent(new Event('lovestdns-config-changed'));
     }
   }, []);
 
-  const refresh = useCallback(async () => {
+  const read = useCallback(async (interactive: boolean) => {
     if (!allowed || inFlight.current || sending.current) return;
     const abort = new AbortController();
     inFlight.current = abort;
-    setReading(true);
+    if (interactive) setReading(true);
     const start = generation.current;
     try {
       const { tasks: rows } = await suiteFetch<{ tasks: MaintenanceTask[] }>('/api/maintenance/tasks', { signal: abort.signal, timeoutMs: 5000 });
@@ -73,34 +78,29 @@ export default function MaintenanceProvider({ instance, allowed, children }: { i
     } finally {
       if (inFlight.current === abort) {
         inFlight.current = null;
-        setReading(false);
+        if (interactive) setReading(false);
       }
     }
   }, [allowed, instance, receive]);
+  const refresh = useCallback(() => read(true), [read]);
+  const shouldPoll = allowed && (!paused || submission?.phase === 'uncertain' || tasks.some(isActiveTask));
 
   useEffect(() => {
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
-      if (!document.hidden && (!paused || pendingMaintenanceRequest(instance) || latest.current.some(isActiveTask))) await refresh();
-      if (!stopped) timer = setTimeout(poll, pendingMaintenanceRequest(instance) || latest.current.some(isActiveTask) ? 1800 : 7000);
-    };
-    const visible = () => { if (!document.hidden && !paused) void refresh(); };
-    if (allowed) {
-      void poll();
-      window.addEventListener('online', visible);
-      document.addEventListener('visibilitychange', visible);
-    }
+    if (!shouldPoll) return;
+    const poll = () => read(false);
+    const online = () => { if (!document.hidden) void poll(); };
+    const stop = pollWhileVisible(document, poll,
+      () => pendingMaintenanceRequest(instance) || latest.current.some(isActiveTask) ? 1800 : 7000);
+    window.addEventListener('online', online);
+    return () => { stop(); window.removeEventListener('online', online); };
+  }, [instance, read, shouldPoll]);
+  useEffect(() => {
     return () => {
-      stopped = true;
-      clearTimeout(timer);
       inFlight.current?.abort();
       inFlight.current = null;
-      window.removeEventListener('online', visible);
-      document.removeEventListener('visibilitychange', visible);
+      sending.current?.abort();
     };
-  }, [allowed, instance, paused, refresh]);
-  useEffect(() => () => sending.current?.abort(), [allowed, instance]);
+  }, [allowed, instance]);
 
   const submit = useCallback(async (action: MaintenanceTask['action'], expected: string | null = null) => {
     if (!instance || !allowed || sending.current || latest.current.some(isActiveTask)) return false;
@@ -145,9 +145,9 @@ export default function MaintenanceProvider({ instance, allowed, children }: { i
     } finally {
       sending.current = null;
       generation.current++;
-      if (!abort.signal.aborted) void refresh();
+      if (!abort.signal.aborted) void read(false);
     }
-  }, [instance, allowed, lookupMissing, receive, refresh]);
+  }, [instance, allowed, lookupMissing, receive, read]);
 
   const pending = pendingMaintenanceRequest(instance);
   const dismissExpired = useCallback(() => {

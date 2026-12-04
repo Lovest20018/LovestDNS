@@ -82,7 +82,7 @@ export default function BlockedQueries({ windowData }: { windowData?: Pick<Query
         if (pages) recent();
         else memory.write({ ...memory.value, pages: { window: range, snapshot: data?.snapshot, cursors: [] }, open: '' });
       }}>{pages ? '收起记录' : '全部拦截记录'}</button></div></header>
-    {error && <Notice tone="error">{error} <button onClick={() => setRefresh(n => n + 1)}>重试</button></Notice>}
+    {error && <Notice tone="error">{error} <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRefresh(n => n + 1)}>重试</button></Notice>}
     {missing && <Notice tone="warning">原拦截记录可能已按保留规则清理。 <button type="button" className="btn btn-secondary btn-sm"
       data-query-focus="blocks-recent" onClick={() => { recent(true); expandButton.current?.focus(); }}>返回最近拦截</button></Notice>}
     {data?.history_changed && <p className="suite-note">所选时段的部分记录已清理。</p>}
@@ -101,10 +101,10 @@ export default function BlockedQueries({ windowData }: { windowData?: Pick<Query
     </li>)}</ul>
     {pages && <footer className="blocked-query-pages">
       <span>第 {pages.cursors.length + 1} 页</span>
-      <button className="btn btn-secondary btn-sm" disabled={!pages.cursors.length} onClick={() => {
+      <button type="button" className="btn btn-secondary btn-sm" disabled={!pages.cursors.length} onClick={() => {
         memory.write({ ...memory.value, pages: { ...pages, cursors: pages.cursors.slice(0, -1) }, open: '' });
       }}>上一页</button>
-      <button className="btn btn-secondary btn-sm" disabled={!data?.next_before} onClick={() => {
+      <button type="button" className="btn btn-secondary btn-sm" disabled={!data?.next_before} onClick={() => {
         if (data?.next_before) memory.write({ ...memory.value, pages: { ...pages, cursors: [...pages.cursors, data.next_before] }, open: '' });
       }}>下一页</button>
     </footer>}

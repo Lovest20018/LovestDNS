@@ -387,6 +387,14 @@ try {
   await shot('filter-subscription-preview');
   await click('应用订阅');
   await wait("document.querySelector('.dns-filter-subscription')?.textContent.includes('合成订阅兼容测试')");
+  await evaluate(`(() => {
+    const settings = document.querySelector('.dns-source-tools details');
+    settings.open = true;
+    settings.querySelector('input[type=checkbox]').click();
+  })()`);
+  await click('保存订阅设置', '.dns-filter-subscription');
+  await wait("document.querySelector('.dns-filter-subscription .dns-source-heading').textContent.includes('已停用')");
+  assert(await evaluate("document.querySelector('.dns-source-tools details').open"), 'Saving must keep subscription details open');
   await evaluate("location.hash='#/filter?tab=allow'");
   await wait("!!document.querySelector('.dns-filter-allow')");
   const manualDomain = 'unseen.' + 'a'.repeat(60) + '.example.test';
@@ -527,7 +535,7 @@ try {
       'filter_rule_evidence_and_allow', 'record_to_active_query', 'unavailable_retains_previous_results',
       'malformed_response_rejected', 'clear_confirmation_cancel_and_apply', 'light_dark_mobile_cards_and_filter_panel',
       'filter_primary_navigation', 'home_and_filter_record_details', 'filter_tabs',
-      'current_rule_check_and_partial_subscription_import', 'subscription_draft_and_task_resume',
+      'current_rule_check_and_partial_subscription_import', 'subscription_draft_and_task_resume', 'subscription_details_stay_open_after_save',
       'manual_allow_failure_and_unconfirmed_submit', 'allow_subscription_scopes_and_preview_focus',
       'rule_lines_and_utf8_limit', 'counted_subscription_filters', 'search_and_promote_temporary_allow', 'no_runtime_exceptions',
       'long_domain_and_stacked_source_name', 'filter_disabled_action_reasons',

@@ -145,6 +145,16 @@ try {
   await click('可视化编辑'); await click('文本编辑');
   assert.equal(await evaluate("document.querySelector('textarea').value"), originalList);
   assert(await evaluate("[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='保存配置').disabled"));
+  const largeList = Array.from({ length: 110 }, (_, index) => `domain:row-${index + 1}.example`).join('\n');
+  await change('textarea', largeList);
+  await click('可视化编辑');
+  await wait("document.querySelectorAll('.domain-list-editor .domain-entry').length===50");
+  await click('下一页', '[aria-label="域名列表分页"]');
+  await wait("document.querySelector('.domain-entry-index')?.textContent==='51'");
+  await click('下一页', '[aria-label="域名列表分页"]');
+  assert.equal(await evaluate("document.querySelectorAll('.domain-list-editor .domain-entry').length"), 10);
+  await click('文本编辑');
+  assert.equal(await evaluate("document.querySelector('textarea').value"), largeList);
   await change('textarea', originalList + 'domain:draft.example\n');
   await go('#/ttl', 'TTL 规则'); await wait("document.querySelector('textarea')?.value.includes('example.com@@')");
   const ttl = await evaluate("document.querySelector('textarea').value");
@@ -152,6 +162,8 @@ try {
   await go('#/lists', '域名分流'); await wait("document.querySelector('textarea')?.value.includes('draft.example')");
 
   await go('#/advanced', '高级配置文件'); await wait("document.querySelector('textarea')?.value.includes('LOCAL_IP')");
+  const yamlLoaded = "performance.getEntriesByType('resource').some(item => /\\/assets\\/browser-[^/]+\\.js$/.test(item.name))";
+  assert.equal(await evaluate(yamlLoaded), false, 'The environment editor must not load the YAML parser');
   await click('可视化编辑'); await click('添加变量');
   const newVariable = await evaluate("document.querySelectorAll('input[aria-label$=名称]').length");
   await change(`[aria-label="变量 ${newVariable} 名称"]`, 'EXTRA_VALUE');
@@ -171,6 +183,7 @@ try {
   assert.equal(await read('custom_env.ini'), 'VALUE="external"\n');
 
   await go('#/advanced?file=custom_mod.yaml', '高级配置文件'); await wait("document.querySelector('input[placeholder=\"a.com domain:b.com\"]')?.value==='nas.example'");
+  assert(await evaluate(yamlLoaded), 'The custom-mod editor must load the YAML parser');
   // YAML node edits keep the existing comment instead of regenerating the file.
   await evaluate("document.querySelector('input[placeholder=\"a.com domain:b.com\"]').scrollIntoView()");
   await change('input[placeholder="a.com domain:b.com"]', 'changed.example');

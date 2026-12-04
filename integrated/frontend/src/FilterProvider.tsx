@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { filterState, readFilterTask, submitFilter } from './filterApi';
 import type { FilterAction, FilterState } from './filterApi';
-import { FilterContext } from './filterContext';
+import { FilterContext, FilterDraftContext } from './filterContext';
 import type { FilterDraft, FilterTask, SubscriptionDraft } from './filterContext';
 import { useUnsavedChanges } from './unsaved';
 import { ApiError, errorText } from './suiteApi';
 import { useSuiteConfig } from './suiteContext';
+import { pollWhileVisible } from './visiblePolling';
+import { reuseIfEqual } from './reuseIfEqual';
 
 export function FilterProvider({ children }: { children: ReactNode }) {
   const { caps, paused } = useSuiteConfig();
@@ -23,7 +25,7 @@ export function FilterProvider({ children }: { children: ReactNode }) {
   useEffect(() => () => operation.current?.abort(), []);
   const publish = useCallback((value: FilterState) => {
     request.current?.abort();
-    setState(value);
+    setState(current => reuseIfEqual(current, value));
     setError('');
   }, []);
   const refresh = useCallback(async () => {
@@ -33,7 +35,7 @@ export function FilterProvider({ children }: { children: ReactNode }) {
     request.current = controller;
     try {
       const value = await filterState(controller.signal);
-      if (!controller.signal.aborted) { setState(value); setError(''); }
+      if (!controller.signal.aborted) { setState(current => reuseIfEqual(current, value)); setError(''); }
     } catch (e) {
       if (!controller.signal.aborted) setError(errorText(e));
     } finally {
@@ -42,18 +44,20 @@ export function FilterProvider({ children }: { children: ReactNode }) {
   }, [allowed]);
   const available = state?.available;
   const revision = state?.revision;
-  const apply = useCallback(async (action: FilterAction) => {
+  const apply = useCallback(async (action: FilterAction, callerSignal?: AbortSignal) => {
     if (!allowed || !available || revision === undefined) throw new Error('当前入口未提供 DNS 过滤');
     if (taskPhase === 'uncertain') throw new Error('请先到广告过滤核对上一次任务');
     if (operation.current) throw new Error('已有过滤任务正在执行');
     const controller = new AbortController();
+    const signal = callerSignal ? AbortSignal.any([controller.signal, callerSignal]) : controller.signal;
+    signal.throwIfAborted();
     operation.current = controller;
     setTask({ phase: 'pending', message: '正在提交过滤任务' });
     let id: string | undefined;
     try {
-      ({ id } = await submitFilter(action, revision, controller.signal));
+      ({ id } = await submitFilter(action, revision, signal));
       setTask({ id, phase: 'pending', message: '正在处理过滤任务' });
-      const result = await readFilterTask(id, controller.signal, publish);
+      const result = await readFilterTask(id, signal, publish);
       setTask(result.job);
       if (result.job.phase === 'succeeded') {
         if (action.action === 'configure') setDraft(null);
@@ -76,26 +80,23 @@ export function FilterProvider({ children }: { children: ReactNode }) {
     }
   }, [allowed, available, revision, taskPhase, publish, refresh]);
   useEffect(() => {
-    const first = window.setTimeout(() => void refresh(), 0);
-    const timer = allowed && !paused ? window.setInterval(() => {
-      if (!document.hidden && !request.current) void refresh();
-    }, 30000) : undefined;
-    return () => { window.clearTimeout(first); window.clearInterval(timer); request.current?.abort(); };
+    if (!allowed) return;
+    const stop = pollWhileVisible(document, () => { if (!request.current) return refresh(); }, () => paused ? null : 30000);
+    return () => { stop(); request.current?.abort(); request.current = null; };
   }, [allowed, paused, refresh]);
   const hasState = state !== null;
   const serviceBusy = !!state?.jobs.some(job => job.phase === 'pending');
   useEffect(() => {
     if (!allowed || !serviceBusy || taskPhase === 'pending') return;
-    const timer = window.setInterval(() => {
-      if (!request.current && !operation.current) void refresh();
-    }, 1250);
-    return () => window.clearInterval(timer);
+    return pollWhileVisible(document, () => { if (!request.current && !operation.current) return refresh(); }, () => 1250, false);
   }, [allowed, refresh, serviceBusy, taskPhase]);
   const acknowledgeTask = useCallback(() => {
     if (taskPhase === 'uncertain' && !error && !operation.current && hasState && !serviceBusy) setTask(null);
   }, [taskPhase, error, hasState, serviceBusy]);
-  const value = useMemo(() => ({ state: allowed ? state : null, error, refresh, publish, draft, setDraft,
-    subscriptionDraft, setSubscriptionDraft, task, acknowledgeTask, apply }),
-    [allowed, state, error, refresh, publish, draft, subscriptionDraft, task, acknowledgeTask, apply]);
-  return <FilterContext.Provider value={value}>{children}</FilterContext.Provider>;
+  const value = useMemo(() => ({ state: allowed ? state : null, error, refresh, publish, task, acknowledgeTask, apply }),
+    [allowed, state, error, refresh, publish, task, acknowledgeTask, apply]);
+  const drafts = useMemo(() => ({ draft, setDraft, subscriptionDraft, setSubscriptionDraft }), [draft, subscriptionDraft]);
+  return <FilterContext.Provider value={value}>
+    <FilterDraftContext.Provider value={drafts}>{children}</FilterDraftContext.Provider>
+  </FilterContext.Provider>;
 }

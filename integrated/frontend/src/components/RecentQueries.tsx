@@ -45,6 +45,8 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
   const [error, setError] = useState('');
   const [bindingConflict, setBindingConflict] = useState(false);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const updateBusy = (value: boolean) => { busyRef.current = value; setBusy(value); };
   const [refresh, setRefresh] = useState(0);
   const [confirmClear, setConfirmClear] = useState(false);
   const [deviceDraft, setDeviceDraft] = useState<{ dataKey: string; eventId: string; name: string } | null>(null);
@@ -58,7 +60,7 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
     const timer = window.setTimeout(async () => {
       request.current?.abort();
       request.current = controller;
-      setBusy(true);
+      updateBusy(true);
       try {
         const result = await recentQueries(new URLSearchParams(params), controller.signal);
         if (controller.signal.aborted) return;
@@ -70,7 +72,7 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
           setBindingConflict(e instanceof ApiError && e.status === 409);
         }
       }
-      finally { if (!controller.signal.aborted) setBusy(false); }
+      finally { if (!controller.signal.aborted) updateBusy(false); }
     }, 0);
     return () => {
       window.clearTimeout(timer);
@@ -79,12 +81,12 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
   }, [allowed, params, instanceId, dataKey, refresh]);
   useEffect(() => {
     if (!route.automatic || paused || route.before !== null || route.end !== null || route.snapshot !== null) return;
-    const timer = window.setInterval(() => { if (!document.hidden && !busy) setRefresh(value => value + 1); }, 5000);
+    const timer = window.setInterval(() => { if (!document.hidden && !busyRef.current) setRefresh(value => value + 1); }, 5000);
     return () => window.clearInterval(timer);
-  }, [route.automatic, paused, route.before, route.end, route.snapshot, busy]);
+  }, [route.automatic, paused, route.before, route.end, route.snapshot]);
   const change = async (clear = false) => {
     if (!data || busy) return;
-    setBusy(true); setError(''); request.current?.abort();
+    updateBusy(true); setError(''); request.current?.abort();
     const controller = new AbortController(); request.current = controller;
     try {
       const status = await suiteFetch<QueryRecording>(clear ? '/api/v1/query-records' : '/api/v1/query-recording', {
@@ -105,7 +107,7 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
         }
       }
     } catch (e) { if (!controller.signal.aborted) setError(errorText(e)); }
-    finally { if (!controller.signal.aborted) setBusy(false); }
+    finally { if (!controller.signal.aborted) updateBusy(false); }
   };
   const manage = useRef<HTMLDetailsElement>(null);
   const results = useRef<HTMLDivElement>(null);
@@ -279,7 +281,7 @@ export function QueryDetails({ event, route, deviceEditor }: { event: QueryEvent
     setError(false);
     setNotice('');
     try {
-      const result = await apply({ action: 'allow', domain: event.domain, mode });
+      const result = await apply({ action: 'allow', domain: event.domain, mode }, controller.signal);
       if (controller.signal.aborted) return;
       if (result.job.phase === 'failed') throw new Error(result.job.message);
       const name = event.domain.toLowerCase().replace(/\.$/, '');

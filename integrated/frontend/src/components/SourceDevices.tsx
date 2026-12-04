@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Network } from 'lucide-react';
 import { diagnosticHash, parseDiagnosticRoute } from '../diagnosticRoute';
 import { pendingSources, sourceAddressKey, useSourceDevices } from '../sourceDevices';
@@ -7,6 +7,8 @@ import { ApiError, errorText, when } from '../suiteApi';
 import { useSuiteConfig } from '../suiteContext';
 import { Empty, Notice, Section } from './SuiteUI';
 import { MacEvidenceText, SourceMacLookup, SourceMacSettingsPanel } from './SourceMacControls';
+import ListPagination from './ListPagination';
+import { pageWindow } from '../pagination';
 import './SourceDevices.css';
 
 const recordRoute = parseDiagnosticRoute('#/diagnostics?tab=records');
@@ -19,9 +21,10 @@ export function SourceAddress({ ip, name }: { ip: string; name?: string }) {
     <span className="source-address-separator" aria-hidden="true"> · </span></span>}<code>{ip}</code></span>;
 }
 
-export function SourceDeviceEditor({ address, name = '', onClose, draft: controlledDraft, targetDeviceId }: {
+export function SourceDeviceEditor({ address, name = '', onClose, draft: controlledDraft, targetDeviceId, revalidating }: {
   address?: string; name?: string; onClose?: () => void; targetDeviceId?: string;
   draft?: { value: string; onChange: (value: string) => void };
+  revalidating?: boolean;
 }) {
   const { groups, owners, change, loaded } = useSourceDevices();
   const [ip, setIp] = useState(address ?? '');
@@ -61,7 +64,7 @@ export function SourceDeviceEditor({ address, name = '', onClose, draft: control
     : sameName.length ? '仍然新建' : needsName ? '保存备注' : '关联地址';
   return <form className="source-device-editor" onSubmit={event => {
     event.preventDefault();
-    if (!loaded || !source || (needsName && !draft.trim())) return;
+    if (busy || revalidating || !loaded || !source || (needsName && !draft.trim())) return;
     if (transfer && !confirmed) { setConfirmation(fingerprint); return; }
     const previous = owner?.device_id ?? null;
     if (target === 'rename' && owner) void submit({ action: 'rename', device_id: owner.device_id, name: draft });
@@ -81,9 +84,9 @@ export function SourceDeviceEditor({ address, name = '', onClose, draft: control
     {needsName && <label>备注名称<input className="form-input" required maxLength={64} value={draft}
       onChange={event => setDraft(event.target.value)} /></label>}
     <div className="suite-button-row">
-      <button className="btn btn-secondary btn-sm" disabled={busy || !loaded || !source || (needsName && !draft.trim())
+      <button type="submit" className="btn btn-secondary btn-sm" disabled={busy || revalidating || !loaded || !source || (needsName && !draft.trim())
         || (target === 'rename' && !owner) || (!needsName && !destination)}>{actionLabel}</button>
-      {address && owner && target === 'rename' && <button type="button" className="btn btn-secondary btn-sm" disabled={busy}
+      {address && owner && target === 'rename' && <button type="button" className="btn btn-secondary btn-sm" disabled={busy || revalidating}
         onClick={() => void submit({ action: 'unbind', ip: source, device_id: owner.device_id })}>解绑此地址</button>}
       {onClose && <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={onClose}>取消</button>}
     </div>
@@ -107,7 +110,7 @@ function PendingList({ instance, macRevision }: { instance: string; macRevision?
   const [editing, setEditing] = useState('');
   const [binding, setBinding] = useState('');
   const [bindingError, setBindingError] = useState('');
-  const [result, setResult] = useState<{ key: string; groups: SourceDevice[]; page?: PendingSources; error?: string }>();
+  const [result, setResult] = useState<{ key: string; groups: SourceDevice[]; page?: PendingSources; offset: number; error?: string }>();
   const pinned = position?.page.catalog_revision === catalogRevision ? position : null;
   const offset = pinned?.offset ?? 0;
   const params = new URLSearchParams({ hours: String(hours), limit: String(pageSize) });
@@ -121,21 +124,23 @@ function PendingList({ instance, macRevision }: { instance: string; macRevision?
   const query = params.toString();
   const key = query + '@' + refresh + '@' + (macRevision ?? '');
   const current = result?.key === key && result.groups === groups ? result : undefined;
-  const page = current?.page;
+  const page = result?.page;
+  const showingCurrent = !!current && !current.error;
+  const pageOffset = result?.offset ?? 0;
   useEffect(() => {
     if (!loaded) return;
     const controller = new AbortController();
     void pendingSources(instance, new URLSearchParams(query), controller.signal).then(data => {
       if (controller.signal.aborted) return;
-      setResult({ key, groups, page: data });
+      setResult({ key, groups, page: data, offset });
       if (data.catalog_revision !== catalogRevision) reload();
     }).catch(error => {
       if (controller.signal.aborted) return;
-      setResult({ key, groups, error: errorText(error) });
+      setResult(old => ({ key, groups, page: old?.page, offset: old?.offset ?? 0, error: errorText(error) }));
       if (error instanceof ApiError && error.status === 409) reload();
     });
     return () => controller.abort();
-  }, [catalogRevision, groups, instance, key, loaded, query, reload]);
+  }, [catalogRevision, groups, instance, key, loaded, offset, query, reload]);
   const firstPage = () => { setPosition(null); setEditing(''); setBindingError(''); setRefresh(value => value + 1); };
   const accept = async (ip: string, hint: NonNullable<PendingSources['items'][number]['mac_hint']>) => {
     setBinding(ip); setBindingError('');
@@ -151,11 +156,12 @@ function PendingList({ instance, macRevision }: { instance: string; macRevision?
       </select></label>
       <label>搜索来源 IP<input type="search" value={draft} maxLength={45} className="form-input"
         onChange={event => setDraft(event.target.value)} /></label>
-      <div className="suite-button-row"><button className="btn btn-secondary btn-sm">搜索</button>
+      <div className="suite-button-row"><button type="submit" className="btn btn-secondary btn-sm">搜索</button>
         <button type="button" className="btn btn-secondary btn-sm" onClick={firstPage}>刷新来源</button></div>
     </form>
-    {current?.error && <Notice tone="error">{current.error}</Notice>}
+    {current?.error && <Notice tone="error">{current.error}{page && '。以下为上次结果。'}</Notice>}
     {bindingError && <Notice tone="error">{bindingError}</Notice>}
+    {loaded && !current && <p role="status">正在读取待备注来源…{page && '以下为上次结果。'}</p>}
     {page && <>
       <p className="suite-note">{page.total.toLocaleString()} 个来源 · {when(page.start)} – {when(page.end)}
         {page.coverage === 'partial' ? ' · 部分覆盖' : page.coverage === 'unknown' ? ' · 覆盖未知' : ' · 覆盖完整'}</p>
@@ -165,28 +171,27 @@ function PendingList({ instance, macRevision }: { instance: string; macRevision?
         <div><a href={diagnosticHash({ ...recordRoute, source: item.ip, start: page.start, end: page.end, snapshot: page.snapshot })}>
           <code>{item.ip}</code></a>
           <span className="suite-note">{item.count.toLocaleString()} 次查询 · 最近 {when(item.last_seen)}</span></div>
-        <button type="button" className="btn btn-secondary btn-sm" aria-expanded={editing === item.ip}
+        <button type="button" className="btn btn-secondary btn-sm" aria-expanded={editing === item.ip} disabled={!showingCurrent}
           onClick={() => setEditing(editing === item.ip ? '' : item.ip)}>添加备注</button>
         {item.mac_hint && <div className="source-mac-hint">
           <span>可能属于「{item.mac_hint.name}」</span>
           <MacEvidenceText value={item.mac_hint} />
           {item.mac_hint.confirmable ? <>
             <span className="suite-note">确认后将此 IP 按手工绑定保存。</span>
-            <button type="button" className="btn btn-secondary btn-sm" disabled={!!binding}
+            <button type="button" className="btn btn-secondary btn-sm" disabled={!showingCurrent || !!binding}
               onClick={() => { if (item.mac_hint) void accept(item.ip, item.mac_hint); }}>确认关联</button>
           </>
             : <span className="suite-note">等设备再次查询后刷新来源。</span>}
         </div>}
-        {editing === item.ip && <SourceDeviceEditor address={item.ip} onClose={() => setEditing('')} />}
+        {editing === item.ip && <SourceDeviceEditor address={item.ip} revalidating={!showingCurrent} onClose={() => setEditing('')} />}
       </li>)}</ul> : <Empty title={search ? '没有匹配的待备注来源' : '当前时段暂无待备注来源'} />}
-      {(offset > 0 || page.next_offset !== null) && <div className="suite-button-row">
-        <button type="button" className="btn btn-secondary btn-sm" disabled={offset === 0}
-          onClick={() => { setEditing(''); setPosition({ page, offset: Math.max(0, offset - pageSize) }); }}>上一页</button>
-        <button type="button" className="btn btn-secondary btn-sm" disabled={page.next_offset === null}
+      {(pageOffset > 0 || page.next_offset !== null) && <div className="suite-button-row">
+        <button type="button" className="btn btn-secondary btn-sm" disabled={!showingCurrent || pageOffset === 0}
+          onClick={() => { setEditing(''); setPosition({ page, offset: Math.max(0, pageOffset - pageSize) }); }}>上一页</button>
+        <button type="button" className="btn btn-secondary btn-sm" disabled={!showingCurrent || page.next_offset === null}
           onClick={() => { if (page.next_offset !== null) { setEditing(''); setPosition({ page, offset: page.next_offset }); } }}>下一页</button>
       </div>}
     </>}
-    {loaded && !current && <p role="status">正在读取待备注来源…</p>}
   </div>;
 }
 
@@ -266,14 +271,17 @@ export default function SourceDevices() {
   const { caps } = useSuiteConfig();
   const { groups, error, loaded, reload, allowed } = useSourceDevices();
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
   const [macSettings, setMacSettings] = useState<SourceMacSettings>();
   const instance = caps?.instance_id ?? '';
   const macEnabled = macSettings?.instance_id === instance && macSettings.available && !!macSettings.interfaces.length;
-  if (!allowed) return <Notice tone="warning">管理来源设备需要配置权限。</Notice>;
   const term = search.trim().toLowerCase();
-  const matches = groups.filter(device => device.name.toLowerCase().includes(term)
+  const matches = useMemo(() => term ? groups.filter(device => device.name.toLowerCase().includes(term)
     || device.addresses.some(ip => ip.includes(term)) || device.legacy_ip?.toLowerCase().includes(term)
-    || device.macs.some(item => item.mac.includes(term)));
+    || device.macs.some(item => item.mac.includes(term))) : groups, [groups, term]);
+  const pagination = pageWindow(matches.length, page);
+  if (pagination.page !== page) setPage(pagination.page);
+  if (!allowed) return <Notice tone="warning">管理来源设备需要配置权限。</Notice>;
   return <Section title="来源设备" icon={Network}>
     <p className="suite-note">将 DNS 入口观察到的 IPv4 和 IPv6 地址关联到设备。路由器代转时，查询可能共用一个来源地址。</p>
     {error && <Notice tone="error">{error} <button type="button" className="btn btn-secondary btn-sm" onClick={reload}>重试</button></Notice>}
@@ -285,10 +293,11 @@ export default function SourceDevices() {
       <h3>已备注设备</h3>
       <details className="suite-editor-help"><summary>手动添加来源</summary><SourceDeviceEditor /></details>
       <label className="source-device-search">搜索备注、IP 或 MAC<input type="search" className="form-input" value={search}
-        onChange={event => setSearch(event.target.value)} /></label>
-      {matches.length ? <ul className="source-device-list">{matches.map(device => <DeviceRow key={device.device_id} device={device}
+        onChange={event => { setSearch(event.target.value); setPage(1); }} /></label>
+      {matches.length ? <ul className="source-device-list">{matches.slice(pagination.start, pagination.end).map(device => <DeviceRow key={device.device_id} device={device}
         instance={instance} macEnabled={macEnabled} />)}</ul>
         : <Empty title={loaded ? term ? '没有匹配的来源设备' : '尚无来源设备备注' : '正在读取来源设备'} />}
+      <ListPagination window={pagination} onPage={setPage} label="已备注设备分页" />
     </div>
   </Section>;
 }

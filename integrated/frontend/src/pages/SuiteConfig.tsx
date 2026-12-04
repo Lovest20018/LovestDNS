@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
-import { useSuite } from '../suiteContext';
+import { useSuiteConfig } from '../suiteContext';
 import { Empty, Permission } from '../components/SuiteUI';
 import ConfigState from '../components/ConfigState';
 import SuiteMaintenance from '../components/SuiteMaintenance';
@@ -8,7 +8,7 @@ import './SuitePage.css';
 import './HomeWorkflow.css';
 
 export default function SuiteConfig() {
-  const { caps, runtime } = useSuite();
+  const { caps } = useSuiteConfig();
   const canMaintain = Boolean(caps?.permissions.configure && caps.permissions.maintain);
   const applyHeading = useRef<HTMLHeadingElement>(null);
   const focusApply = useCallback(() => {
@@ -45,7 +45,7 @@ export default function SuiteConfig() {
     <ConfigState />
     {canMaintain && <section className="suite-config-workflow" aria-labelledby="config-apply">
       <h2 id="config-apply" ref={applyHeading} tabIndex={-1}>应用配置</h2>
-      <SuiteMaintenance caps={caps} runtime={runtime} mode="config" />
+      <SuiteMaintenance caps={caps} mode="config" />
       <ConfigVerification />
     </section>}
   </Permission></div>;

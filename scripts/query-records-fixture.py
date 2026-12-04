@@ -101,6 +101,12 @@ def finish_filter(job, payload):
         filter_state['sources'].append({**draft, 'id': draft['source_id'], 'enabled': True,
                                         'interval': 86400, 'updated': int(time.time())})
         filter_state['draft'] = None
+    elif action == 'subscription':
+        source = next(source for source in filter_state['sources'] if source['id'] == payload['id'])
+        if payload['remove']:
+            filter_state['sources'].remove(source)
+        else:
+            source.update(enabled=payload['enabled'], interval=payload['interval'])
     else:
         raise AssertionError(action)
     job.update(phase='succeeded', message='合成过滤任务已应用')

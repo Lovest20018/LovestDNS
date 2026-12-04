@@ -4,9 +4,10 @@ import EditorToolbar from '../components/EditorToolbar';
 import { useSuiteConfig } from '../suiteContext';
 import { useUnsavedChanges } from '../unsaved';
 import { useFileEditor } from '../useFileEditor';
-import { useState } from 'react';
-import { useToast } from '../hooks';
+import { useMemo, useState } from 'react';
+import { useToast } from '../useToast';
 import { Plus, X, Clock, RefreshCw } from 'lucide-react';
+import './legacy-editors.css';
 
 export default function TtlRulesPage() {
   const { runningEnv } = useSuiteConfig();
@@ -19,17 +20,18 @@ export default function TtlRulesPage() {
   const loading = !editor.loaded && !editor.error;
   const loadFailed = !editor.loaded || !!editor.error;
   const loadFile = () => editor.load(true);
-  const parsed = parseTtlRules(rawContent);
+  const parsed = useMemo(() => parseTtlRules(rawContent), [rawContent]);
   const entries = parsed.entries;
   const visualSafe = parsed.visualSafe;
-  const setEntries = (update: TtlRuleEntry[] | ((old: TtlRuleEntry[]) => TtlRuleEntry[])) => setRawContent(serializeTtlRules(typeof update === 'function' ? update(entries) : update, rawContent));
+  const setEntries = (update: (old: TtlRuleEntry[]) => TtlRuleEntry[]) =>
+    setRawContent(serializeTtlRules(update(entries), rawContent, parsed));
   const [editMode, setEditMode] = useState<'visual' | 'text'>('text');
   useUnsavedChanges(dirty);
 
   const addEntry = () => {
     setEntries((prev) => [
       ...prev,
-      { id: Date.now(), domain: '', server: '', type: 'forward' },
+      { id: -1, domain: '', server: '', type: 'forward' },
     ]);
   };
 
@@ -84,21 +86,25 @@ export default function TtlRulesPage() {
       <div className="card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div className="card-title">规则编辑</div>
-          <button className="btn btn-secondary btn-sm" onClick={() => void loadFile()} disabled={loading || saving}>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void loadFile()} disabled={loading || saving}>
             <RefreshCw size={14} /> 刷新
           </button>
         </div>
 
         <div className="tab-bar" style={{ marginBottom: 16 }}>
           <button
+            type="button"
+            aria-pressed={editMode === 'visual'}
             className={`tab-item ${editMode === 'visual' ? 'active' : ''}`}
             onClick={() => switchEditMode('visual')}
-            disabled={!visualSafe}
+            disabled={!editor.loaded || !visualSafe}
             title={!visualSafe ? '当前文件含有可视化编辑无法保留的注释或语法' : undefined}
           >
             可视化编辑
           </button>
           <button
+            type="button"
+            aria-pressed={editMode === 'text'}
             className={`tab-item ${editMode === 'text' ? 'active' : ''}`}
             onClick={() => switchEditMode('text')}
           >
@@ -114,9 +120,9 @@ export default function TtlRulesPage() {
 
         {loading ? (
           <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)' }}>加载中...</div>
-        ) : editMode === 'visual' ? (
+        ) : editor.loaded && visualSafe && editMode === 'visual' ? (
           <>
-            {entries.map((entry) => (
+            {entries.map((entry, index) => (
               <div
                 key={entry.id}
                 style={{
@@ -131,6 +137,7 @@ export default function TtlRulesPage() {
                   <div className="form-group">
                     <label className="form-label">域名</label>
                     <input
+                      aria-label={`规则 ${index + 1} 域名`}
                       className="form-input"
                       type="text"
                       value={entry.domain}
@@ -141,6 +148,7 @@ export default function TtlRulesPage() {
                   <div className="form-group">
                     <label className="form-label">规则类型</label>
                     <select
+                      aria-label={`规则 ${index + 1} 类型`}
                       className="form-select"
                       value={entry.type === 'cname' ? 'record' : entry.type}
                       onChange={(e) => {
@@ -157,6 +165,7 @@ export default function TtlRulesPage() {
                   <div className="form-group">
                     <label className="form-label">DNS 服务器</label>
                     <input
+                      aria-label={`规则 ${index + 1} DNS 服务器`}
                       className="form-input"
                       type="text"
                       value={entry.server}
@@ -175,6 +184,7 @@ export default function TtlRulesPage() {
                           {entry.type === 'record' ? 'A/AAAA 记录值' : 'CNAME 目标域名'}
                         </label>
                         <input
+                          aria-label={`规则 ${index + 1} 记录值`}
                           className="form-input"
                           type="text"
                           value={entry.record || ''}
@@ -185,6 +195,7 @@ export default function TtlRulesPage() {
                       <div className="form-group">
                         <label className="form-label">匹配方式</label>
                         <select
+                          aria-label={`规则 ${index + 1} 匹配方式`}
                           className="form-select"
                           value={entry.matchMode || 'subdomain'}
                           onChange={(e) => updateEntry(entry.id, { matchMode: e.target.value as 'subdomain' | 'exact' })}
@@ -202,7 +213,7 @@ export default function TtlRulesPage() {
                   </>
                 )}
                 <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                  <button className="btn btn-danger btn-sm" onClick={() => removeEntry(entry.id)}>
+                  <button type="button" className="btn btn-danger btn-sm" onClick={() => removeEntry(entry.id)}>
                     <X size={14} /> 删除规则
                   </button>
                 </div>
@@ -210,13 +221,15 @@ export default function TtlRulesPage() {
             ))}
 
             <div className="inline-actions">
-              <button className="btn btn-secondary btn-sm" onClick={addEntry}>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={addEntry}>
                 <Plus size={14} /> 添加规则
               </button>
             </div>
           </>
         ) : (
           <textarea
+            aria-label="force_ttl_rules.txt 文件内容"
+            disabled={!editor.loaded}
             className="textarea-code"
             value={rawContent}
             onChange={(e) => updateRawContent(e.target.value)}
@@ -270,7 +283,7 @@ export default function TtlRulesPage() {
         </table>
       </details>
 
-      {loadFailed && !loading && <p role="alert">配置尚未成功读取，保存已停用。<button className="btn btn-secondary btn-sm" onClick={() => void loadFile()}>重新读取</button></p>}
+      {loadFailed && !loading && <p role="alert">配置尚未成功读取，保存已停用。<button type="button" className="btn btn-secondary btn-sm" onClick={() => void loadFile()}>重新读取</button></p>}
       {ToastComponent}
       </fieldset>
     </div>

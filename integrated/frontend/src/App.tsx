@@ -19,13 +19,12 @@ import type { BrowserSession } from './suiteApi';
 import { Status, Permission, Offline } from './components/SuiteUI';
 import { confirmDiscard, useUnsavedChanges } from './unsaved';
 import { clearFileDrafts } from './fileDrafts';
-import { useStore } from './store';
+import { useMediaQuery } from './useMediaQuery';
 import { clearMaintenanceRequests } from './maintenanceRequests';
 import PageBoundary from './components/PageBoundary';
 import { clearDiagnosticRoutes } from './useDiagnosticRoute';
 import { clearSourceDevices } from './sourceDevices';
 import { domainListForFile, domainListLabel } from './domainLists';
-import './suite.css';
 
 type Page = 'cache' | 'dashboard' | 'diagnostics' | 'config' | 'env' | 'lists' | 'ttl' | 'advanced' | 'filter' | 'system' | 'deploy';
 const PATHS: Record<Page, string> = {
@@ -158,10 +157,17 @@ function RuntimeWarning() {
   return <div className="suite-global-warning"><Activity size={16} /><span>运行状态读取暂不可用。{runtimeError}</span></div>;
 }
 
+function FilterDraftBadge() {
+  return useFilterView().state?.draft ? <small>待复核</small> : null;
+}
+
+function GatewaySettingsLink({ current }: { current: boolean }) {
+  const { settingsVisible } = useGateway();
+  return settingsVisible ? <a href="#/settings?tab=gateway" aria-current={current ? 'page' : undefined}>网关联动</a> : null;
+}
+
 function Shell({ theme, setTheme, onLogout, onPassword, actionError }: { theme: Theme; setTheme: (value: Theme) => void; onLogout: () => void; onPassword: () => void; actionError: string }) {
   const { caps, error, paused, refresh } = useSuiteConfig();
-  const filter = useFilterView();
-  const { settingsVisible: gatewaySettingsVisible } = useGateway();
   const [hash, setHash] = useState(() => location.hash);
   const { page, tab, file, canonical } = routeFromHash(hash);
   const title = sectionTitle(page, tab);
@@ -200,14 +206,14 @@ function Shell({ theme, setTheme, onLogout, onPassword, actionError }: { theme: 
   }, [canonical, hash]);
 
   const [mobileOpen, setMobileOpen] = useState(false);
+  const narrow = useMediaQuery('(max-width:900px)');
+  if (!narrow && mobileOpen) setMobileOpen(false);
   useEffect(() => {
     if (!mobileOpen && focusHeading.current) {
       heading.current?.focus({ preventScroll: true });
       focusHeading.current = false;
     }
   }, [mobileOpen]);
-  const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width:900px)').matches);
-  useEffect(() => { const media = window.matchMedia('(max-width:900px)'); const update = () => { setNarrow(media.matches); if (!media.matches) setMobileOpen(false); }; media.addEventListener('change', update); return () => media.removeEventListener('change', update); }, []);
   const [pageAttempt, setPageAttempt] = useState(0);
   const Active = COMPONENTS[page];
   const sidebar = useRef<HTMLElement>(null);
@@ -253,7 +259,7 @@ function Shell({ theme, setTheme, onLogout, onPassword, actionError }: { theme: 
         focusHeading.current = true;
         window.scrollTo(0, 0);
         setMobileOpen(false);
-      }}>{NAV.map((group) => <div className="suite-nav-group" key={group.title}>{group.items.map((item) => { if (item.key === 'lists' && caps && !caps.permissions.configure) return null; if (item.key === 'filter' && !(caps?.features.dns_filter && caps.permissions.configure)) return null; const Icon = item.icon; return <a key={item.key} href={item.key === 'deploy' ? caps?.permissions.configure ? '#/settings?tab=runtime' : '#/settings?tab=service' : `#${PATHS[item.key]}`} aria-current={navPage(page) === item.key ? 'page' : undefined} className={navPage(page) === item.key ? 'is-active' : ''}><Icon size={17} /><span>{TITLES[item.key]}</span>{item.key === 'filter' && filter.state?.draft && <small>待复核</small>}{navPage(page) === item.key && <ChevronRight size={14} />}</a>; })}</div>)}</nav>
+      }}>{NAV.map((group) => <div className="suite-nav-group" key={group.title}>{group.items.map((item) => { if (item.key === 'lists' && caps && !caps.permissions.configure) return null; if (item.key === 'filter' && !(caps?.features.dns_filter && caps.permissions.configure)) return null; const Icon = item.icon; return <a key={item.key} href={item.key === 'deploy' ? caps?.permissions.configure ? '#/settings?tab=runtime' : '#/settings?tab=service' : `#${PATHS[item.key]}`} aria-current={primaryPage === item.key ? 'page' : undefined} className={primaryPage === item.key ? 'is-active' : ''}><Icon size={17} /><span>{TITLES[item.key]}</span>{item.key === 'filter' && <FilterDraftBadge />}{primaryPage === item.key && <ChevronRight size={14} />}</a>; })}</div>)}</nav>
       <div className="suite-sidebar-footer"><span>本地配置与诊断</span><small>{caps?.deployment === 'native' ? '原生服务' : caps ? '容器服务' : 'LovestDNS'} · {caps?.version?.replace('0.1.0-dev.lovestdns-native.', '') ?? '准备中'}</small></div>
     </aside>
     <main className="suite-main" inert={mobileOpen}>
@@ -288,8 +294,9 @@ function Shell({ theme, setTheme, onLogout, onPassword, actionError }: { theme: 
         {primaryPage === 'deploy' && caps && <nav className="suite-page-tabs" aria-label="系统设置分区">
           {caps.permissions.configure && DNS_SETTINGS.map((item) => <a key={item.page} href={item.href} aria-current={page === item.page ? 'page' : undefined}>{item.label}</a>)}
           {INSTANCE_SETTINGS.filter((item) => (!item.maintain || caps.permissions.maintain || caps.deployment === 'container')
-            && (!item.configure || caps.permissions.configure) && (item.tab !== 'gateway' || gatewaySettingsVisible))
-            .map((item) => <a key={item.tab} href={`#/settings?tab=${item.tab}`} aria-current={page === 'deploy' && tab === item.tab ? 'page' : undefined}>{item.label}</a>)}
+            && (!item.configure || caps.permissions.configure))
+            .map((item) => item.tab === 'gateway' ? <GatewaySettingsLink key={item.tab} current={page === 'deploy' && tab === item.tab} />
+              : <a key={item.tab} href={`#/settings?tab=${item.tab}`} aria-current={page === 'deploy' && tab === item.tab ? 'page' : undefined}>{item.label}</a>)}
         </nav>}
         {primaryPage === 'system' && caps && <nav className="suite-page-tabs" aria-label="维护分区">
           {[['status', '运行状态'], ...(caps.permissions.maintain ? [['logs', '组件日志']] : []), ['cache', '缓存与快照'], ...(caps.permissions.maintain ? [['history', '配置历史']] : [])].map(([key, label]) => <a key={key} href={`#/system?tab=${key}`} aria-current={(page === 'cache' ? 'cache' : ['logs', 'history'].includes(tab) ? tab : 'status') === key ? 'page' : undefined}>{label}</a>)}
@@ -312,6 +319,7 @@ export default function App() {
   const [theme, setTheme] = useState<Theme>(() => {
     try { const saved = localStorage.getItem('paopaodns-theme'); return saved === 'dark' || saved === 'light' ? saved : 'system'; } catch { return 'system'; }
   });
+  const prefersDark = useMediaQuery('(prefers-color-scheme: dark)');
   const checkSession = useCallback(async () => {
     try { const value = await browserAuth('session'); setSession(value); setAuthError(''); }
     catch (e) { setSession(null); setAuthError(errorText(e)); }
@@ -328,11 +336,16 @@ export default function App() {
     window.addEventListener('lovestdns-auth-expired', expired);
     return () => { cancelled = true; window.removeEventListener('lovestdns-auth-expired', expired); };
   }, [checkSession]);
-  useEffect(() => { const media = window.matchMedia('(prefers-color-scheme: dark)'); const update = () => { document.documentElement.dataset.theme = theme === 'system' ? media.matches ? 'dark' : 'light' : theme; }; update(); media.addEventListener('change', update); try { localStorage.setItem('paopaodns-theme', theme); } catch { /* ignore */ } return () => media.removeEventListener('change', update); }, [theme]);
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme === 'system' ? prefersDark ? 'dark' : 'light' : theme;
+  }, [theme, prefersDark]);
+  useEffect(() => {
+    try { localStorage.setItem('paopaodns-theme', theme); } catch { /* Storage may be unavailable. */ }
+  }, [theme]);
   const logout = async () => {
     if (!confirmDiscard()) return;
     setActionError('');
-    try { const value = await browserAuth('logout', {}); clearFileDrafts(); clearMaintenanceRequests(); clearDiagnosticRoutes(); clearSourceDevices(); useStore.getState().resetAll(); setSession(value); setChanging(false); }
+    try { const value = await browserAuth('logout', {}); clearFileDrafts(); clearMaintenanceRequests(); clearDiagnosticRoutes(); clearSourceDevices(); setSession(value); setChanging(false); }
     catch (e) { setActionError(errorText(e)); }
   };
   if (!session?.authenticated || session.must_change_password || changing) return <BrowserLogin key={changing || session?.must_change_password ? 'password' : 'login'} session={session} loading={loading} error={authError} changePassword={changing} onAuthenticated={(value) => { setSession(value); setChanging(false); setActionError(''); }} onCancel={() => setChanging(false)} onRetry={() => { setLoading(true); void checkSession(); }} />;

@@ -9,22 +9,24 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { DOMAIN_LISTS, domainListForFile, domainListLabel } from '../domainLists';
 import type { DomainList } from '../domainLists';
 import { Plus, X, FileText, Download, Copy, ArrowUp, ArrowDown } from 'lucide-react';
-import { useToast } from '../hooks';
-import { copyText } from '../copyText';
+import { useToast } from '../useToast';
+import { copyTextFromPage } from '../copyText';
+import { downloadText } from '../downloadText';
+import { LIST_PAGE_SIZE, pageWindow } from '../pagination';
+import ListPagination from '../components/ListPagination';
+import './legacy-editors.css';
 
 const PREFIXES = ['domain', 'full', 'regexp', 'keyword'];
 
-const createEntryId = () => Date.now() + Math.random();
-
 const createDomainEntry = (): DomainEntry => ({
-  id: createEntryId(),
+  id: -1,
   prefix: 'domain',
   value: '',
   comment: false,
 });
 
 const createCommentEntry = (): DomainEntry => ({
-  id: createEntryId(),
+  id: -1,
   prefix: '__comment__',
   value: '# ',
   comment: true,
@@ -68,6 +70,7 @@ export default function DomainListPage() {
 function DomainFileEditor({ activeList, scope }: { activeList: DomainList; scope: string }) {
   const { showToast, ToastComponent } = useToast();
   const activeTab = activeList.key;
+  const [page, setPage] = useState(1);
   const [editMode, setEditMode] = useState<'visual' | 'text'>(() => scope === preferenceScope ? listPreferences.get(activeTab) ?? 'text' : 'text');
   const editor = useFileEditor(activeList.filename, activeList.defaultContent);
   const { content: rawContent, setContent: setRawContent, busy: saving, result: saveResult } = editor;
@@ -85,6 +88,9 @@ function DomainFileEditor({ activeList, scope }: { activeList: DomainList; scope
     }
     return { entries, ruleCount, commentCount: entries.length - ruleCount, disabledRuleCount };
   }, [editMode, isTrackerList, rawContent]);
+  const pagination = pageWindow(entries.length, page);
+  if (page !== pagination.page) setPage(pagination.page);
+  const showEntry = (index: number) => setPage(Math.floor(index / LIST_PAGE_SIZE) + 1);
   const setEntries = (update: DomainEntry[] | ((old: DomainEntry[]) => DomainEntry[])) => setRawContent(serializeListContent(typeof update === 'function' ? update(entries) : update));
   const getCurrentContent = () => rawContent;
   const hasUnsavedChanges = editor.dirty;
@@ -96,6 +102,7 @@ function DomainFileEditor({ activeList, scope }: { activeList: DomainList; scope
   };
 
   const addEntry = () => {
+    showEntry(entries.length);
     setEntries((prev) => [
       ...prev,
       createDomainEntry(),
@@ -103,6 +110,7 @@ function DomainFileEditor({ activeList, scope }: { activeList: DomainList; scope
   };
 
   const addCommentEntry = () => {
+    showEntry(entries.length);
     setEntries((prev) => [
       ...prev,
       createCommentEntry(),
@@ -110,13 +118,12 @@ function DomainFileEditor({ activeList, scope }: { activeList: DomainList; scope
   };
 
   const insertEntryAfter = (id: number, entry: DomainEntry) => {
-    setEntries((prev) => {
-      const index = prev.findIndex((e) => e.id === id);
-      if (index === -1) return [...prev, entry];
-      const next = [...prev];
-      next.splice(index + 1, 0, entry);
-      return next;
-    });
+    const index = entries.findIndex(e => e.id === id);
+    if (index < 0) return;
+    const next = [...entries];
+    next.splice(index + 1, 0, entry);
+    setEntries(next);
+    showEntry(index + 1);
   };
 
   const insertDomainAfter = (id: number) => {
@@ -132,32 +139,22 @@ function DomainFileEditor({ activeList, scope }: { activeList: DomainList; scope
   };
 
   const moveEntry = (id: number, direction: -1 | 1) => {
-    setEntries((prev) => {
-      const index = prev.findIndex((e) => e.id === id);
-      const nextIndex = index + direction;
-      if (index === -1 || nextIndex < 0 || nextIndex >= prev.length) return prev;
-      const next = [...prev];
-      [next[index], next[nextIndex]] = [next[nextIndex], next[index]];
-      return next;
-    });
+    const index = entries.findIndex(e => e.id === id);
+    const nextIndex = index + direction;
+    if (index < 0 || nextIndex < 0 || nextIndex >= entries.length) return;
+    const next = [...entries];
+    [next[index], next[nextIndex]] = [next[nextIndex], next[index]];
+    setEntries(next);
+    showEntry(nextIndex);
   };
 
   const handleCopy = async () => {
     const content = getCurrentContent();
-    const copied = await copyText(content);
+    const copied = await copyTextFromPage(content);
     showToast(copied ? '已复制到剪贴板' : '浏览器无法自动复制，请在文本编辑中选择内容手动复制，或下载文件。');
   };
 
-  const handleDownload = () => {
-    const content = getCurrentContent();
-    const blob = new Blob([content], { type: 'text/plain' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = activeList.filename;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
+  const handleDownload = () => downloadText(getCurrentContent(), activeList.filename);
 
   return (
     <div>
@@ -171,6 +168,7 @@ function DomainFileEditor({ activeList, scope }: { activeList: DomainList; scope
       <div className="tab-bar suite-file-tabs suite-list-tabs">
         {DOMAIN_LISTS.map((list) => (
           <button
+            type="button"
             key={list.key}
             aria-pressed={activeTab === list.key}
             className={`tab-item ${activeTab === list.key ? 'active' : ''}`}
@@ -195,11 +193,13 @@ function DomainFileEditor({ activeList, scope }: { activeList: DomainList; scope
         <div className="card-desc">{activeList.description}</div>
 
         <div className="tab-bar" style={{ marginBottom: 16 }}>
-          <button className={`tab-item ${editMode === 'text' ? 'active' : ''}`} onClick={() => switchEditMode('text')}>文本编辑</button>
+          <button type="button" className={`tab-item ${editMode === 'text' ? 'active' : ''}`} aria-pressed={editMode === 'text'} onClick={() => switchEditMode('text')}>文本编辑</button>
           <button
+            type="button"
+            aria-pressed={editMode === 'visual'}
             className={`tab-item ${editMode === 'visual' ? 'active' : ''}`}
             onClick={() => switchEditMode('visual')}
-            disabled={isTrackerList}
+            disabled={!editor.loaded || isTrackerList}
             title={isTrackerList ? 'Tracker URL 列表仅支持文本编辑' : undefined}
           >
             可视化编辑
@@ -214,7 +214,7 @@ function DomainFileEditor({ activeList, scope }: { activeList: DomainList; scope
 
         {loading ? (
           <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)' }}>加载中...</div>
-        ) : editMode === 'visual' && !isTrackerList ? (
+        ) : editor.loaded && editMode === 'visual' && !isTrackerList ? (
           <>
             <div className="domain-editor-toolbar">
               <div className="stack-actions">
@@ -226,20 +226,22 @@ function DomainFileEditor({ activeList, scope }: { activeList: DomainList; scope
               <div className="form-hint">每行右侧的“域名 / 注释”会插入到当前行下面；底部按钮用于追加到末尾。</div>
             </div>
             <div className="domain-list-editor">
-              {entries.map((entry, index) => (
+              {entries.slice(pagination.start, pagination.end).map((entry, row) => {
+                const index = pagination.start + row;
+                return (
                 <div className={`domain-entry ${entry.prefix === '__comment__' ? 'is-comment' : ''}`} key={entry.id}>
                   <span className="domain-entry-index">{index + 1}</span>
                   <span className={`domain-entry-type ${entry.prefix === '__comment__' ? 'comment' : entry.comment ? 'disabled' : 'rule'}`}>
                     {entry.prefix === '__comment__' ? '注释' : entry.comment ? '禁用' : '规则'}
                   </span>
                   {entry.prefix === '__comment__' ? (
-                    <input className="form-input" type="text" value={entry.value} placeholder="# 注释说明" onChange={(e) => updateEntry(entry.id, 'value', e.target.value)} style={{ flex: 1 }} />
+                    <input className="form-input" type="text" aria-label={`第 ${index + 1} 行注释`} value={entry.value} placeholder="# 注释说明" onChange={(e) => updateEntry(entry.id, 'value', e.target.value)} style={{ flex: 1 }} />
                   ) : (
                     <>
-                      <select className="form-select domain-prefix-select" value={entry.prefix} onChange={(e) => updateEntry(entry.id, 'prefix', e.target.value)}>
+                      <select className="form-select domain-prefix-select" aria-label={`第 ${index + 1} 行匹配类型`} value={entry.prefix} onChange={(e) => updateEntry(entry.id, 'prefix', e.target.value)}>
                         {PREFIXES.map((p) => (<option key={p} value={p}>{p}:</option>))}
                       </select>
-                      <input className="form-input" type="text" value={entry.value} placeholder="example.com" onChange={(e) => updateEntry(entry.id, 'value', e.target.value)} />
+                      <input className="form-input" type="text" aria-label={`第 ${index + 1} 行域名规则`} value={entry.value} placeholder="example.com" onChange={(e) => updateEntry(entry.id, 'value', e.target.value)} />
                       <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap', cursor: 'pointer' }}>
                         <input type="checkbox" checked={entry.comment} onChange={(e) => updateEntry(entry.id, 'comment', e.target.checked)} />注释
                       </label>
@@ -247,18 +249,20 @@ function DomainFileEditor({ activeList, scope }: { activeList: DomainList; scope
                   )}
                   <div className="domain-row-actions">
                     {!entry.comment && ['domain', 'full'].includes(entry.prefix) && /^[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(entry.value.trim()) && <a className="btn btn-secondary btn-sm" href={`#/diagnostics?domain=${encodeURIComponent(entry.value.trim())}`} title="查询当前实例；未保存规则需先保存并按提示应用">查询</a>}
-                    <button className="btn btn-secondary btn-sm" onClick={() => moveEntry(entry.id, -1)} disabled={index === 0} title="上移此行"><ArrowUp size={14} /></button>
-                    <button className="btn btn-secondary btn-sm" onClick={() => moveEntry(entry.id, 1)} disabled={index === entries.length - 1} title="下移此行"><ArrowDown size={14} /></button>
-                    <button className="btn btn-secondary btn-sm" onClick={() => insertDomainAfter(entry.id)} title="在此行后插入域名"><Plus size={14} /> 域名</button>
-                    <button className="btn btn-secondary btn-sm" onClick={() => insertCommentAfter(entry.id)} title="在此行后插入注释"><Plus size={14} /> 注释</button>
-                    <button className="domain-remove-btn" onClick={() => removeEntry(entry.id)} title="删除此行"><X size={16} /></button>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => moveEntry(entry.id, -1)} disabled={index === 0} title="上移此行" aria-label={`上移第 ${index + 1} 行`}><ArrowUp size={14} /></button>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => moveEntry(entry.id, 1)} disabled={index === entries.length - 1} title="下移此行" aria-label={`下移第 ${index + 1} 行`}><ArrowDown size={14} /></button>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => insertDomainAfter(entry.id)} title="在此行后插入域名"><Plus size={14} /> 域名</button>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => insertCommentAfter(entry.id)} title="在此行后插入注释"><Plus size={14} /> 注释</button>
+                    <button type="button" className="domain-remove-btn" onClick={() => removeEntry(entry.id)} title="删除此行" aria-label={`删除第 ${index + 1} 行`}><X size={16} /></button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
+            <ListPagination window={pagination} onPage={setPage} label="域名列表分页" />
             <div className="inline-actions">
-              <button className="btn btn-secondary btn-sm" onClick={addEntry}><Plus size={14} /> 添加域名</button>
-              <button className="btn btn-secondary btn-sm" onClick={addCommentEntry}><Plus size={14} /> 添加注释</button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={addEntry}><Plus size={14} /> 添加域名</button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={addCommentEntry}><Plus size={14} /> 添加注释</button>
             </div>
           </>
         ) : (
@@ -266,8 +270,8 @@ function DomainFileEditor({ activeList, scope }: { activeList: DomainList; scope
         )}
 
         <div className="suite-editor-actions" style={{ marginTop: 16, borderTop: '1px solid var(--border-color)', paddingTop: 16, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-          <button className="btn btn-secondary btn-sm" onClick={handleCopy}><Copy size={14} /> 复制</button>
-          <button className="btn btn-secondary btn-sm" onClick={handleDownload}><Download size={14} /> 下载</button>
+          <button type="button" disabled={!editor.loaded} className="btn btn-secondary btn-sm" onClick={handleCopy}><Copy size={14} /> 复制</button>
+          <button type="button" disabled={!editor.loaded} className="btn btn-secondary btn-sm" onClick={handleDownload}><Download size={14} /> 下载</button>
         </div>
       </div>
 
@@ -302,7 +306,7 @@ function DomainFileEditor({ activeList, scope }: { activeList: DomainList; scope
         </div>
       </details>
 
-      {loadFailed && !loading && <p role="alert">配置尚未成功读取，保存已停用。<button className="btn btn-secondary btn-sm" onClick={() => void loadFile()}>重新读取</button></p>}
+      {loadFailed && !loading && <p role="alert">配置尚未成功读取，保存已停用。<button type="button" className="btn btn-secondary btn-sm" onClick={() => void loadFile()}>重新读取</button></p>}
       {ToastComponent}
       </fieldset>
     </div>

@@ -32,7 +32,7 @@ function TaskResult({ task, historical = false, next = '#/diagnostics?tab=query'
   </div>;
 }
 
-export default function SuiteMaintenance({ caps, runtime, mode = 'system', configAction = 'all' }: { caps: Capabilities; runtime: RuntimeSnapshot | null; mode?: 'config' | 'system' | 'cache'; configAction?: 'all' | 'restart' | 'apply' }) {
+export default function SuiteMaintenance({ caps, runtime = null, mode = 'system', configAction = 'all' }: { caps: Capabilities; runtime?: RuntimeSnapshot | null; mode?: 'config' | 'system' | 'cache'; configAction?: 'all' | 'restart' | 'apply' }) {
   const { error: connectionError } = useSuiteConfig();
   const { tasks, loaded, readError, reading, refresh, submission, pending, lookupMissing, submit, dismissExpired } = useMaintenance();
   const [historyOpen, setHistoryOpen] = useState(false);

@@ -7,10 +7,11 @@ import { suiteFetch, errorText } from './suiteApi';
 import type { Capabilities, RuntimeSnapshot } from './suiteApi';
 import { appendTrend } from './trend';
 import type { TrendSample } from './trend';
-import { useStore } from './store';
 import type { SystemStatus } from './api';
 import { runtimeLifetimeMs } from './runtimeFreshness';
 import { processFingerprint } from './queryEvidence';
+import { pollWhileVisible } from './visiblePolling';
+import { reuseIfEqual } from './reuseIfEqual';
 
 const PROBE_FRESH_MS = 5 * 60_000;
 
@@ -19,8 +20,8 @@ export default function SuiteProvider({ children }: { children: ReactNode }) {
   const [statusError, setStatusError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [caps, setCaps] = useState<Capabilities | null>(null);
-  const [runtime, setRuntime] = useState<RuntimeSnapshot | null>(null);
-  const [runtimeDeadline, setRuntimeDeadline] = useState(0);
+  const [runtimeSample, setRuntimeSample] = useState<{ value: RuntimeSnapshot; deadline: number } | null>(null);
+  const runtime = runtimeSample?.value ?? null;
   const [samples, setSamples] = useState<TrendSample[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -99,7 +100,7 @@ export default function SuiteProvider({ children }: { children: ReactNode }) {
   const read = useCallback(async (force = false) => {
     if (inFlight.current) return;
     inFlight.current = true;
-    setRefreshing(true);
+    if (force) setRefreshing(true);
     const abort = new AbortController();
     request.current = abort;
     // Each resource has its own deadline. A slow capabilities request must not
@@ -110,10 +111,11 @@ export default function SuiteProvider({ children }: { children: ReactNode }) {
       let capabilities = capabilitiesCache.current;
       if (force || !capabilities || performance.now() - capabilitiesAt.current > 30000) {
         try {
-          capabilities = await suiteFetch<Capabilities>('/api/v1/capabilities', options);
+          const next = await suiteFetch<Capabilities>('/api/v1/capabilities', options);
+          capabilities = capabilities ? reuseIfEqual(capabilities, next) : next;
           if (current !== generation.current) return;
           if (capabilitiesCache.current && capabilitiesCache.current.instance_id !== capabilities.instance_id) {
-            setRuntime(null); setSamples([]); setRunningEnv(null); statusAt.current = 0; useStore.getState().resetAll();
+            setRuntimeSample(null); setSamples([]); setRunningEnv(null); statusAt.current = 0;
           }
           if (capabilitiesCache.current && (
             capabilitiesCache.current.instance_id !== capabilities.instance_id
@@ -126,23 +128,23 @@ export default function SuiteProvider({ children }: { children: ReactNode }) {
             setProbeChecking(false);
             setProbeError('');
           }
-          if (!capabilities.permissions.configure) { setRunningEnv(null); useStore.getState().setEnvValues({}); useStore.getState().setEnvLoaded(false); useStore.getState().setFilesExist({}); }
+          if (!capabilities.permissions.configure) setRunningEnv(null);
           setDraftInstance(capabilities.instance_id);
           capabilitiesCache.current = capabilities; capabilitiesAt.current = performance.now();
-          setCaps(capabilities); setError(''); useStore.getState().setConnected(true);
-        } catch (e) { if (current === generation.current) { setError(errorText(e)); useStore.getState().setConnected(false); } }
+          setCaps(capabilities); setError('');
+        } catch (e) { if (current === generation.current) setError(errorText(e)); }
       }
       const statusRead = async () => {
         if (!capabilities?.permissions.configure || (!force && statusAt.current && performance.now() - statusAt.current < 30000)) return;
         try {
           const status = await suiteFetch<SystemStatus>('/api/v1/status', options);
           if (current !== generation.current) return;
-          statusAt.current = performance.now(); setRunningEnv(status.env); setStatusError('');
-          useStore.getState().setEnvValues(status.env); useStore.getState().setFilesExist(status.files);
+          statusAt.current = performance.now();
+          setRunningEnv(previous => reuseIfEqual(previous, status.env));
+          setStatusError('');
         } catch (e) {
           if (current === generation.current) {
             setRunningEnv(null); setStatusError(errorText(e));
-            useStore.getState().setEnvValues({}); useStore.getState().setEnvLoaded(false); useStore.getState().setFilesExist({});
           }
         }
       };
@@ -153,25 +155,28 @@ export default function SuiteProvider({ children }: { children: ReactNode }) {
         const receivedAt = performance.now();
         const lifetime = runtimeLifetimeMs(sample, receivedAt - started);
         sampleClock.current = { serverAt: sample.sampled_at + (sample.freshness?.age_seconds ?? 0), receivedAt };
-        setRuntimeDeadline(receivedAt + lifetime);
-        setRuntime(sample); setRuntimeError(''); setRuntimeStale(false);
+        // The collector publishes one immutable snapshot per timestamp.
+        // Per-response freshness metadata is used for expiry when first seen.
+        setRuntimeSample(previous => previous?.value.sampled_at === sample.sampled_at
+          && previous.value.freshness?.max_age_seconds === sample.freshness?.max_age_seconds
+          ? previous : { value: sample, deadline: receivedAt + lifetime });
+        setRuntimeError(''); setRuntimeStale(false);
         setSamples((old) => appendTrend(old, sample, sample.sampled_at));
       } catch (e) {
         if (current !== generation.current) return;
-        setRuntime(null); setRuntimeError(errorText(e));
+        setRuntimeSample(null); setRuntimeError(errorText(e));
         appendGap();
       } };
       await Promise.allSettled([statusRead(), runtimeRead()]);
     } catch (e) {
       if (current !== generation.current) return;
-      setRuntime(null); setRunningEnv(null); setStatusError(errorText(e)); setError(errorText(e));
+      setRuntimeSample(null); setRunningEnv(null); setStatusError(errorText(e)); setError(errorText(e));
       appendGap();
-      useStore.getState().setConnected(false);
     } finally {
       if (request.current === abort) { inFlight.current = false; request.current = null; }
       if (current === generation.current) {
         setLoading(false);
-        setRefreshing(false);
+        if (force) setRefreshing(false);
         const next = refreshQueued.current;
         refreshQueued.current = null;
         next?.();
@@ -184,34 +189,25 @@ export default function SuiteProvider({ children }: { children: ReactNode }) {
   }, [read]);
 
   useEffect(() => {
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
-      if (!document.hidden && !paused) await read();
-      if (!stopped && !paused) timer = setTimeout(poll, document.hidden ? 30000 : 5000);
-    };
-    void poll();
-    return () => { stopped = true; clearTimeout(timer); };
+    if (!paused) return pollWhileVisible(document, read, () => 5000);
   }, [read, paused]);
 
   useEffect(() => {
     const invalidate = () => { capabilitiesAt.current = 0; statusAt.current = 0; void refresh(); };
-    const visible = () => { if (!document.hidden && !paused) invalidate(); };
     window.addEventListener('lovestdns-config-changed', invalidate);
-    document.addEventListener('visibilitychange', visible);
-    return () => { window.removeEventListener('lovestdns-config-changed', invalidate); document.removeEventListener('visibilitychange', visible); };
-  }, [refresh, paused]);
+    return () => window.removeEventListener('lovestdns-config-changed', invalidate);
+  }, [refresh]);
 
   useEffect(() => {
-    if (!runtime) return;
-    const expires = Math.max(0, runtimeDeadline - performance.now());
+    if (!runtimeSample) return;
+    const expires = Math.max(0, runtimeSample.deadline - performance.now());
     const timer = setTimeout(() => {
       setRuntimeStale(true);
-      if (!paused) { setRuntime(null); setRuntimeError('运行样本已过期，请刷新采样'); }
+      if (!paused) { setRuntimeSample(null); setRuntimeError('运行样本已过期，请刷新采样'); }
       appendGap();
     }, expires);
     return () => clearTimeout(timer);
-  }, [runtime, runtimeDeadline, appendGap, paused]);
+  }, [runtimeSample, appendGap, paused]);
 
   const config = useMemo(() => ({ caps, runningEnv, statusError, refresh, error, paused }),
     [caps, runningEnv, statusError, refresh, error, paused]);

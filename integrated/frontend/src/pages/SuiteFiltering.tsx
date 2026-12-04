@@ -5,7 +5,9 @@ import type { FilterAction, FilterCheck, FilterSource, FilterSourceType, FilterS
 import { errorText, when } from '../suiteApi';
 import { Empty, Notice, Section, Status } from '../components/SuiteUI';
 import BlockedQueries from '../components/BlockedQueries';
-import { filterStatus, useFilterView } from '../filterContext';
+import ListPagination from '../components/ListPagination';
+import { pageWindow } from '../pagination';
+import { filterStatus, useFilterDrafts, useFilterView } from '../filterContext';
 import './SuitePage.css';
 import './SuiteFiltering.css';
 
@@ -105,7 +107,7 @@ export default function SuiteFiltering() {
               onClick={() => setSourceType(type)}>{label} ({count})</button>)}
           </div>
           {sources.filter(item => sourceType === 'all' || (item.type ?? 'block') === sourceType)
-            .map(item => <Subscription key={item.id + item.interval + item.enabled}
+            .map(item => <Subscription key={item.id}
               source={item} live={live} disabledBy={disabledBy} apply={perform} />)}
           {sourceType !== 'all' && !sourceOptions.find(([type]) => type === sourceType)?.[2]
             && <p className="suite-note">暂无这类订阅。</p>}
@@ -119,7 +121,7 @@ export default function SuiteFiltering() {
           </Section>
           <Section title="白名单订阅" icon={ListFilter}>
             {sources.filter(item => item.type === 'allow').map(item => <Subscription
-              key={item.id + item.interval + item.enabled} source={item} live={live} disabledBy={disabledBy} apply={perform} />)}
+              key={item.id} source={item} live={live} disabledBy={disabledBy} apply={perform} />)}
             <NewSubscription type="allow" initiallyOpen={false} disabledBy={disabledBy} apply={perform} />
             <FilterJobs state={state} expanded={task?.phase === 'uncertain'} />
           </Section>
@@ -149,10 +151,13 @@ function ManualAllow({ state, blockedReason, statusId, apply }: {
   const [domain, setDomain] = useState('');
   const [mode, setMode] = useState<'temporary' | 'permanent'>('temporary');
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
   const disabled = !!blockedReason;
   const entries = useMemo(() => Object.entries(state.allow).sort(([a], [b]) => a.localeCompare(b)), [state.allow]);
   const searchTerm = search.trim().toLowerCase();
   const visible = useMemo(() => entries.filter(([name]) => name.toLowerCase().includes(searchTerm)), [entries, searchTerm]);
+  const pagination = pageWindow(visible.length, page);
+  if (page !== pagination.page) setPage(pagination.page);
   return <>
     <p className="suite-note">精确匹配此域名，作用于整个实例。如需覆盖子域名，可在<a href="#/filter?tab=rules">本地规则</a>中添加域名例外。</p>
     <form className="dns-filter-inline" onSubmit={async event => {
@@ -165,15 +170,15 @@ function ManualAllow({ state, blockedReason, statusId, apply }: {
         onChange={event => setMode(event.target.value as typeof mode)}>
         <option value="temporary">10 分钟</option><option value="permanent">永久</option>
       </select></label>
-      <button className="btn btn-primary" disabled={disabled || !domain.trim()} aria-describedby={statusId}>添加放行</button>
+      <button type="submit" className="btn btn-primary" disabled={disabled || !domain.trim()} aria-describedby={statusId}>添加放行</button>
     </form>
     <p className="suite-note" id={statusId} role="status">{blockedReason || (!domain.trim() ? '输入域名后可添加放行。' : '')}</p>
     {(entries.length > 5 || search) && <div className="dns-filter-allow-search">
       <label>搜索放行域名<input className="form-input" type="search" value={search}
-        onChange={event => setSearch(event.target.value)} /></label>
-      {search && <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSearch('')}>清除搜索</button>}
+        onChange={event => { setSearch(event.target.value); setPage(1); }} /></label>
+      {search && <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setSearch(''); setPage(1); }}>清除搜索</button>}
     </div>}
-    {visible.length ? <ul className="dns-filter-allow">{visible.map(([name, until]) =>
+    {visible.length ? <ul className="dns-filter-allow">{visible.slice(pagination.start, pagination.end).map(([name, until]) =>
       <li key={name}>
         <div><code>{name}</code><small>{until === null ? '永久' : '到期 ' + when(until)}</small></div>
         <div className="suite-button-row">
@@ -182,17 +187,19 @@ function ManualAllow({ state, blockedReason, statusId, apply }: {
             aria-label={`将 ${name} 转为永久`}
             onClick={() => void apply({ action: 'allow', domain: name, mode: 'permanent' })}>转为永久</button>}
           <button type="button" className="btn btn-secondary btn-sm" disabled={disabled} aria-describedby={disabled ? statusId : undefined}
+            aria-label={`移除 ${name}`}
             onClick={() => void apply({ action: 'allow', domain: name, mode: 'remove' })}>移除</button>
         </div>
       </li>)}</ul>
       : <p className="suite-note">{entries.length ? '没有匹配的放行域名。' : '暂无精确放行'}</p>}
+    <ListPagination window={pagination} onPage={setPage} label="放行域名分页" />
   </>;
 }
 
 function FilterEditor({ state, blockedReason, statusId, apply }: {
   state: FilterState; blockedReason: string; statusId: string; apply: Apply;
 }) {
-  const { draft, setDraft } = useFilterView();
+  const { draft, setDraft } = useFilterDrafts();
   const { enabled, local, revision } = draft ?? { enabled: state.enabled, local: state.local_rules, revision: state.revision };
   const conflict = revision !== state.revision;
   const { ruleLines, characters, bytes } = useMemo(() => ({
@@ -225,7 +232,7 @@ function FilterEditor({ state, blockedReason, statusId, apply }: {
         </label>
       </div>
       <span id={statusId} role="status">{reason || '有未应用的修改'}</span>
-      <button className="btn btn-primary btn-sm" disabled={!!reason} aria-describedby={statusId}>应用过滤设置</button>
+      <button type="submit" className="btn btn-primary btn-sm" disabled={!!reason} aria-describedby={statusId}>应用过滤设置</button>
     </div>
   </form>;
 }
@@ -265,7 +272,7 @@ function DomainCheck({ initialDomain, available, revision }: { initialDomain: st
     <form className="dns-filter-inline" onSubmit={e => { e.preventDefault(); void check(domain); }}>
       <label>查询名<input className="form-input" value={domain} maxLength={254} placeholder="example.test"
         onChange={e => { setDomain(e.target.value); setResult(null); }} disabled={busy || !available} /></label>
-      <button className="btn btn-secondary" disabled={busy || !available || !domain.trim()}>按当前规则测试</button>
+      <button type="submit" className="btn btn-secondary" disabled={busy || !available || !domain.trim()}>按当前规则测试</button>
     </form>
     {error && <Notice tone="error">{error}</Notice>}
     {result && <Notice>{result.revision === revision ? '当前规则判定' : '此前规则判定'} · {filterLabels[result.action]}
@@ -286,7 +293,7 @@ function Interval({ value, disabled, onChange }: { value: number; disabled: bool
 function NewSubscription({ type, initiallyOpen, disabledBy, apply }: {
   type?: FilterSourceType; initiallyOpen: boolean; disabledBy?: string; apply: Apply;
 }) {
-  const { subscriptionDraft, setSubscriptionDraft } = useFilterView();
+  const { subscriptionDraft, setSubscriptionDraft } = useFilterDrafts();
   const draft = subscriptionDraft ?? { name: '', url: '', interval: 86400, type: type ?? 'block' };
   const { name, url, interval } = draft;
   const [open, setOpen] = useState(initiallyOpen || !!subscriptionDraft && (!type || draft.type === type));
@@ -310,7 +317,7 @@ function NewSubscription({ type, initiallyOpen, disabledBy, apply }: {
     <label>订阅地址<input className="form-input" type="url" value={url} placeholder="https://…" maxLength={2048} autoComplete="off" onChange={e => setSubscriptionDraft({ ...draft, url: e.target.value })} disabled={disabled} required /></label>
     <Interval value={interval} disabled={disabled} onChange={interval => setSubscriptionDraft({ ...draft, interval })} />
     {incomplete && !disabled && <p className="suite-note" id={status}>输入订阅名称和 HTTPS 地址后可获取预览。</p>}
-    <button className="btn btn-secondary" disabled={disabled || incomplete} aria-describedby={disabledBy ?? (incomplete ? status : undefined)}>获取预览</button>
+    <button type="submit" className="btn btn-secondary" disabled={disabled || incomplete} aria-describedby={disabledBy ?? (incomplete ? status : undefined)}>获取预览</button>
     {subscriptionDraft && <button type="button" className="btn btn-secondary" disabled={disabled} aria-describedby={disabledBy} onClick={() => {
       setSubscriptionDraft(null);
       setOpen(false);
@@ -341,7 +348,7 @@ function Preview({ draft, focus, disabledBy, apply }: {
     {blocked && <div id={status}><Notice tone="warning">该版本无法启用。请检查例外语义和有效规则数量。</Notice></div>}
     {partial && !blocked && <label><input type="checkbox" checked={ack} onChange={e => setAck(e.target.checked)} /> 接受部分导入有效规则</label>}
     {needsAck && !blocked && !disabledBy && <p id={status} className="suite-note">确认部分导入后可应用订阅。</p>}
-    <button className="btn btn-primary" disabled={!!disabledBy || blocked || needsAck}
+    <button type="button" className="btn btn-primary" disabled={!!disabledBy || blocked || needsAck}
       aria-describedby={disabledBy ?? (blocked || needsAck ? status : undefined)}
       onClick={() => void apply({ action: 'apply_preview', preview: draft.id, partial: ack })}>应用订阅</button>
   </div>;
@@ -353,6 +360,13 @@ function Subscription({ source, live, disabledBy, apply }: {
   const [interval, setInterval] = useState(source.interval);
   const [enabled, setEnabled] = useState(source.enabled);
   const [confirm, setConfirm] = useState(false);
+  const [savedSettings, setSavedSettings] = useState({ enabled: source.enabled, interval: source.interval });
+  if (source.interval !== savedSettings.interval || source.enabled !== savedSettings.enabled) {
+    setSavedSettings({ enabled: source.enabled, interval: source.interval });
+    setInterval(source.interval);
+    setEnabled(source.enabled);
+    setConfirm(false);
+  }
   const status = useId();
   const disabled = !!disabledBy;
   const unchanged = enabled === source.enabled && interval === source.interval;
@@ -369,15 +383,15 @@ function Subscription({ source, live, disabledBy, apply }: {
     <div className="dns-filter-inline dns-source-settings">
       <label><input type="checkbox" checked={enabled} disabled={disabled} onChange={e => setEnabled(e.target.checked)} /> 已启用</label>
       <Interval value={interval} disabled={disabled} onChange={setInterval} />
-      <button className="btn btn-secondary btn-sm" disabled={disabled || unchanged} aria-describedby={disabledBy ?? (unchanged ? status : undefined)}
+      <button type="button" className="btn btn-secondary btn-sm" disabled={disabled || unchanged} aria-describedby={disabledBy ?? (unchanged ? status : undefined)}
         onClick={() => save(false)}>保存订阅设置</button>
-      <button className="btn btn-danger btn-sm" disabled={disabled} aria-describedby={disabledBy} onClick={() => setConfirm(!confirm)}>移除</button>
+      <button type="button" className="btn btn-danger btn-sm" disabled={disabled} aria-describedby={disabledBy} onClick={() => setConfirm(!confirm)}>移除</button>
     </div>
     {unchanged && !disabled && <p className="suite-note" id={status}>订阅设置暂无修改。</p>}
     {confirm && <Notice tone="warning">移除此订阅会重新计算域名规则。
-      <button className="btn btn-danger btn-sm" disabled={disabled} aria-describedby={disabledBy} onClick={() => save(true)}>确认移除</button>
+      <button type="button" className="btn btn-danger btn-sm" disabled={disabled} aria-describedby={disabledBy} onClick={() => save(true)}>确认移除</button>
     </Notice>}</details>
-    <button className="btn btn-secondary btn-sm" disabled={disabled} aria-describedby={disabledBy}
+    <button type="button" className="btn btn-secondary btn-sm" disabled={disabled} aria-describedby={disabledBy}
       onClick={() => void apply({ action: 'refresh', id: source.id })}><RefreshCw size={13} />刷新订阅</button></div>
   </div>;
 }

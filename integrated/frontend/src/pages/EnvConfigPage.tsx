@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Settings2 } from 'lucide-react';
 import { useFileEditor } from '../useFileEditor';
 import { ENV_VARS, GROUP_LABELS } from '../types';
@@ -45,8 +45,8 @@ export default function EnvConfigPage() {
   const setContent = (value: string) => { setError(''); editContent(value); };
   const load = () => editor.load(true);
   useUnsavedChanges(dirty);
-  const values = envOverrides(content);
-  const savedValues = envOverrides(saved);
+  const values = useMemo(() => envOverrides(content), [content]);
+  const savedValues = useMemo(() => envOverrides(saved), [saved]);
   const native = caps?.deployment === 'native';
   const variables = ENV_VARS.filter((v) => !['DNSPORT', 'HTTP_FILE', 'USE_HOSTS'].includes(v.key));
   const save = async () => {

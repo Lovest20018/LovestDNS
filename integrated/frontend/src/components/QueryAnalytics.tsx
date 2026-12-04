@@ -1,6 +1,6 @@
 import { Activity, ArrowUpRight, RefreshCw } from 'lucide-react';
 import type { CSSProperties } from 'react';
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { diagnosticHash, parseDiagnosticRoute } from '../diagnosticRoute';
 import type { DiagnosticRoute } from '../diagnosticRoute';
 import { querySummary } from '../queryRecords';
@@ -18,7 +18,7 @@ const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-dig
 const localTime = (seconds: number) => clock.format(seconds * 1000);
 const fullTime = (seconds: number) => new Date(seconds * 1000).toLocaleString('zh-CN');
 
-export default function QueryAnalytics({ instance, paused }: { instance: string; paused: boolean }) {
+function QueryAnalytics({ instance, paused }: { instance: string; paused: boolean }) {
   const { owners, catalogRevision, reload: reloadDevices } = useSourceDevices();
   const history = useQueryHistory<{ hours: 1 | 24; summary: QuerySummary | null; expanded: string[] }>(
     'analytics', { hours: 1, summary: null, expanded: [] });
@@ -32,6 +32,8 @@ export default function QueryAnalytics({ instance, paused }: { instance: string;
   const [loading, setLoading] = useState(!data);
   const [savedRevision] = useState(history.value.summary?.catalog_revision);
   const keepSnapshot = retained && (!savedRevision || !catalogRevision || savedRevision === catalogRevision);
+  const currentCatalog = useRef(catalogRevision);
+  useLayoutEffect(() => { currentCatalog.current = catalogRevision; }, [catalogRevision]);
 
   useEffect(() => {
     if (restore) {
@@ -57,7 +59,7 @@ export default function QueryAnalytics({ instance, paused }: { instance: string;
         if (!disposed) {
           setData(value);
           setError('');
-          if (value.catalog_revision && value.catalog_revision !== catalogRevision) reloadDevices();
+          if (value.catalog_revision && value.catalog_revision !== currentCatalog.current) reloadDevices();
         }
       } catch (e) {
         if (!disposed) setError(errorText(e));
@@ -76,7 +78,7 @@ export default function QueryAnalytics({ instance, paused }: { instance: string;
       window.clearInterval(timer);
       controller?.abort();
     };
-  }, [hours, instance, paused, refresh, keepSnapshot, catalogRevision, reloadDevices]);
+  }, [hours, instance, paused, refresh, keepSnapshot, reloadDevices]);
 
   const result = data && data.end - data.start === hours * 3600 ? data : null;
   return <Section title="解析概览" subtitle={result ? fullTime(result.start) + ' – ' + fullTime(result.end) : undefined} icon={Activity} actions={<div className="query-analytics-actions">
@@ -101,6 +103,8 @@ export default function QueryAnalytics({ instance, paused }: { instance: string;
     }} /></div> : !error && <Empty title="正在读取解析概览" />}
   </Section>;
 }
+
+export default memo(QueryAnalytics);
 
 function AnalyticsContent({ data, owners, matchesCatalog, expanded, toggle }: { data: QuerySummary;
   owners: Record<string, SourceDevice>; matchesCatalog: boolean; expanded: string[]; toggle: (title: string) => void }) {

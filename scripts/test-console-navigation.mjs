@@ -357,11 +357,33 @@ try {
   await click('展开', '.suite-gateway-table');
   await wait("document.querySelector('.suite-gateway-detail')?.textContent.includes('mihomo_decision_unavailable')");
   await assertCompactDetails('.suite-gateway-detail dl');
-  await evaluate("document.querySelector('.suite-gateway-fakeip').open=true");
-  await change('[aria-label="FakeIP 查询值"]', 'example.com');
-  await click('查询 FakeIP');
-  await wait("document.querySelector('.suite-gateway-fakeip').textContent.includes('198.18.0.3')");
-  await assertCompactDetails('.suite-gateway-fakeip dl');
+  await evaluate(`(() => {
+    const original = window.fetch;
+    window.__gatewayFetch = original;
+    window.fetch = async (...args) => {
+      const response = await original(...args);
+      if (String(args[0]).includes('/gateway/connections?')) {
+        await new Promise(resolve => { window.__releaseGatewayRecords = resolve; });
+      }
+      return response;
+    };
+  })()`);
+  try {
+    await change('[aria-label="网关域名筛选"]', 'example.com');
+    assert(await evaluate("!!document.querySelector('.suite-gateway-table tbody tr')"), 'Typing must retain the previous records');
+    await click('读取记录');
+    await wait('!!window.__releaseGatewayRecords');
+    await click('刷新网关状态');
+    await evaluate("document.querySelector('.suite-gateway-fakeip').open=true");
+    await change('[aria-label="FakeIP 查询值"]', 'example.com');
+    await click('查询 FakeIP');
+    await wait("document.querySelector('.suite-gateway-fakeip').textContent.includes('198.18.0.3')");
+    assert(await evaluate("!!document.querySelector('.suite-gateway-table tbody tr') && !!document.querySelector('form[aria-busy=true]')"), 'Gateway reads must remain independent');
+    await assertCompactDetails('.suite-gateway-fakeip dl');
+  } finally {
+    await evaluate('window.fetch = window.__gatewayFetch; window.__releaseGatewayRecords?.()');
+  }
+  await wait("!document.querySelector('form[aria-busy=true]')");
   await back('#/settings?tab=gateway');
   await wait("document.body?.textContent.includes('连接测试通过')");
   await go('#/settings?tab=external&section=gateway', '网关联动');

@@ -8,20 +8,28 @@ export interface FilterTask {
   id?: string;
   message: string;
 }
-interface FilterView {
+interface FilterDrafts {
   draft: FilterDraft | null;
   setDraft: (draft: FilterDraft | null) => void;
   subscriptionDraft: SubscriptionDraft | null;
   setSubscriptionDraft: (draft: SubscriptionDraft | null) => void;
+}
+interface FilterView {
   task: FilterTask | null;
   acknowledgeTask: () => void;
-  apply: (action: FilterAction) => ReturnType<typeof readFilterTask>;
+  apply: (action: FilterAction, signal?: AbortSignal) => ReturnType<typeof readFilterTask>;
   state: FilterState | null;
   error: string;
   refresh: () => Promise<void>;
   publish: (state: FilterState) => void;
 }
 export const FilterContext = createContext<FilterView | null>(null);
+export const FilterDraftContext = createContext<FilterDrafts | null>(null);
+export function useFilterDrafts() {
+  const drafts = useContext(FilterDraftContext);
+  if (!drafts) throw new Error('FilterProvider is missing');
+  return drafts;
+}
 export function useFilterView() {
   const view = useContext(FilterContext);
   if (!view) throw new Error('FilterProvider is missing');
