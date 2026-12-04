@@ -4,17 +4,21 @@ LovestDNS 从原 `Lovest20018/PaoPaoDNS` fork 继续发布，更名后的地址�
 
 ## 产品与运行代码
 
-`integrated/backend/` 负责 Web/API、浏览器认证、配置版本与历史。`integrated/runtime/` 负责观测、维护任务、共享配置生成和应用记录。`integrated/frontend/` 是当前 LovestDNS 界面，在构建时覆盖冻结 WebUI 的对应文件。
+`integrated/backend/` 负责 Web/API、浏览器认证、配置版本与历史。`server.py` 组装 Flask 服务，`routes_config.py`、`routes_diagnostics.py`、`routes_queries.py`、`routes_devices.py`、`routes_filter.py` 和 `routes_system.py` 按领域提供处理函数。`integrated/runtime/` 负责观测、维护任务、共享配置生成和应用记录，通过 `atomic_io.py` 持久化运行文件，通过 `ipc_server.py` 限制本地服务并发。
 
-`web/` 保留 `standalone-20261024` 原始检查点，继续提供部分通用源代码；LovestDNS 的前端依赖清单和锁文件由 `integrated/frontend/` 单独维护。新增功能写入 `integrated/`。冻结清单和原 ZIP 不改写，`scripts/freeze-standalone.py` 校验 39 个逻辑文件。唯一移动的旧 CI 文件原样归档到 `packaging/legacy/`，不再作为活动工作流运行。
+`integrated/frontend/` 是完整的 LovestDNS 前端项目，包含界面、类型与常量、严格 TypeScript 配置、Vite 配置、依赖清单和锁文件。可直接构建，也可使用 `scripts/build-integrated-ui.py` 复制到 `.build/integrated-web` 进行可核验构建。
+
+`web/` 保留 `standalone-20261024` 原始检查点，集成后端继续复用其中的 Flask 基础服务。冻结清单和原 ZIP 由 `scripts/freeze-standalone.py` 校验 39 个逻辑文件。原有旧 CI 文件归档在 `packaging/legacy/`。
 
 ## 部署与构建
 
-`install.py` 是部署者使用的公开入口，仅下载、核验并调用安装包。`packaging/native/install.py` 是包内的 systemd 安装/升级/回退实现，`packaging/native/runtime/` 是原生进程管理适配器。原生运行不使用 Docker；构建机通过 Docker 提取固定上游二进制及依赖。
+`install.py` 是部署者使用的公开入口，负责下载、核验并调用安装包。`packaging/native/install.py` 是包内的 systemd 安装/升级/回退实现，提供持久事务日志、分阶段数据替换及独立的启动恢复服务。`packaging/native/runtime/` 是原生进程管理适配器，支持实例级 `INTERNAL_PORT_BASE` 分配 CNAUTO 的四个内部端口。原生服务运行在 systemd 下，构建机通过 Docker 提取固定上游二进制及依赖。
+
+`packaging/components/arch.py` 维护 amd64、arm64 的架构标识、musl 加载器、manylinux 平台及 ELF 机器码。组件和原生打包工具使用该描述，当前正式包仍采用锁定的 Debian amd64 组件及 wheels。
 
 `packaging/integrated/` 和 `docker-compose.integrated.yaml` 保留 Docker 兼容部署。根目录的 `docker-compose-web.yaml`、`docker-compose.sidecar.yaml` 只用于旧独立 WebUI，不能当作 LovestDNS 的生产安装入口。
 
-`scripts/` 存放前端组装、原生打包、契约导出及隔离验收；测试代码分别位于 `integrated/tests/`、`integrated/frontend/tests/`、`scripts/tests/`，冻结版回归位于 `web/` 对应测试目录。
+`scripts/` 存放前端组装、原生打包、契约导出及隔离验收，入口按用途列在 [scripts/README.md](../scripts/README.md)。测试代码分别位于 `integrated/tests/`、`integrated/frontend/tests/`、`scripts/tests/`，冻结版回归位于 `web/` 对应测试目录。Phase 0–3 的改进和后续边界见 [路线图](roadmap.md)。
 
 ## 发布产物与工作流
 
