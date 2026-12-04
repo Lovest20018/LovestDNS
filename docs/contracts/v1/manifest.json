@@ -235,7 +235,7 @@
       "integrated/tests/test_source_devices.py": "f5dbce87fd10b2683f12541a7a6619d119942abb31b8bd1387aad670d603942b",
       "integrated/tests/test_update_network.py": "e611971c57283425a342eb7d9fb4b84d108ef303b983e1b2f5d845929719a909",
       "integrated/tests/test_update_proxy_transport.py": "efd9d665ff975712e63a47b364fdb578841590104d2b327cfbb37fa39c00a66d",
-      "packaging/components.lock.json": "39ea46b9abc1898c69b0fa1b3911f332a74bee2dd79f596783fc313338bfc9ba",
+      "packaging/components.lock.json": "6d4319bc7c6cf5f43ead1e73959e137e7dc15f87e30e17e63e33fb8d20ff348b",
       "packaging/components/Dockerfile": "334bd44ff9beba777a0c39cba0868748bd41a21177f647b3a09650870df73e3a",
       "packaging/components/README.md": "4c83908faf7d89306f3623d56383eaba11534375d5c3f1014313100d5c16a1a8",
       "packaging/components/arch.py": "44fa95137f5b5efe1888ed0690a3e8e690b0496eb71c5109372839d8b62f8268",
@@ -455,7 +455,7 @@
       "packaging/dnscrypt-source.lock.json",
       "packaging/mosdns-filter.lock.json"
     ],
-    "sha256": "d5da207797275e77b7601ef3700ffefd64db476efe5e108c057fda04673981d9"
+    "sha256": "800bc1711b43be3e818b05c53c484b3c3ccfb0af6557308ea723d3186f9d4791"
   },
   "stable_release": false,
   "standalone_checkpoint": "standalone-20261024",
