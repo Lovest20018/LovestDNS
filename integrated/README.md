@@ -4,7 +4,7 @@
 
 历史版本号、镜像和容器标识用于对应已有契约和验收证据。API `kind`、报告类型、数据文件名和内部运行路径沿用原值，保持兼容。
 
-独立 WebUI 已固定为 `standalone-20261024` 源码检查点。集成版通过独立后端和前端覆盖层复用该检查点；构建在临时目录中组装，不修改 `web/`。
+独立 WebUI 已固定为 `standalone-20261024` 源码检查点。集成版后端复用该检查点的 Flask 基础服务；集成前端在 `integrated/frontend/` 中维护完整源码、严格 TypeScript 配置和依赖，可独立构建。
 
 ## 已实现
 
@@ -74,7 +74,7 @@ node --experimental-strip-types --test integrated/frontend/tests/*.test.ts
 python scripts/build-integrated-ui.py --reuse-dependencies
 ```
 
-无现成依赖时省略 `--reuse-dependencies`，脚本将在 `.build/integrated-web` 安装依赖。后端本地开发需将 `web/backend`、`integrated/backend`、`integrated` 加入 `PYTHONPATH`，并设置 `DATA_DIR`、`SUITE_STATE_DIR`、`SUITE_RUN_DIR` 到测试目录。`SUITE_DIST_DIR` 可指向构建产物的绝对目录。使用 Flask 启动 `server:app`；没有容器采集器时运行信息显示不可用。
+无现成依赖时省略 `--reuse-dependencies`，脚本将在 `.build/integrated-web` 安装依赖。也可以进入 `integrated/frontend` 直接运行 `npm ci`、`npm run build` 和 `npm run lint`。后端本地开发需将 `web/backend`、`integrated/backend`、`integrated` 加入 `PYTHONPATH`，并设置 `DATA_DIR`、`SUITE_STATE_DIR`、`SUITE_RUN_DIR` 到测试目录。`SUITE_DIST_DIR` 可指向构建产物的绝对目录。使用 Flask 启动 `server:app`；没有容器采集器时运行信息显示不可用。
 
 有 Docker 时执行隔离验收：
 

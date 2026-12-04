@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import runpy
 
 import pytest
 
@@ -65,3 +66,12 @@ def test_native_rejects_missing_manifest(frontend):
     directory, source, _ = frontend
     with pytest.raises(ValueError, match='manifest'):
         builder.verify_frontend(directory, source)
+
+
+def test_native_provenance_covers_self_contained_frontend():
+    files = runpy.run_path(str(ROOT / 'scripts/export-api-contract.py'))['source_summary']()['files']
+    prefix = 'integrated/frontend/'
+    for name in ('index.html', 'tsconfig.json', 'tsconfig.app.json', 'tsconfig.node.json',
+                 'eslint.config.js', 'src/types.ts'):
+        assert prefix + name in files
+    assert prefix + 'src/store.ts' not in files

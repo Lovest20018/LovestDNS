@@ -1,24 +1,19 @@
-"""Assemble the integrated UI in a build directory; never edit frozen web/."""
+"""Copy the self-contained integrated UI into a build directory."""
 from pathlib import Path
 import shutil
 import sys
 
 
-def prepare(root, overlay):
-    root, overlay = Path(root), Path(overlay)
-    if not all((overlay / path).is_file() for path in ('src/App.tsx', 'src/api.ts')):
-        raise ValueError('Integrated overlay requires its own App.tsx and API adapter')
-    excluded = {"node_modules", "dist", "__pycache__", ".vite"}
-    for path in overlay.rglob("*"):
-        relative = path.relative_to(overlay)
-        if excluded.isdisjoint(relative.parts) and path.is_file():
-            target = root / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(path, target)
-    path = root / "index.html"
-    text = path.read_text(encoding="utf-8").replace(
-        '<title>PaoPaoDNS Web UI</title>', '<title>LovestDNS</title>')
-    path.write_text(text, encoding="utf-8", newline="\n")
+def prepare(root, frontend):
+    root, frontend = Path(root), Path(frontend)
+    required = ('index.html', 'package.json', 'package-lock.json', 'eslint.config.js',
+                'tsconfig.json', 'tsconfig.app.json', 'tsconfig.node.json', 'vite.config.ts',
+                'src/App.tsx', 'src/api.ts', 'src/main.tsx', 'src/types.ts')
+    if not all((frontend / path).is_file() for path in required):
+        raise ValueError('Integrated frontend is missing required project files')
+    shutil.copytree(frontend, root, dirs_exist_ok=True, copy_function=shutil.copyfile,
+                    ignore=shutil.ignore_patterns('node_modules', 'dist', 'dist-ssr',
+                                                  '__pycache__', '.vite', '*.tsbuildinfo'))
 
 
 if __name__ == "__main__":
