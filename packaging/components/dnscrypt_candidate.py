@@ -2,9 +2,11 @@
 import hashlib
 import json
 from pathlib import Path
+import runpy
 import shutil
 
 ROOT = Path(__file__).resolve().parents[2]
+descriptor = runpy.run_path(str(Path(__file__).with_name('arch.py')))['descriptor']
 
 
 def digest(path):
@@ -12,7 +14,8 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def verify(source, *, binary_path='dnscrypt-proxy'):
+def verify(source, *, binary_path='dnscrypt-proxy', architecture='amd64'):
+    arch = descriptor(architecture)
     source = Path(source)
     if binary_path not in ('dnscrypt-proxy', 'bin/dnscrypt-proxy'):
         raise ValueError('Unexpected DNSCrypt candidate binary path')
@@ -25,9 +28,10 @@ def verify(source, *, binary_path='dnscrypt-proxy'):
     patches = {name: lock['patches'][name] for name in lock['variants']['combined']}
     if (manifest.get('variant') != 'combined' or manifest.get('candidate_only') is not True
             or manifest.get('diagnostic_only') is not False or manifest.get('release_approved') is not False
-            or manifest.get('version') != lock['version'] or manifest.get('architecture') != 'linux/amd64'
+            or manifest.get('version') != lock['version'] or manifest.get('architecture') != arch.linux_target
+            or lock['architecture'] != arch.linux_target
             or manifest.get('build_environment', {}).get('CGO_ENABLED') != '0'):
-        raise ValueError('Requires the normal static amd64 combined DNSCrypt candidate')
+        raise ValueError(f'Requires the normal static {arch.name} combined DNSCrypt candidate')
     if (manifest.get('source_lock_sha256') != digest(lock_path) or manifest.get('patches_sha256') != patches
             or manifest.get('source') != lock['source'] or manifest.get('toolchain') != lock['toolchain']
             or any(digest(ROOT / 'packaging/components/patches' / name) != value for name, value in patches.items())):
@@ -36,13 +40,13 @@ def verify(source, *, binary_path='dnscrypt-proxy'):
         raise ValueError('DNSCrypt candidate binary checksum mismatch')
     with binary.open('rb') as stream:
         header = stream.read(20)
-    if header[:6] != b'\x7fELF\x02\x01' or header[18:20] != b'\x3e\x00':
-        raise ValueError('DNSCrypt candidate must contain an amd64 ELF executable')
+    if not arch.matches_elf(header):
+        raise ValueError(f'DNSCrypt candidate must contain an {arch.name} ELF executable')
     return manifest
 
 
-def install(source, package, components):
-    manifest = verify(source)
+def install(source, package, components, *, architecture='amd64'):
+    manifest = verify(source, architecture=architecture)
     if not components or 'dnscrypt' not in components['selected']:
         raise ValueError('Select DNSCrypt from a verified component bundle before adding the candidate')
     source, package = Path(source), Path(package)

@@ -15,6 +15,7 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+ARCH = runpy.run_path(str(ROOT / 'packaging/components/arch.py'))['descriptor']()
 
 
 def run(args, **kwargs):
@@ -55,12 +56,12 @@ def verify_frontend(directory, source):
     return manifest
 
 
-def download_wheels(lock, wheels):
+def download_wheels(lock, wheels, *, architecture=ARCH):
     arguments = ['--require-hashes'] if any('--hash=' in line.split('#', 1)[0]
                                            for line in lock.read_text(encoding='utf-8').splitlines()) else []
     # Debian 12 and 13 use CPython 3.11 and 3.13 respectively.
     for py in ('311', '313'):
-        run([sys.executable, '-m', 'pip', 'download', '--only-binary=:all:', '--platform', 'manylinux2014_x86_64',
+        run([sys.executable, '-m', 'pip', 'download', '--only-binary=:all:', '--platform', architecture.manylinux_platform,
              '--python-version', py, '--implementation', 'cp', '--abi', 'cp' + py,
              *arguments, '-r', str(lock), '-d', str(wheels)])
 
@@ -103,7 +104,7 @@ def main():
         if not args.components_bundle or 'dnscrypt' not in args.components.split(','):
             raise SystemExit('DNSCrypt source candidate requires an explicit bundle including dnscrypt')
         candidate_installer = load('dnscrypt_candidate', ROOT / 'packaging/components/dnscrypt_candidate.py')
-        candidate_installer.verify(args.dnscrypt_source_candidate)
+        candidate_installer.verify(args.dnscrypt_source_candidate, architecture=ARCH.name)
     lock = json.loads((ROOT / 'packaging/upstream.lock.json').read_text())
     with tempfile.TemporaryDirectory(prefix='lovestdns-build-') as temporary:
         work = Path(temporary)
@@ -111,7 +112,8 @@ def main():
         core, libs, binaries = (package / p for p in ('core', 'lib', 'libexec'))
         for path in (core, libs, binaries):
             path.mkdir(parents=True)
-        container = subprocess.check_output(['docker', 'create', '--entrypoint', '/bin/true', lock['image']], text=True).strip()
+        container = subprocess.check_output(['docker', 'create', '--platform', ARCH.linux_target,
+                                             '--entrypoint', '/bin/true', lock['image']], text=True).strip()
         try:
             def copy(source, target):
                 run(['docker', 'cp', '-L', container + ':' + source, str(target)])
@@ -124,7 +126,7 @@ def main():
             for name in ('mosdns', 'unbound', 'unbound-checkconf', 'redis-server', 'redis-cli'):
                 copy('/usr/sbin/' + name, binaries / name)
             copy('/usr/bin/dnscrypt-proxy', binaries / 'dnscrypt-proxy')
-            for source, name in (('/lib/ld-musl-x86_64.so.1', 'ld-musl-x86_64.so.1'),
+            for source, name in (('/lib/' + ARCH.musl_loader, ARCH.musl_loader),
                                  ('/lib/libssl.so.3', 'libssl.so.3'), ('/lib/libcrypto.so.3', 'libcrypto.so.3'),
                                  ('/usr/lib/libevent-2.1.so.7', 'libevent-2.1.so.7'),
                                  ('/usr/lib/libhiredis.so.1.1.0', 'libhiredis.so.1.1.0')):
@@ -144,23 +146,24 @@ def main():
             binary.chmod(0o755)
             wrapper = core / binary.name
             wrapper.write_text('#!/bin/sh\nbase=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)\n'
-                               f'exec "$base/lib/ld-musl-x86_64.so.1" --library-path "$base/lib" "$base/libexec/{binary.name}" "$@"\n')
+                               f'exec "$base/lib/{ARCH.musl_loader}" --library-path "$base/lib" "$base/libexec/{binary.name}" "$@"\n')
             wrapper.chmod(0o755)
         # The musl runtime is private to these binaries, never installed over
         # Debian's libc. The payload contains no Alpine root filesystem.
-        shutil.copyfile(libs / 'ld-musl-x86_64.so.1', libs / 'libc.musl-x86_64.so.1')
+        shutil.copyfile(libs / ARCH.musl_loader, libs / ARCH.musl_libc)
         components = None
         if args.components_bundle:
             components = load('component_bundle', ROOT / 'packaging/components/bundle.py').install(
-                args.components_bundle, package, component_lock, args.components.split(','))
+                args.components_bundle, package, component_lock, args.components.split(','), architecture=ARCH.name)
         if candidate_installer:
-            components = candidate_installer.install(args.dnscrypt_source_candidate, package, components)
+            components = candidate_installer.install(args.dnscrypt_source_candidate, package, components, architecture=ARCH.name)
         filter_build = None
         if args.mosdns_filter:
             installer = load('mosdns_filter', ROOT / 'packaging/components/mosdns_filter.py')
             target = package / 'components'
             target.mkdir(exist_ok=True)
-            filter_build = installer.install(args.mosdns_filter, target / 'mosdns-filter', target / 'mosdns-filter.json')
+            filter_build = installer.install(args.mosdns_filter, target / 'mosdns-filter', target / 'mosdns-filter.json',
+                                             architecture=ARCH.name)
         app = package / 'app'
         shutil.copytree(ROOT / 'integrated/runtime', app / 'runtime', ignore=shutil.ignore_patterns('__pycache__'))
         shutil.copytree(ROOT / 'integrated/backend', app / 'backend', ignore=shutil.ignore_patterns('__pycache__'))
@@ -191,7 +194,7 @@ def main():
                  for p in sorted(package.rglob('*')) if p.is_file()}
         manifest = {'format_version': 1, 'product': 'LovestDNS', 'deployment': 'native', 'version': version,
                     'installation_receipt_v1': True, 'extracted_install_v1': True,
-                    'architecture': 'amd64', 'debian': ['12', '13'], 'upstream': lock,
+                    'architecture': ARCH.name, 'debian': ['12', '13'], 'upstream': lock,
                     'original_upstream_files': origin, 'components': components, 'files': files,
                     'runtime': 'systemd + Debian Python and isolated DNS component runtimes',
                     **({'mosdns_filter': filter_build} if filter_build else {})}

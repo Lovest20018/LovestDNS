@@ -17,6 +17,18 @@ def adapt_root_hints_update(text):
                         'update_file_down="/tmp/named.cache.download"')
 
 
+def adapt_internal_ports(text):
+    # native.environment validates the instance setting ahead of this block.
+    text = replace_once(text, '    DNSPORT="5301"\n',
+                        '    DNSPORT=$((10#${INTERNAL_PORT_BASE:-5301}))\n'
+                        '    native_forward_port=$((DNSPORT + 3))\n'
+                        '    native_socks_port=$((DNSPORT + 2))\n')
+    if text.count('s/{DNSPORT}/5304/g') != 2:
+        raise ValueError('Unbound forward-port anchors differ from the locked baseline')
+    text = text.replace('s/{DNSPORT}/5304/g', 's/{DNSPORT}/$native_forward_port/g')
+    return replace_once(text, '0.0.0.0:5303', '127.0.0.1:$native_socks_port')
+
+
 def adapt(directory):
     directory = Path(directory)
     init = (directory / "init.sh").read_text()
@@ -32,6 +44,7 @@ def adapt(directory):
     init = init.replace('\nps\n', '\n# Components are listed by the runtime observer.\n')
     anchor = 'grep -Eo "^[_a-zA-Z0-9]+='
     init = replace_once(init, anchor, '"${LOVESTDNS_HOME}/venv/bin/python" -m native.environment /data/custom_env.ini || exit 1\n' + anchor)
+    init = adapt_internal_ports(init)
     (directory / "init.sh").write_text(init)
     update = (directory / "data_update.sh").read_text()
     start = update.index('update-ca-certificates >/dev/null 2>&1')
@@ -48,7 +61,6 @@ def adapt(directory):
         text = text.replace('/opt/suite/supervisord.conf', '${SUITE_RUN_DIR}/supervisord.conf')
         text = text.replace('/run/paopaodns-suite/', '${SUITE_RUN_DIR}/')
         text = text.replace('/etc/unbound/named.cache', '/tmp/named.cache')
-        text = text.replace('0.0.0.0:5303', '127.0.0.1:5303')
         text = text.replace('-m runtime.component', '-m native.component')
         text = text.replace('-m runtime.legacy_reload', '-m native.legacy_reload')
         text = text.replace('-m runtime.resources', '-m native.resources')

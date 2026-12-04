@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import tempfile
@@ -21,6 +22,7 @@ def main():
     if output.exists():
         parser.error('Output must not already exist')
     lock = json.loads((ROOT / 'packaging/components.lock.json').read_text())
+    arch = runpy.run_path(str(ROOT / 'packaging/components/arch.py'))['descriptor'](lock['architecture'])
     args.downloads.mkdir(parents=True, exist_ok=True)
     for entry in lock['components'].values():
         name = entry['url'].rsplit('/', 1)[1]
@@ -45,13 +47,12 @@ def main():
             name = entry['url'].rsplit('/', 1)[1]
             shutil.copyfile(args.downloads / name, work / 'downloads' / name)
         build_jobs = ['--build-arg', 'BUILD_JOBS'] if os.environ.get('BUILD_JOBS') else []
-        subprocess.run(['docker', 'build', '--platform=linux/amd64', '--target=bundle', *build_jobs,
+        subprocess.run(['docker', 'build', '--platform=' + arch.linux_target, '--target=bundle', *build_jobs,
                         '--build-arg', 'BUILDER_IMAGE=' + lock['builder']['image'],
                         '--build-arg', 'BUILD_PACKAGES=' + ' '.join(lock['builder']['packages']),
                         '--output', 'type=local,dest=' + str(output),
                         '-f', str(work / 'packaging/components/Dockerfile'), str(work)], check=True)
-    import runpy
-    manifest = runpy.run_path(str(ROOT / 'packaging/components/bundle.py'))['verify'](output, lock)
+    manifest = runpy.run_path(str(ROOT / 'packaging/components/bundle.py'))['verify'](output, lock, architecture=arch.name)
     print(json.dumps({'output': str(output), 'lock_sha256': manifest['lock_sha256'],
                       'versions': {k: v['version'] for k, v in manifest['components'].items()}}))
 

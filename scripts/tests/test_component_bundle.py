@@ -7,7 +7,28 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 bundle = runpy.run_path(str(ROOT / 'packaging/components/bundle.py'))
+descriptor = runpy.run_path(str(ROOT / 'packaging/components/arch.py'))['descriptor']
 UPSTREAM_BINARIES = {'redis-server', 'redis-cli', 'unbound', 'unbound-checkconf', 'dnscrypt-proxy', 'mosdns'}
+
+
+@pytest.mark.parametrize('name,machine,elf_machine', [('amd64', 'x86_64', 62), ('arm64', 'aarch64', 183)])
+def test_component_architecture_descriptors(name, machine, elf_machine):
+    arch = descriptor(name)
+    assert arch.name == name and arch.machine == machine
+    assert arch.musl_loader == f'ld-musl-{machine}.so.1'
+    assert arch.musl_libc == f'libc.musl-{machine}.so.1'
+    assert arch.manylinux_platform == f'manylinux2014_{machine}'
+    assert arch.linux_target == f'linux/{name}'
+    assert arch.elf_machine == elf_machine
+    header = b'\x7fELF\x02\x01' + b'\0' * 12 + elf_machine.to_bytes(2, 'little')
+    assert arch.matches_elf(header)
+    other = descriptor('arm64' if name == 'amd64' else 'amd64')
+    assert not other.matches_elf(header)
+    assert not arch.matches_elf(header[:19])
+    assert not arch.matches_elf(header[:5] + b'\x02' + header[6:])
+    assert descriptor() == descriptor('amd64')
+    with pytest.raises(ValueError, match='Unsupported architecture'):
+        descriptor('riscv64')
 
 
 def fixture(tmp_path):
@@ -51,6 +72,32 @@ def test_bundle_rejects_tamper_unlisted_files_and_other_lock(tmp_path):
     lock['components']['redis']['version'] = 'unreviewed'
     with pytest.raises(ValueError, match='locked'):
         bundle['verify'](source, lock)
+
+
+@pytest.mark.parametrize('name', ['amd64', 'arm64'])
+def test_bundle_uses_only_the_requested_architecture_loader(tmp_path, name):
+    source, lock = fixture(tmp_path)
+    lock['architecture'] = name
+    arch = descriptor(name)
+    manifest_path = source / 'manifest.json'
+    manifest = json.loads(manifest_path.read_text())
+    manifest.update(architecture=name, lock_sha256=bundle['lock_digest'](lock))
+    loader = 'lib/' + arch.musl_loader
+    library = source / 'unbound' / loader
+    library.parent.mkdir()
+    library.write_bytes(b'architecture fixture')
+    manifest['files']['unbound/' + loader] = hashlib.sha256(library.read_bytes()).hexdigest()
+    manifest['components']['unbound']['runtime'] = {'loader': loader, 'library_path': 'lib'}
+    manifest_path.write_text(json.dumps(manifest))
+    assert bundle['verify'](source, lock, architecture=name)['architecture'] == name
+
+    other = 'arm64' if name == 'amd64' else 'amd64'
+    with pytest.raises(ValueError, match='locked'):
+        bundle['verify'](source, lock, architecture=other)
+    manifest['components']['unbound']['runtime']['loader'] = 'lib/' + descriptor(other).musl_loader
+    manifest_path.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match='runtime path'):
+        bundle['verify'](source, lock, architecture=name)
 
 
 def test_single_component_install_preserves_frozen_launcher_and_runtime(tmp_path):

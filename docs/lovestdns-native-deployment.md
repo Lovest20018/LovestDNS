@@ -79,7 +79,7 @@ sudo python3 install.py --instance validation install --config /path/to/private-
 sudo lovestdns-validationctl health
 ```
 
-命名实例分别使用 `/opt/lovestdns-validation`、`/etc/lovestdns-validation`、`/var/lib/lovestdns-validation` 和对应控制命令。多个原生实例仍需为 DNS/Web 分配不同端口；智能分流的内部 `5301–5304` 端口目前固定，同一宿主机只适合运行一个开启智能分流的原生实例。
+命名实例分别使用 `/opt/lovestdns-validation`、`/etc/lovestdns-validation`、`/var/lib/lovestdns-validation` 和对应控制命令。多个原生实例需要独立的 DNS/Web 端口。启用智能分流时，在安装时使用的实例环境文件中可指定 `INTERNAL_PORT_BASE`，例如第二个实例设置 `INTERNAL_PORT_BASE="15301"`，与默认的 `5301–5304` 分离。基准端口可取 `1024–65500`，从基准起依次分配给 Unbound raw、DNSCrypt、DNSCrypt SOCKS 和 Unbound forward。纯递归模式继续使用公开 DNS 端口。
 
 ## 持久化与旧数据副本
 
@@ -99,7 +99,7 @@ systemd 仅在服务自己的挂载命名空间内将持久化数据映射到 `/
 
 首次导入使用 `install --import-data /path/to/offline-data-copy`，目标数据目录必须为空。必须是完整、离线或已经一致化的独立副本，不能直接共享旧服务仍在写入的目录。保留原实例的环境变量、完整 `/data`、镜像及回退材料；在新实例中逐项还原业务参数。`redis_dns_v2.rdb` 及 DB 0/1 沿用原上游核心格式，Unbound/MosDNS 的纯内存缓存不会随文件迁移。
 
-Web 编辑的 `custom_env.ini` 用于 DNS 参数与规则变量。原生版禁止其覆盖 PATH、Python/动态加载器变量及服务运行目录、绑定端口、Web 认证等保留变量；这些参数应在 `/etc/lovestdns/lovestdns.env` 中修改，再执行控制命令重启。普通自定义规则变量仍可使用。
+Web 编辑的 `custom_env.ini` 用于 DNS 参数与规则变量。原生版禁止其覆盖 PATH、Python/动态加载器变量及服务运行目录、绑定端口、`INTERNAL_PORT_BASE`、Web 认证等保留变量；这些参数应在 `/etc/lovestdns/lovestdns.env` 中修改，再执行控制命令重启。普通自定义规则变量仍可使用。
 
 ## 规则数据更新
 

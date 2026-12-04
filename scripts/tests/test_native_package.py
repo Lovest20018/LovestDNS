@@ -5,6 +5,7 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path, PurePosixPath
+import re
 import runpy
 import shutil
 import socket
@@ -300,6 +301,7 @@ def test_native_wheel_download_explicitly_requires_lock_hashes(tmp_path, with_ha
     lock.write_text('fixture==1.2.3' + hashes + '\n', encoding='utf-8')
     fetch(lock, tmp_path / 'wheels')
     assert [args[args.index('--python-version') + 1] for args in commands] == ['311', '313']
+    assert all(args[args.index('--platform') + 1] == 'manylinux2014_x86_64' for args in commands)
     assert all(('--require-hashes' in args) == with_hash for args in commands)
 
 
@@ -336,6 +338,59 @@ def test_preflight_enables_reuse_only_for_tcp(monkeypatch):
     reuse = [(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)]
     assert probes == [(socket.SOCK_STREAM, ('127.0.0.1', 8123), reuse),
                       (socket.SOCK_STREAM, ('0.0.0.0', 53), reuse), (socket.SOCK_DGRAM, ('0.0.0.0', 53), [])]
+
+
+def test_native_preflight_uses_instance_internal_ports(monkeypatch):
+    bound = []
+
+    class Socket:
+        def __init__(self, family, kind):
+            self.kind = kind
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def setsockopt(self, *_):
+            pass
+
+        def bind(self, address):
+            bound.append((address, self.kind))
+
+    monkeypatch.setattr(install.socket, 'socket', Socket)
+    config = {**install.DEFAULTS, 'FORWARD_BIND_ADDRESS': '192.0.2.4'}
+    install.preflight_ports(config)
+    default = list(bound)
+    bound.clear()
+    install.preflight_ports({**config, 'INTERNAL_PORT_BASE': '5301'})
+    assert bound == default
+    bound.clear()
+    install.preflight_ports({**config, 'INTERNAL_PORT_BASE': '15301'})
+    assert bound[:3] == default[:3]
+    expected = [('127.0.0.1', port) for port in range(15301, 15304)] + [('192.0.2.4', 15304)]
+    assert bound[3:] == [(address, kind) for address in expected for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM)]
+    assert {port for (_, port), _ in bound}.isdisjoint(range(5301, 5305))
+
+
+def test_native_port_base_validation_and_default_environment_bytes(tmp_path):
+    config = {**install.DEFAULTS, 'WEB_UI_TOKEN': 'local-test-token'}
+    path = tmp_path / 'native.env'
+    install.write_env(path, config)
+    default = path.read_bytes()
+    install.write_env(path, {**config, 'INTERNAL_PORT_BASE': '5301'})
+    assert path.read_bytes() == default
+    install.write_env(path, {**config, 'INTERNAL_PORT_BASE': '15301'})
+    assert install.read_env(path)['INTERNAL_PORT_BASE'] == '15301'
+    for base in ('1024', '5301', '15301', '65500'):
+        install.validate_config({**config, 'INTERNAL_PORT_BASE': base})
+    for base in ('', '1023', '65501', 'invalid', '5301;echo', '５３０１'):
+        with pytest.raises(ValueError, match='INTERNAL_PORT_BASE'):
+            install.validate_config({**config, 'INTERNAL_PORT_BASE': base})
+    with pytest.raises(ValueError, match='overlaps'):
+        install.validate_config({**config, 'INTERNAL_PORT_BASE': '15301', 'SUITE_DNS_PORT': '15304'})
+    install.validate_config({**config, 'CNAUTO': 'no', 'INTERNAL_PORT_BASE': '15301', 'SUITE_DNS_PORT': '15304'})
 
 
 def test_native_health_uses_private_collector_and_dns_without_token_api(tmp_path, monkeypatch):
@@ -865,8 +920,8 @@ def test_native_unit_keeps_host_resolver_and_uses_private_data_mount():
         install.paths('../other')
 
 
-@pytest.mark.skipif(sys.platform != 'linux' or not shutil.which('bash'), reason='GNU grep compatibility regression runs on Linux')
-def test_native_marker_checksum_reads_nul_padded_upstream_header(monkeypatch, tmp_path):
+@pytest.fixture
+def native_adapter(monkeypatch):
     spec = importlib.util.spec_from_file_location('patch_upstream', ROOT / 'packaging/integrated/patch_upstream.py')
     patcher = importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, 'patch_upstream', patcher)
@@ -874,18 +929,40 @@ def test_native_marker_checksum_reads_nul_padded_upstream_header(monkeypatch, tm
     spec = importlib.util.spec_from_file_location('native_adapt', ROOT / 'packaging/native/adapt_upstream.py')
     adapter = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(adapter)
+    return adapter
+
+
+@pytest.mark.skipif(sys.platform != 'linux' or not shutil.which('bash'), reason='GNU grep compatibility regression runs on Linux')
+def test_native_marker_checksum_reads_nul_padded_upstream_header(native_adapter, tmp_path):
     digest = hashlib.sha512(b'upstream compressed marker data').hexdigest()
     header = tmp_path / 'marker.sha'
     header.write_bytes(digest.encode() + b'\0' * 896)
-    script = adapter.adapt_mark_checksum('sp_sha_hash=$(grep -Eo "[0-9A-Za-z]{128}" "$sp_sha" | head -1)')
+    script = native_adapter.adapt_mark_checksum('sp_sha_hash=$(grep -Eo "[0-9A-Za-z]{128}" "$sp_sha" | head -1)')
     script = 'sp_sha="$1"\n' + script + '\nprintf "%s" "$sp_sha_hash"\n'
     result = subprocess.run(['bash', '-c', script, 'checksum-test', str(header)], capture_output=True, text=True, check=True)
     assert result.stdout == digest and not result.stderr
 
 
+def test_native_adapter_allocates_all_upstream_listener_ports(native_adapter):
+    template = ('    DNSPORT="5301"\n'
+                '    sed "s/{DNSPORT}/5304/g" first\n'
+                '    sed "s/{DNSPORT}/5304/g" second\n'
+                '    sed "s/listen_addresses.+/listen_addresses = [\'0.0.0.0:5303\']/g"\n'
+                '    sed -i "s/ forward-addr: 127.0.0.1@5302//g" /tmp/unbound.conf\n')
+    adapted = native_adapter.adapt_internal_ports(template)
+    assert 'DNSPORT=$((10#${INTERNAL_PORT_BASE:-5301}))' in adapted
+    assert 'native_forward_port=$((DNSPORT + 3))' in adapted
+    assert 'native_socks_port=$((DNSPORT + 2))' in adapted
+    assert adapted.count('s/{DNSPORT}/$native_forward_port/g') == 2
+    assert '127.0.0.1:$native_socks_port' in adapted
+    # The forced-SOCKS branch still removes the original template's direct DNSCrypt route.
+    assert 's/ forward-addr: 127.0.0.1@5302//g' in adapted
+
+
 @pytest.fixture
 def native_component(monkeypatch):
     monkeypatch.syspath_prepend(str(ROOT / 'integrated'))
+    monkeypatch.delenv('INTERNAL_PORT_BASE', raising=False)
     source = ROOT / 'packaging/native/runtime'
     for name, path, package_dirs in (
         ('native', source / '__init__.py', [str(source)]),
@@ -921,9 +998,98 @@ def test_imported_unbound_templates_get_native_paths_and_separate_controls(nativ
 def test_native_environment_keeps_user_rule_variables_and_rejects_execution_overrides(native_component):
     validate = sys.modules['native.environment'].validate
     validate({'LOCAL_IP': '192.0.2.5', 'SUITE_LOCAL_IP': '192.0.2.6', 'CNAUTO': 'yes'})
-    for key in ('PATH', 'PYTHONPATH', 'LD_PRELOAD', 'BASH_ENV', 'SUITE_DNS_PORT', 'WEB_UI_TOKEN', 'LOVESTDNS_HOME'):
+    for key in ('PATH', 'PYTHONPATH', 'LD_PRELOAD', 'BASH_ENV', 'SUITE_DNS_PORT', 'WEB_UI_TOKEN', 'LOVESTDNS_HOME',
+                'INTERNAL_PORT_BASE'):
         with pytest.raises(ValueError, match='Reserved'):
             validate({key: 'override'})
+
+
+def test_cnauto_internal_ports_render_without_collisions(native_component, monkeypatch, tmp_path):
+    import tomllib
+    import yaml
+
+    component = native_component
+    shared_prepare = component.shared.prepare_unbound
+    monkeypatch.setenv('CNAUTO', 'yes')
+    monkeypatch.setenv('DNS_BIND_ADDRESS', '127.0.0.1')
+    monkeypatch.setenv('SUITE_DNS_PORT', '15453')
+    monkeypatch.setenv('FORWARD_BIND_ADDRESS', '127.0.0.1')
+    monkeypatch.setenv('SUITE_BUILD_INFO', str(tmp_path / 'no-build-info.json'))
+
+    def render(label, base):
+        directory = tmp_path / label
+        directory.mkdir()
+        if base is None:
+            monkeypatch.delenv('INTERNAL_PORT_BASE', raising=False)
+        else:
+            monkeypatch.setenv('INTERNAL_PORT_BASE', str(base))
+        monkeypatch.setattr(component.shared, 'prepare_unbound', lambda role: shared_prepare(role, directory=directory))
+        monkeypatch.setattr(component, 'Path', lambda name: directory if Path(name).name == 'dnscrypt-resolvers'
+                            else directory / Path(name).name)
+        for role, port in [('raw', 5301), ('forward', 5304)]:
+            content = f'server:\n    interface: 0.0.0.0\n    port: {port}\n'
+            if role == 'forward':
+                content += 'forward-zone:\n    name: "."\n    forward-addr: 127.0.0.1@5302\n    forward-addr: 127.0.0.1@5303\n'
+            (directory / f'unbound_{role}.conf').write_text(content, encoding='utf-8')
+            component.prepare_unbound(role)
+        for socks, name in [(False, 'dnscrypt.toml'), (True, 'dnscrypt_socks.toml')]:
+            path = directory / name
+            path.write_text("listen_addresses = ['0.0.0.0:5302']\n"
+                            "bootstrap_resolvers = ['127.0.0.1:5301', '192.0.2.53:53']\n", encoding='utf-8')
+            component.prepare_dnscrypt(socks)
+            once = path.read_bytes()
+            component.prepare_dnscrypt(socks)
+            assert path.read_bytes() == once, 'DNSCrypt worker restart must retain its ports'
+        (directory / 'mosdns.yaml').write_text(
+            'plugins:\n'
+            '  - tag: local_unbound\n    args:\n      upstreams:\n        - addr: "udp://127.0.0.1:5301"\n'
+            '  - tag: forward_unbound\n    args:\n      upstreams:\n        - addr: "udp://127.0.0.1:5304"\n'
+            '        - addr: "udp://127.0.0.1:5303"\n'
+            '  - tag: forward_dnscrypt\n    args:\n      upstreams:\n        - addr: "udp://127.0.0.1:5302"\n'
+            '  - tag: udp_server\n    args:\n      listen: :53\n'
+            '  - tag: tcp_server\n    args:\n      listen: :53\n', encoding='utf-8')
+        component.render_mosdns()
+        return {file.name: file.read_bytes() for file in directory.iterdir()}
+
+    default = render('default', None)
+    assert default == render('explicit-default', 5301)
+    custom = render('custom', 15301)
+    assert b'port: 15301' in custom['unbound_raw.conf']
+    assert b'port: 15304' in custom['unbound_forward.conf']
+    assert b'forward-addr: 127.0.0.1@15302' in custom['unbound_forward.conf']
+    assert b'forward-addr: 127.0.0.1@15303' in custom['unbound_forward.conf']
+    for name, port in [('dnscrypt.toml', 15302), ('dnscrypt_socks.toml', 15303)]:
+        values = tomllib.loads(custom[name].decode('utf-8'))
+        assert values['listen_addresses'] == [f'127.0.0.1:{port}']
+        assert values['bootstrap_resolvers'] == ['127.0.0.1:15301', '192.0.2.53:53']
+    plugins = yaml.safe_load(custom['mosdns.yaml'])['plugins']
+    assert [entry['args']['listen'] for entry in plugins[-2:]] == ['127.0.0.1:15453'] * 2
+    assert {item['addr'] for plugin in plugins[:-2] for item in plugin['args']['upstreams']} == {
+        f'udp://127.0.0.1:{port}' for port in range(15301, 15305)}
+    assert all(not re.search(rb'(?<!\d)530[1-4](?!\d)', value) for value in custom.values())
+    render('overlapping-default-range', 5300)  # Includes a DNSCrypt listener on 5301.
+
+    custom_forward = '  - tag: force_forward\n    upstreams:\n      - addr: "udp://127.0.0.1:5301"\n'
+    assert component.remap_mosdns_upstreams(custom_forward, 15301) == custom_forward
+
+
+def test_native_pure_recursive_keeps_public_port_with_custom_internal_base(native_component, monkeypatch, tmp_path):
+    component = native_component
+    shared_prepare = component.shared.prepare_unbound
+    monkeypatch.setattr(component.shared, 'prepare_unbound', lambda role: shared_prepare(role, directory=tmp_path))
+    monkeypatch.setattr(component, 'Path', lambda name: tmp_path / Path(name).name)
+    monkeypatch.setenv('CNAUTO', 'no')
+    monkeypatch.setenv('DNS_BIND_ADDRESS', '192.0.2.4')
+    monkeypatch.setenv('INTERNAL_PORT_BASE', '15301')
+    path = tmp_path / 'unbound_raw.conf'
+    path.write_text('server:\n    interface: 0.0.0.0\n    port: 15453\n')
+    component.prepare_unbound('raw')
+    assert 'port: 15453' in path.read_text()
+    for base in ('1024', '5301', '65500'):
+        config = {'INTERNAL_PORT_BASE': base}
+        assert component.internal_port_base(config) == install.internal_port_base(config)
+    with pytest.raises(ValueError, match='INTERNAL_PORT_BASE'):
+        component.internal_port_base({'INTERNAL_PORT_BASE': '65501'})
 
 
 @pytest.mark.parametrize('address,expected', [('0.0.0.0', '0.0.0.0:15453'),

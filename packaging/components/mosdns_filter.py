@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import runpy
 import shutil
 import subprocess
 import tarfile
@@ -14,6 +15,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[2]
 LOCK = ROOT / 'packaging/mosdns-filter.lock.json'
 EXTENSION = ROOT / 'packaging/components/mosdns-filter'
+descriptor = runpy.run_path(str(Path(__file__).with_name('arch.py')))['descriptor']
 
 
 def digest(path):
@@ -72,7 +74,8 @@ def patch(source):
         path.write_text(text, encoding='utf-8', newline='\n')
 
 
-def build(output, go, archive=None, *, host_test=False, baseline=False):
+def build(output, go, archive=None, *, host_test=False, baseline=False, architecture='amd64'):
+    arch = descriptor(architecture)
     lock = json.loads(LOCK.read_text(encoding='utf-8'))
     if subprocess.check_output([go, 'version'], text=True).split()[2] != lock['go_version']:
         raise ValueError('Go toolchain must match the MosDNS filter lock')
@@ -94,26 +97,29 @@ def build(output, go, archive=None, *, host_test=False, baseline=False):
         system = platform.system().lower() if host_test else 'linux'
         name = ('mosdns-baseline' if baseline else 'mosdns-filter') + ('.exe' if system == 'windows' else '')
         target = output / name
-        environment = {**os.environ, 'GOOS': system, 'GOARCH': 'amd64', 'CGO_ENABLED': '0',
-                       'GOTOOLCHAIN': 'local', 'GOAMD64': 'v1', 'GOWORK': 'off', 'GOFLAGS': ''}
+        environment = {**os.environ, 'GOOS': system, 'GOARCH': arch.name, 'CGO_ENABLED': '0',
+                       'GOTOOLCHAIN': 'local', 'GOWORK': 'off', 'GOFLAGS': ''}
+        if arch.name == 'amd64':
+            environment['GOAMD64'] = 'v1'
         subprocess.run([go, 'build', '-mod=readonly', '-trimpath', '-buildvcs=false',
                         '-o', str(target), '.'], cwd=source, env=environment, check=True)
         if not baseline:
-            manifest = {**locked_source(), 'target': system + '/amd64', 'sha256': digest(target)}
+            manifest = {**locked_source(), 'target': system + '/' + arch.name, 'sha256': digest(target)}
             (output / 'manifest.json').write_text(json.dumps(manifest, sort_keys=True, indent=2) + '\n', encoding='utf-8')
     return target
 
 
-def install(directory, destination, provenance):
+def install(directory, destination, provenance, *, architecture='amd64'):
+    arch = descriptor(architecture)
     directory = Path(directory)
     binary = directory / 'mosdns-filter'
     manifest = json.loads((directory / 'manifest.json').read_text(encoding='utf-8'))
-    if manifest != {**locked_source(), 'target': 'linux/amd64', 'sha256': digest(binary)}:
+    if manifest != {**locked_source(), 'target': arch.linux_target, 'sha256': digest(binary)}:
         raise ValueError('MosDNS filter manifest does not match the locked build')
     with binary.open('rb') as stream:
         header = stream.read(20)
-    if not header.startswith(b'\x7fELF\x02\x01') or header[18:20] != b'\x3e\x00':
-        raise ValueError('MosDNS filter is not a Linux amd64 binary')
+    if not arch.matches_elf(header):
+        raise ValueError(f'MosDNS filter is not a Linux {arch.name} binary')
     shutil.copyfile(binary, destination)
     Path(destination).chmod(0o755)
     shutil.copyfile(directory / 'manifest.json', provenance)

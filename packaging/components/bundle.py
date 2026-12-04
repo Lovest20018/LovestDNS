@@ -2,8 +2,10 @@
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
+import runpy
 import shutil
 
+descriptor = runpy.run_path(str(Path(__file__).with_name('arch.py')))['descriptor']
 NAMES = {'redis': {'redis-server', 'redis-cli'}, 'unbound': {'unbound', 'unbound-checkconf'},
          'dnscrypt': {'dnscrypt-proxy'}}
 
@@ -21,13 +23,15 @@ def relative(value):
     return path
 
 
-def verify(root, lock):
+def verify(root, lock, *, architecture='amd64'):
+    arch = descriptor(architecture)
     root = Path(root)
     if root.is_symlink():
         raise ValueError('Component bundle must be a regular directory')
     manifest = json.loads((root / 'manifest.json').read_text())
-    if manifest.get('format_version') != 1 or manifest.get('architecture') != 'amd64' or manifest.get('lock_sha256') != lock_digest(lock):
-        raise ValueError('Component bundle does not match the locked amd64 build')
+    if (manifest.get('format_version') != 1 or manifest.get('architecture') != arch.name
+            or lock.get('architecture') != arch.name or manifest.get('lock_sha256') != lock_digest(lock)):
+        raise ValueError(f'Component bundle does not match the locked {arch.name} build')
     declared = manifest.get('files')
     if not isinstance(declared, dict) or not declared:
         raise ValueError('Missing component file manifest')
@@ -56,7 +60,7 @@ def verify(root, lock):
         paths = list(entry['binaries'].values())
         if runtime.get('loader'):
             paths.append(runtime['loader'])
-            if runtime['library_path'] != 'lib' or runtime['loader'] != 'lib/ld-musl-x86_64.so.1':
+            if runtime['library_path'] != 'lib' or runtime['loader'] != 'lib/' + arch.musl_loader:
                 raise ValueError('Unexpected component runtime path')
         for value in paths:
             if not isinstance(value, str) or not all(c.isalnum() or c in '/._-' for c in value):
@@ -103,8 +107,8 @@ def omit_superseded_native_dnscrypt(target, entry):
     omit_superseded_native_component(target, 'dnscrypt', entry)
 
 
-def install(source, target, lock, selected=None, *, container=False):
-    manifest = verify(source, lock)
+def install(source, target, lock, selected=None, *, container=False, architecture='amd64'):
+    manifest = verify(source, lock, architecture=architecture)
     selected = sorted(NAMES if selected is None else selected)
     if not selected or set(selected) - set(NAMES):
         raise ValueError('Unknown or empty component selection')

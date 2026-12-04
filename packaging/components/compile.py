@@ -7,9 +7,11 @@ import re
 import shutil
 import subprocess
 import tarfile
+from arch import descriptor
 
 ROOT = Path('/build')
 LOCK = json.loads((ROOT / 'components.lock.json').read_text())
+ARCH = descriptor(LOCK['architecture'])
 OUT = ROOT / 'output'
 OUT.mkdir()
 
@@ -40,6 +42,9 @@ def extract(name):
 
 
 def closure(binary, folder):
+    with binary.open('rb') as stream:
+        if not ARCH.matches_elf(stream.read(20)):
+            raise ValueError(f'Unexpected ELF architecture for {binary.name}')
     libs = folder / 'lib'
     libs.mkdir(exist_ok=True)
     header = capture(['readelf', '-l', str(binary)])
@@ -47,7 +52,7 @@ def closure(binary, folder):
     if not interpreter:
         return {}
     loader = Path(interpreter[1])
-    if loader.name != 'ld-musl-x86_64.so.1':
+    if loader.name != ARCH.musl_loader:
         raise ValueError('Unexpected component ELF interpreter')
     shutil.copyfile(loader, libs / loader.name)
     (libs / loader.name).chmod(0o755)
@@ -115,5 +120,5 @@ inventory = capture(['apk', 'info', '-v']).splitlines()
 files = {p.relative_to(OUT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
          for p in sorted(OUT.rglob('*')) if p.is_file()}
 digest = hashlib.sha256(json.dumps(LOCK, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-(OUT / 'manifest.json').write_text(json.dumps({'format_version': 1, 'architecture': 'amd64',
+(OUT / 'manifest.json').write_text(json.dumps({'format_version': 1, 'architecture': ARCH.name,
     'lock_sha256': digest, 'components': metadata, 'files': files}, sort_keys=True, indent=2) + '\n')

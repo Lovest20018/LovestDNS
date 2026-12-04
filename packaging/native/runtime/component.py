@@ -9,9 +9,9 @@ import sys
 import time
 
 from runtime import component as shared
-from native.environment import validate
+from native.environment import DEFAULT_INTERNAL_PORT_BASE, internal_port_base, validate
 from runtime.configuration import read_bounded
-from runtime.maintenance import atomic_file
+from runtime.atomic_io import atomic_file
 
 
 def endpoint(address, port):
@@ -21,9 +21,29 @@ def endpoint(address, port):
     return f"[{address}]:{port}" if ":" in address else f"{address}:{port}"
 
 
+def remap_mosdns_upstreams(value, base):
+    # Only the upstream plugins belonging to the local DNS chain are managed.
+    # Explicit custom forwarding (including to another instance) is preserved.
+    managed_tags = {'cn_test', 'local_unbound', 'local_unbound_fall', 'forward_unbound', 'forward_dnscrypt'}
+    result = []
+    managed = False
+    for line in value.splitlines(keepends=True):
+        tag = re.match(r'^(?:#[\w-]+)*[ \t]*- tag:[ \t]*["\']?([\w-]+)', line)
+        if tag:
+            managed = tag[1] in managed_tags
+        if managed:
+            line = re.sub(r'(?<![.\d])127\.0\.0\.1:(530[1-4])(?!\d)',
+                          lambda match: f'127.0.0.1:{base + int(match[1]) - DEFAULT_INTERNAL_PORT_BASE}', line)
+        result.append(line)
+    return ''.join(result)
+
+
 def render_mosdns():
     path = Path("/tmp/mosdns.yaml")
     value = path.read_text()
+    base = internal_port_base(os.environ)
+    if base != DEFAULT_INTERNAL_PORT_BASE:
+        value = remap_mosdns_upstreams(value, base)
     address = endpoint(os.environ["DNS_BIND_ADDRESS"], os.environ["SUITE_DNS_PORT"])
     value, count = re.subn(r"(?m)^(\s+listen:)\s+:53\s*$", lambda m: f"{m[1]} {json.dumps(address)}", value)
     if count != 2:
@@ -51,6 +71,15 @@ def prepare_unbound(role):
     value, count = re.subn(r"(?m)^\s*interface:\s+0\.0\.0\.0\s*$", lambda _: f"    interface: {address}", value)
     if count != 1:
         raise ValueError("Unbound interface template differs from the locked baseline")
+    base = internal_port_base(os.environ)
+    if base != DEFAULT_INTERNAL_PORT_BASE and (role == 'forward' or os.environ.get('CNAUTO') != 'no'):
+        port = base if role == 'raw' else base + 3
+        value, count = re.subn(r'(?m)^([ \t]*port:[ \t]*)[0-9]+(?=[ \t]*(?:#.*)?$)',
+                               lambda match: f'{match[1]}{port}', value)
+        if count != 1:
+            raise ValueError('Unbound port template differs from the locked baseline')
+        value = re.sub(r'(\bforward-addr:[ \t]+127\.0\.0\.1@)(530[23])(?!\d)',
+                       lambda match: f'{match[1]}{base + int(match[2]) - DEFAULT_INTERNAL_PORT_BASE}', value)
     path.write_text(value)
 
 
@@ -69,8 +98,14 @@ def freeze_unbound_custom(value, source='/data/unbound_custom.conf', target='/tm
 
 def prepare_dnscrypt(socks=False):
     path = Path('/data/dnscrypt-resolvers') / ('dnscrypt_socks.toml' if socks else 'dnscrypt.toml')
+    base = internal_port_base(os.environ)
+    value = path.read_text()
+    if base != DEFAULT_INTERNAL_PORT_BASE:
+        # The upstream local bootstrap resolver is Unbound raw. Update it
+        # before setting the listener, including bases overlapping 5301..5304.
+        value = re.sub(r'(?<=["\'])127\.0\.0\.1:5301(?=["\'])', f'127.0.0.1:{base}', value)
     value, count = re.subn(r'(?m)^listen_addresses\s*=.*$',
-                          f"listen_addresses = ['127.0.0.1:{5303 if socks else 5302}']", path.read_text())
+                          f"listen_addresses = ['127.0.0.1:{base + (2 if socks else 1)}']", value)
     if count != 1:
         raise ValueError('DNSCrypt listen template differs from the locked baseline')
     path.write_text(value)

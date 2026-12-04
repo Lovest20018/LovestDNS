@@ -29,6 +29,7 @@ MAX_EXTRACTED = 768 * 1024 * 1024
 DISK_HEADROOM = 256 * 1024 * 1024
 BACKUP_NAME = re.compile(r'\d{8}-\d{6}(?:-[a-f0-9]{4})?')
 DATA_NAMES = ('data', 'state')
+DEFAULT_INTERNAL_PORT_BASE = 5301
 SERVICE_HARDENING = '''ProtectHome=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
@@ -43,7 +44,7 @@ SystemCallArchitectures=native'''
 DNS_KEYS = {'TZ', 'CNAUTO', 'CNFALL', 'CN_TRACKER', 'USE_HOSTS', 'IPV6', 'SOCKS5', 'SERVER_IP',
             'CUSTOM_FORWARD', 'CUSTOM_FORWARD_TTL', 'AUTO_FORWARD', 'AUTO_FORWARD_CHECK', 'USE_MARK_DATA',
             'RULES_TTL', 'HTTP_FILE', 'QUERY_TIME', 'ADDINFO', 'SHUFFLE', 'EXPIRED_FLUSH', 'SAFEMODE', 'UPDATE',
-            'DNS_SERVERNAME'}
+            'DNS_SERVERNAME', 'INTERNAL_PORT_BASE'}
 DEFAULTS = {'WEB_UI_TOKEN': '', 'SUITE_READ_TOKEN': '', 'SUITE_INSTANCE_NAME': 'LovestDNS',
             'WEB_BIND_ADDRESS': '127.0.0.1', 'WEB_HOST_PORT': '8123', 'DNS_BIND_ADDRESS': '0.0.0.0',
             'SUITE_DNS_PORT': '53', 'FORWARD_BIND_ADDRESS': '127.0.0.1',
@@ -87,6 +88,11 @@ def read_env(path):
 def write_env(path, values):
     lines = []
     for key, value in sorted(values.items()):
+        if key == 'INTERNAL_PORT_BASE':
+            port = internal_port_base(values)
+            if port == DEFAULT_INTERNAL_PORT_BASE:
+                continue  # Keep the original instance environment at the default.
+            value = str(port)
         if any(c in value for c in '\r\n\x00'):
             raise ValueError('Environment values must occupy one line')
         value = value.replace('\\', '\\\\').replace('"', '\\"')
@@ -184,12 +190,24 @@ def check_disk_space(*requirements):
             raise ValueError(f'Not enough disk space on {path}: need {required} bytes, {free} available')
 
 
+def internal_port_base(config):
+    # This installer is also copied as the standalone boot recovery program.
+    raw = config.get('INTERNAL_PORT_BASE', str(DEFAULT_INTERNAL_PORT_BASE))
+    if not isinstance(raw, str) or not re.fullmatch(r'[0-9]{4,5}', raw) or not 1024 <= int(raw) <= 65500:
+        raise ValueError('Invalid INTERNAL_PORT_BASE (expected 1024..65500)')
+    return int(raw)
+
+
 def validate_config(config):
     for key in ('DNS_BIND_ADDRESS', 'WEB_BIND_ADDRESS', 'FORWARD_BIND_ADDRESS'):
         ipaddress.ip_address(config[key])
     for key in ('SUITE_DNS_PORT', 'WEB_HOST_PORT'):
         if not config[key].isdigit() or not 1 <= int(config[key]) <= 65535:
             raise ValueError(f'Invalid {key}')
+    base = internal_port_base(config)
+    if (config['CNAUTO'] != 'no'
+            and {int(config['SUITE_DNS_PORT']), int(config['WEB_HOST_PORT'])}.intersection(range(base, base + 4))):
+        raise ValueError('INTERNAL_PORT_BASE overlaps SUITE_DNS_PORT or WEB_HOST_PORT')
     if config['UPDATE'] not in {'no', 'daily', 'weekly', 'monthly'}:
         raise ValueError('Invalid UPDATE interval')
     for key, minimum in (('MEMORY_MAX_MB', 512), ('CACHE_BUDGET_MB', 32)):
@@ -398,8 +416,9 @@ def preflight_ports(config):
              (config['DNS_BIND_ADDRESS'], int(config['SUITE_DNS_PORT']), socket.SOCK_STREAM),
              (config['DNS_BIND_ADDRESS'], int(config['SUITE_DNS_PORT']), socket.SOCK_DGRAM)]
     if config['CNAUTO'] != 'no':
-        ports += [('127.0.0.1', port, kind) for port in (5301, 5302, 5303) for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM)]
-        ports += [(config['FORWARD_BIND_ADDRESS'], 5304, kind) for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM)]
+        base = internal_port_base(config)
+        ports += [('127.0.0.1', port, kind) for port in range(base, base + 3) for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM)]
+        ports += [(config['FORWARD_BIND_ADDRESS'], base + 3, kind) for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM)]
     for address, port, kind in ports:
         with socket.socket(socket.AF_INET6 if ':' in address else socket.AF_INET, kind) as probe:
             try:
