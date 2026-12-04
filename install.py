@@ -20,6 +20,7 @@ DEFAULT_VERSION = '0.2.4'
 ASSET = 'lovestdns-native-debian-amd64.tar.gz'
 MAX_ARCHIVE = 256 * 1024 * 1024
 MAX_EXTRACTED = 768 * 1024 * 1024
+DISK_HEADROOM = 256 * 1024 * 1024
 
 
 class GitHubRedirect(urllib.request.HTTPRedirectHandler):
@@ -86,7 +87,7 @@ def unpack(package, digest, directory):
             canonical = path.as_posix()
             if (not path.parts or path.is_absolute() or '..' in path.parts or '\\' in member.name or ':' in member.name
                     or canonical in seen or not (member.isfile() or member.isdir())
-                    or member.mode & 0o7000):
+                    or member.mode & 0o7000 or member.size < 0):
                 raise ValueError('Unsafe native package entry: ' + member.name)
             seen.add(canonical)
             roots.add(path.parts[0])
@@ -95,6 +96,11 @@ def unpack(package, digest, directory):
                 raise ValueError('Extracted package exceeds its size limit')
         if len(roots) != 1 or not re.fullmatch(r'lovestdns-[A-Za-z0-9_.-]+', next(iter(roots))):
             raise ValueError('Expected one native package directory')
+        filesystem = directory.resolve()
+        while not filesystem.exists():
+            filesystem = filesystem.parent
+        if shutil.disk_usage(filesystem).free < size + DISK_HEADROOM:
+            raise ValueError(f'Not enough disk space to extract the native package on {filesystem}')
         if callable(getattr(tarfile, 'data_filter', None)):
             archive.extractall(directory, filter='data')
         else:
@@ -119,6 +125,17 @@ def unpack(package, digest, directory):
             if hashlib.file_digest(source, 'sha256').hexdigest() != expected:
                 raise ValueError('Native payload SHA-256 differs: ' + name)
     return root
+
+
+def installer_command(root, archive, digest, instance):
+    manifest = json.loads((root / 'manifest.json').read_text())
+    command = [sys.executable, str(root / 'install.py'), '--instance', instance]
+    if manifest.get('installation_receipt_v1') is not True:
+        return command + ['install']
+    if manifest.get('extracted_install_v1') is True:
+        return command + ['install', '--sha256', digest]
+    # Older receipt-capable packages only accept the digest via upgrade.
+    return command + ['upgrade', str(archive), '--sha256', digest]
 
 
 def main():
@@ -152,13 +169,7 @@ def main():
             target.with_name(ASSET + '.sha256').write_bytes((digest + '  ' + ASSET + '\n').encode('ascii'))
             print('Verified package: ' + str(target.resolve()))
             return
-        # New packages record the verified outer archive through their own
-        # upgrade path. Older public packages retain their original CLI.
-        receipt_capable = json.loads((root / 'manifest.json').read_text()).get('installation_receipt_v1') is True
-        command = [sys.executable, str(root / 'install.py'), '--instance', args.instance,
-                   'upgrade' if receipt_capable else 'install']
-        if receipt_capable:
-            command.extend([str(package), '--sha256', digest])
+        command = installer_command(root, package, digest, args.instance)
         for flag, value in (('--config', args.config), ('--import-data', args.import_data)):
             if value:
                 command.extend([flag, str(value.resolve(strict=True))])

@@ -5,6 +5,7 @@ COPY packaging/components/compile.py /build/compile.py
 COPY downloads/ /build/downloads/
 ARG BUILD_PACKAGES
 RUN apk add --no-cache ${BUILD_PACKAGES}
+ARG BUILD_JOBS
 RUN python3 /build/compile.py
 FROM scratch AS bundle
 COPY --from=builder /build/output/ /

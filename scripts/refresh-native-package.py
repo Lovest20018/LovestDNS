@@ -168,7 +168,8 @@ def refresh(base, expected, frontend, output, *, release=False, mosdns_filter=No
         files = {p.relative_to(package).as_posix(): digest(p) for p in sorted(package.rglob('*'))
                  if p.is_file() and p != package / 'manifest.json'}
         write_json(package / 'manifest.json', {**old, 'version': version, 'files': files, 'components': components,
-                                              'installation_receipt_v1': True, 'mosdns_filter': filter_meta,
+                                              'installation_receipt_v1': True, 'extracted_install_v1': True,
+                                              'mosdns_filter': filter_meta,
                                               **flags})
         installer['verify_package'](package)
         prefix = 'lovestdns-' + version

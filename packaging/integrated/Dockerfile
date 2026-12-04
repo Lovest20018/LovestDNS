@@ -8,7 +8,7 @@ COPY web/ ./
 COPY integrated/frontend/package.json integrated/frontend/package-lock.json ./
 COPY integrated/frontend/ /overlay/
 COPY packaging/integrated/prepare_frontend.py /prepare_frontend.py
-RUN python3 /prepare_frontend.py /build /overlay && npm run build
+RUN python3 /prepare_frontend.py /build /overlay && npm run build && npm run lint
 
 # This digest and the source checksums are recorded in packaging/upstream.lock.json.
 FROM public.ecr.aws/sliamb/paopaodns@sha256:df0f5689934b3ebb757b7bce0590cd27b97ba23173908eb7205587859012e5c4 AS upstream

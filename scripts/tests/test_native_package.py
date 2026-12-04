@@ -5,6 +5,7 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path, PurePosixPath
+import runpy
 import shutil
 import socket
 import stat
@@ -179,6 +180,137 @@ def test_atomic_refuses_symbolic_links(tmp_path):
     assert path.is_symlink() and target.read_text() == 'original'
 
 
+def test_switch_is_atomic_and_fsyncs_parent(tmp_path, monkeypatch):
+    current = tmp_path / 'current'
+    current.write_text('original')
+    stale = tmp_path / 'current.new'
+    stale.write_text('legacy temporary')
+    observed = []
+    replace = os.replace
+
+    def symlink(link, target, *, target_is_directory):
+        assert target_is_directory
+        with link.open('x') as output:
+            output.write(str(target))
+
+    def publish(source, target):
+        assert target == current and source.parent == current.parent
+        observed.append(source)
+        if len(observed) == 1:
+            raise OSError('interrupted replace')
+        replace(source, target)
+
+    synchronized = []
+    monkeypatch.setattr(Path, 'symlink_to', symlink)
+    monkeypatch.setattr(os, 'replace', publish)
+    monkeypatch.setattr(install, 'fsync_dir', synchronized.append)
+    with pytest.raises(OSError, match='interrupted'):
+        install.switch(current, 'next')
+    assert current.read_text() == 'original' and not observed[0].exists()
+    install.switch(current, 'next')
+    assert current.read_text() == 'next' and observed[0] != observed[1]
+    assert synchronized == [tmp_path] and stale.exists()
+
+
+def test_install_lock_cleans_only_stale_symlinks_after_flock(tmp_path, monkeypatch):
+    stale = [tmp_path / 'current.new', tmp_path / '.current.new-leftover']
+    foreign = tmp_path / '.current.new-regular'
+    for path in [*stale, foreign]:
+        path.touch()
+    locked = False
+    is_symlink = Path.is_symlink
+
+    def flock(_lock, _flags):
+        nonlocal locked
+        assert all(path.is_file() for path in stale)
+        locked = True
+
+    def marked_link(path):
+        if path in stale:
+            assert locked
+            return True
+        return is_symlink(path)
+
+    monkeypatch.setitem(sys.modules, 'fcntl', SimpleNamespace(flock=flock, LOCK_EX=1, LOCK_NB=2))
+    monkeypatch.setattr(Path, 'is_symlink', marked_link)
+    with install.install_lock({'home': tmp_path}):
+        assert all(not path.exists() for path in stale)
+        assert foreign.is_file()
+
+
+def test_disk_preflight_groups_requirements_by_device(tmp_path, monkeypatch):
+    home, storage, temp = (tmp_path / name for name in ('home', 'storage', 'temp'))
+    for folder in (home, storage, temp):
+        folder.mkdir()
+    stat_path = Path.stat
+    devices = {home: 1, storage: 1, temp: 2}
+
+    def stat_device(path, **kwargs):
+        info = stat_path(path, **kwargs)
+        return SimpleNamespace(st_dev=devices[path], st_mode=info.st_mode) if path in devices else info
+
+    usage = {home: install.DISK_HEADROOM + 25, temp: install.DISK_HEADROOM + 8}
+    monkeypatch.setattr(Path, 'stat', stat_device)
+    monkeypatch.setattr(shutil, 'disk_usage', lambda path: SimpleNamespace(free=usage[path]))
+    amounts = ((home / 'new-release', 10), (storage / 'new-import', 16), (temp, 8))
+    with pytest.raises(ValueError, match='Not enough disk space.*home'):
+        install.check_disk_space(*amounts)
+    usage[home] += 1
+    install.check_disk_space(*amounts)
+    usage[temp] -= 1
+    with pytest.raises(ValueError, match='Not enough disk space.*temp'):
+        install.check_disk_space(*amounts)
+
+
+@pytest.mark.parametrize('source_epoch', [None, '1790000000'])
+def test_native_archives_are_byte_reproducible(tmp_path, monkeypatch, source_epoch):
+    build = runpy.run_path(str(ROOT / 'scripts/build-native-package.py'))
+    if source_epoch is None:
+        monkeypatch.delenv('SOURCE_DATE_EPOCH', raising=False)
+    else:
+        monkeypatch.setenv('SOURCE_DATE_EPOCH', source_epoch)
+    archives = []
+    for number, names in enumerate([('b', 'a'), ('a', 'b')], start=1):
+        root = tmp_path / str(number) / 'lovestdns-1.2.3'
+        root.mkdir(parents=True)
+        for name in names:
+            (root / name).mkdir()
+            entry = root / name / 'payload'
+            entry.write_bytes(name.encode())
+            os.utime(entry, (1000 * number, 1000 * number))
+        output = tmp_path / f'package-{number}.tar.gz'
+        build['write_archive'](root, output)
+        archives.append(output.read_bytes())
+        with tarfile.open(output) as tar:
+            archive_names = tar.getnames()
+            assert archive_names == sorted(archive_names)
+            assert all((member.uid, member.gid, member.uname, member.gname, member.mtime)
+                       == (0, 0, 'root', 'root', int(source_epoch or 0)) for member in tar)
+    assert archives[0] == archives[1] and archives[0][4:8] == b'\0' * 4
+
+
+@pytest.mark.parametrize('with_hash', [False, True])
+def test_native_wheel_download_explicitly_requires_lock_hashes(tmp_path, with_hash):
+    build = runpy.run_path(str(ROOT / 'scripts/build-native-package.py'))
+    fetch = build['download_wheels']
+    commands = []
+    fetch.__globals__['run'] = commands.append
+    lock = tmp_path / 'requirements.lock.txt'
+    hashes = ' \\\n --hash=sha256:' + hashlib.sha256(b'fixture wheel').hexdigest() if with_hash else ''
+    lock.write_text('fixture==1.2.3' + hashes + '\n', encoding='utf-8')
+    fetch(lock, tmp_path / 'wheels')
+    assert [args[args.index('--python-version') + 1] for args in commands] == ['311', '313']
+    assert all(('--require-hashes' in args) == with_hash for args in commands)
+
+
+def test_runtime_requirements_agree():
+    native = ROOT / 'packaging/native/requirements.lock.txt'
+    integrated = ROOT / 'packaging/integrated/requirements.txt'
+    pins = [line.partition('==')[0].lower() + '==' + line.partition('==')[2].split()[0]
+            for line in native.read_text().splitlines() if '==' in line and not line.lstrip().startswith('#')]
+    assert set(pins) == set(integrated.read_text().lower().splitlines())
+
+
 def test_preflight_enables_reuse_only_for_tcp(monkeypatch):
     probes = []
 
@@ -282,7 +414,7 @@ def resolve_selected_release(monkeypatch, current, selected):
     resolve = Path.resolve
 
     def resolve_link(path, *args, **kwargs):
-        if path == current and selected:
+        if path == current and selected and path.exists():
             path = selected[-1]
         return resolve(path, *args, **kwargs)
 
@@ -641,11 +773,13 @@ def test_failed_install_cleans_unselected_release_and_keeps_old(tmp_path, monkey
     assert receipt.read_bytes() == original_receipt
     assert (old / 'payload').read_text() == 'active data'
     assert p['unit'].read_text() == 'old service unit'
+    assert not list((p['storage'] / 'backups').glob('*'))
+    assert not (p['home'] / 'transaction.json').exists()
     if failure == 'readiness':
         assert selected == [old, old.with_name('test.1'), old]
     else:
         assert selected == [old]
-        assert all(argv[0] != 'systemctl' for argv in commands)
+        assert not any(argv[:2] in (['systemctl', 'start'], ['systemctl', 'stop']) for argv in commands)
 
 
 @pytest.mark.parametrize('failure', ['readiness', 'updater'])
@@ -668,14 +802,14 @@ def test_failed_first_install_can_retry_same_version(tmp_path, monkeypatch, fail
     def command(argv, **_):
         nonlocal active
         calls.append(argv)
-        if argv == ['systemctl', 'enable', '--now', unit.name]:
+        if argv == ['systemctl', 'start', unit.name]:
             active = True
-        elif argv == ['systemctl', 'disable', '--now', unit.name]:
+        elif argv == ['systemctl', 'stop', unit.name]:
             active = False
 
     def switch(current, release):
         selected.append(release)
-        shutil.copytree(release, current, dirs_exist_ok=True)
+        current.touch(exist_ok=True)
 
     def probe(_):
         if failure == 'readiness' and len(selected) == 1:
@@ -697,15 +831,19 @@ def test_failed_first_install_can_retry_same_version(tmp_path, monkeypatch, fail
     with pytest.raises(RuntimeError, match=failure):
         install.install(args, package_dir)
     assert not active and not paths['ctl'].exists()
-    assert (paths['home'] / 'current/manifest.json').is_file()
-    assert selected[0].is_dir() and (paths['home'] / 'receipts/test.1.json').is_file()
+    assert not (paths['home'] / 'current').exists()
+    assert not selected[0].exists() and not (paths['home'] / 'receipts/test.1.json').exists()
+    assert not paths['config'].exists() and not paths['unit'].exists()
+    assert not (paths['storage'] / 'data').exists() and not (paths['storage'] / 'state').exists()
+    assert not (paths['home'] / 'transaction.json').exists()
     if failure == 'updater':
-        assert ['systemctl', 'disable', '--now', 'lovestdns-test-update.path'] in calls
+        assert ['systemctl', 'stop', '--no-block', 'lovestdns-test-update.path'] in calls
+        assert not unit.with_name('lovestdns-test-update.path').exists()
 
-    (source / 'rules').write_text('changed import source')
+    assert (source / 'rules').read_text() == 'original imported rules'
     install.install(args, package_dir)
     assert active and paths['ctl'].is_file()
-    assert selected[0].name == 'test.1' and selected[1].name.startswith('test.1-retry-')
+    assert selected[0].name == selected[1].name == 'test.1'
     assert (paths['storage'] / 'data/rules').read_text() == 'original imported rules'
     assert not (paths['home'] / 'rollback.json').exists()
     with pytest.raises(ValueError, match='version is already active'):
@@ -719,6 +857,8 @@ def test_native_unit_keeps_host_resolver_and_uses_private_data_mount():
     assert 'PrivateTmp=true' in value
     assert 'BindPaths=/var/lib/lovestdns-validation/data:/data' in value
     assert 'ProtectSystem=strict' in value
+    assert all(setting in value for setting in install.SERVICE_HARDENING.splitlines())
+    assert 'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET' in value
     assert '/etc/resolv.conf' not in value
     assert 'RootDirectory=' not in value and 'docker run' not in value
     with pytest.raises(ValueError):

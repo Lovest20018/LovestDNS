@@ -18,13 +18,15 @@ installer = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(installer)
 
 
-def bundle(tmp_path, extra=None, receipt_capable=False):
+def bundle(tmp_path, extra=None, receipt_capable=False, extracted_capable=False):
     path = tmp_path / 'native.tar.gz'
     content = b'raise SystemExit("test installer must not execute")\n'
     manifest = {'product': 'LovestDNS', 'deployment': 'native', 'architecture': 'amd64', 'version': 'test.1',
                 'files': {'install.py': hashlib.sha256(content).hexdigest()}}
     if receipt_capable:
         manifest['installation_receipt_v1'] = True
+    if extracted_capable:
+        manifest['extracted_install_v1'] = True
     with tarfile.open(path, 'w:gz') as archive:
         for name, data in [('lovestdns-test.1/install.py', content),
                            ('lovestdns-test.1/manifest.json', json.dumps(manifest).encode())]:
@@ -46,9 +48,9 @@ def test_download_only_checks_real_archive_without_executing_installer(tmp_path)
     assert (destination / (installer.ASSET + '.sha256')).read_text() == digest + '  ' + installer.ASSET + '\n'
 
 
-@pytest.mark.parametrize('receipt_capable', [False, True])
-def test_verified_archive_reaches_only_supported_installer_receipt_path(tmp_path, monkeypatch, receipt_capable):
-    package, digest = bundle(tmp_path, receipt_capable=receipt_capable)
+@pytest.mark.parametrize('receipt_capable,extracted_capable', [(False, False), (True, False), (True, True)])
+def test_verified_archive_reaches_only_supported_installer_receipt_path(tmp_path, monkeypatch, receipt_capable, extracted_capable):
+    package, digest = bundle(tmp_path, receipt_capable=receipt_capable, extracted_capable=extracted_capable)
     monkeypatch.setattr(installer, 'os', SimpleNamespace(geteuid=lambda: 0))
     monkeypatch.setattr(installer.sys, 'argv', ['install.py', '--package', str(package), '--sha256', digest,
                                              '--instance', 'validation'])
@@ -56,8 +58,10 @@ def test_verified_archive_reaches_only_supported_installer_receipt_path(tmp_path
     monkeypatch.setattr(installer.subprocess, 'run', lambda command, **kwargs: calls.append(command))
     installer.main()
     assert len(calls) == 1
-    assert calls[0][2:5] == ['--instance', 'validation', 'upgrade' if receipt_capable else 'install']
-    if receipt_capable:
+    assert calls[0][2:5] == ['--instance', 'validation', 'upgrade' if receipt_capable and not extracted_capable else 'install']
+    if extracted_capable:
+        assert calls[0][5:] == ['--sha256', digest]
+    elif receipt_capable:
         assert calls[0][5:] == [str(package.resolve()), '--sha256', digest]
     else:
         assert len(calls[0]) == 5

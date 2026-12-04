@@ -22,10 +22,23 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import zipfile
 
 MAX_ARCHIVE = 256 * 1024 * 1024
 MAX_EXTRACTED = 768 * 1024 * 1024
+DISK_HEADROOM = 256 * 1024 * 1024
 BACKUP_NAME = re.compile(r'\d{8}-\d{6}(?:-[a-f0-9]{4})?')
+DATA_NAMES = ('data', 'state')
+SERVICE_HARDENING = '''ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+LockPersonality=true
+RestrictRealtime=true
+SystemCallArchitectures=native'''
 
 DNS_KEYS = {'TZ', 'CNAUTO', 'CNFALL', 'CN_TRACKER', 'USE_HOSTS', 'IPV6', 'SOCKS5', 'SERVER_IP',
             'CUSTOM_FORWARD', 'CUSTOM_FORWARD_TTL', 'AUTO_FORWARD', 'AUTO_FORWARD_CHECK', 'USE_MARK_DATA',
@@ -81,6 +94,15 @@ def write_env(path, values):
     atomic(path, '\n'.join(lines) + '\n', 0o600)
 
 
+def fsync_dir(path):
+    if os.name == 'posix':
+        descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
+
 def atomic(path, text, mode=0o600):
     path = Path(path)
     if path.is_symlink():
@@ -88,20 +110,78 @@ def atomic(path, text, mode=0o600):
     descriptor, name = tempfile.mkstemp(prefix=f'.{path.name}-', dir=path.parent)
     temporary = Path(name)
     try:
-        with os.fdopen(descriptor, 'w') as output:
+        with os.fdopen(descriptor, 'w', encoding='utf-8', newline='') as output:
             output.write(text)
             output.flush()
             temporary.chmod(mode)
             os.fsync(output.fileno())
         os.replace(temporary, path)
-        if os.name == 'posix':
-            directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
+        fsync_dir(path.parent)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def durable_mkdir(path, mode=0o700):
+    if not path.is_dir():
+        durable_mkdir(path.parent)
+        path.mkdir(mode=mode, exist_ok=True)
+        fsync_dir(path.parent)
+
+
+def durable_unlink(path):
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        return
+    fsync_dir(path.parent)
+
+
+def durable_rename(source, target):
+    source.rename(target)
+    fsync_dir(target.parent)
+    if source.parent != target.parent:
+        fsync_dir(source.parent)
+
+
+def fsync_tree(root):
+    if os.name != 'posix':
+        return
+    for directory, _, names in os.walk(root, topdown=False):
+        directory = Path(directory)
+        for name in names:
+            path = directory / name
+            if stat.S_ISREG(path.lstat().st_mode):
+                with path.open('rb') as source:
+                    os.fsync(source.fileno())
+        fsync_dir(directory)
+
+
+def tree_size(path):
+    size = 0
+    for child in path.rglob('*'):
+        try:
+            info = child.lstat()
+        except FileNotFoundError:
+            continue  # The running service can rotate files during preflight.
+        if stat.S_ISREG(info.st_mode):
+            size += info.st_size
+    return size
+
+
+def check_disk_space(*requirements):
+    """Sum simultaneous allocations and reserve headroom once per filesystem."""
+    filesystems = {}
+    for path, size in requirements:
+        path = Path(path).resolve()
+        while not path.exists():
+            path = path.parent
+        device = path.stat().st_dev
+        existing_path, total = filesystems.get(device, (path, DISK_HEADROOM))
+        filesystems[device] = (existing_path, total + size)
+    for path, required in filesystems.values():
+        free = shutil.disk_usage(path).free
+        if free < required:
+            raise ValueError(f'Not enough disk space on {path}: need {required} bytes, {free} available')
 
 
 def validate_config(config):
@@ -170,6 +250,7 @@ def unpack_upgrade(package, digest, directory):
                     raise ValueError('Extracted package exceeds its size limit')
             if len(roots) != 1 or not re.fullmatch(r'lovestdns-[A-Za-z0-9_.-]+', next(iter(roots))):
                 raise ValueError('Expected one native package directory')
+            check_disk_space((directory, size))
             if callable(getattr(tarfile, 'data_filter', None)):
                 archive.extractall(directory, members=members, filter='data')
             else:
@@ -221,7 +302,7 @@ BindPaths={p['storage']}/data:/data
 PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
-ProtectHome=read-only
+{SERVICE_HARDENING}
 ReadWritePaths=/data {p['storage']} {p['run']}
 InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock
 NoNewPrivileges=true
@@ -298,15 +379,18 @@ def healthy(p, timeout=240):
 
 
 def switch(link, target):
-    temporary = link.with_name(link.name + '.new')
-    if temporary.exists() or temporary.is_symlink():
-        raise ValueError('A pending release link already exists')
-    temporary.symlink_to(target, target_is_directory=True)
+    while True:
+        temporary = link.with_name(f'.{link.name}.new-{secrets.token_hex(8)}')
+        try:
+            temporary.symlink_to(target, target_is_directory=True)
+        except FileExistsError:
+            continue
+        break
     try:
         os.replace(temporary, link)
-    except BaseException:
+        fsync_dir(link.parent)
+    finally:
         temporary.unlink(missing_ok=True)
-        raise
 
 
 def preflight_ports(config):
@@ -344,12 +428,22 @@ def dependencies():
                 env={**os.environ, 'DEBIAN_FRONTEND': 'noninteractive'})
 
 
+class InstallBusy(RuntimeError):
+    pass
+
+
 @contextmanager
 def install_lock(p):
     import fcntl
-    p['home'].mkdir(parents=True, exist_ok=True, mode=0o755)
+    durable_mkdir(p['home'], 0o755)
     with (p['home'] / '.install.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise InstallBusy('Another native installer is active') from exc
+        for candidate in [p['home'] / 'current.new', *p['home'].glob('.current.new-*')]:
+            if candidate.is_symlink():
+                durable_unlink(candidate)
         yield
 
 
@@ -400,6 +494,10 @@ def prune(p, *, keep_backups=2, keep_releases=2, dry_run=False):
         if type(keep) is not int or keep < 0:
             raise ValueError('Retention counts must be non-negative integers')
     with install_lock(p):
+        if dry_run and (p['home'] / 'transaction.json').exists():
+            raise ValueError('Native transaction recovery is pending')
+        if not dry_run:
+            recover_transaction(p)
         return _prune_unlocked(p, keep_backups=keep_backups, keep_releases=keep_releases, dry_run=dry_run)
 
 
@@ -471,7 +569,7 @@ def installation_receipt(p, release, archive_sha256=None):
     if archive_sha256 is not None and not re.fullmatch(r'[a-f0-9]{64}', archive_sha256):
         raise ValueError('Invalid installation archive digest')
     receipts = p['home'] / 'receipts'
-    receipts.mkdir(exist_ok=True, mode=0o700)
+    durable_mkdir(receipts)
     receipt = {'format_version': 1, 'service_name': p['name'], 'release_path': str(release.resolve()),
                'version': info['version'], 'manifest_sha256': hashlib.sha256(manifest).hexdigest(),
                'archive_sha256': archive_sha256, 'installed_at': time.time()}
@@ -479,19 +577,70 @@ def installation_receipt(p, release, archive_sha256=None):
     return receipt
 
 
+def update_units(p):
+    return tuple(p['unit'].with_name(p['name'] + '-update.' + suffix) for suffix in ('path', 'service'))
+
+
+def unit_wants(unit):
+    return unit.parent / 'multi-user.target.wants' / unit.name
+
+
+def set_unit_enabled(unit, enabled):
+    verb = 'enable' if enabled else 'disable'
+    command(['systemctl', verb, '--no-reload', unit.name])
+    if unit_wants(unit).parent.is_dir():
+        fsync_dir(unit_wants(unit).parent)
+    fsync_dir(unit.parent)
+
+
+def configure_recovery(p):
+    # Run independently of current and BindPaths so a partially swapped data
+    # directory or EnvironmentFile cannot prevent recovery from starting.
+    unit = p['unit'].with_name(p['name'] + '-recovery.service')
+    script = p['home'] / 'recover.py'
+    atomic(script, Path(__file__).read_text(encoding='utf-8'))
+    atomic(unit, f"""[Unit]
+Description=Recover interrupted LovestDNS installation ({p['name']})
+Before={p['unit'].name}
+RequiresMountsFor={p['home']} {p['storage']}
+ConditionPathExists={p['home']}/transaction.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 {script} --instance {shlex.quote(instance_key(p))} recover --boot
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target
+""", 0o644)
+    dropin = p['unit'].with_name(p['unit'].name + '.d')
+    durable_mkdir(dropin, 0o755)
+    atomic(dropin / '10-recovery.conf', f'[Unit]\nRequires={unit.name}\nAfter={unit.name}\n', 0o644)
+    # The independent boot link also covers the first install before the
+    # main service is enabled. Flush it before changing live files.
+    set_unit_enabled(unit, True)
+    command(['systemctl', 'daemon-reload'])
+
+
+def instance_key(p):
+    return p['name'].removeprefix('lovestdns').removeprefix('-')
+
+
 def configure_online_updater(p, release):
     """The privileged installer owns the fixed worker units and protocol path."""
     root = p['storage'] / 'updates'
-    path_unit = p['unit'].with_name(p['name'] + '-update.path')
-    worker_unit = p['unit'].with_name(p['name'] + '-update.service')
+    path_unit, worker_unit = update_units(p)
     if not (release / 'app/native/update_worker.py').is_file():
         # A rollback to a release predating browser updates must not leave a
         # watcher invoking code that is no longer part of the active package.
-        command(['systemctl', 'disable', '--now', path_unit.name], check=False, capture=True)
-        (root / 'protocol.json').unlink(missing_ok=True)
+        command(['systemctl', 'stop', '--no-block', path_unit.name], check=False, capture=True)
+        for unit in (path_unit, worker_unit):
+            if unit.exists():
+                set_unit_enabled(unit, False)
+        durable_unlink(root / 'protocol.json')
         return
-    root.mkdir(exist_ok=True, mode=0o700)
-    instance = p['name'].removeprefix('lovestdns').removeprefix('-')
+    durable_mkdir(root)
+    instance = instance_key(p)
     invocation = f'{release}/venv/bin/python -m native.update_worker --instance {shlex.quote(instance)}'
     atomic(worker_unit, f"""[Unit]
 Description=LovestDNS verified software update ({p['name']})
@@ -503,22 +652,27 @@ StartLimitIntervalSec=0
 Type=oneshot
 Environment=PYTHONPATH={release}/app
 Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+Environment=PIP_NO_CACHE_DIR=1
+ExecStartPre=/usr/bin/systemctl start {p['name']}-recovery.service
 ExecStart={invocation}
 ExecStopPost={invocation} --recover
 TimeoutStartSec=1200
 TimeoutStopSec=300
-KillMode=mixed
+KillMode=control-group
 UMask=0077
 PrivateTmp=true
 PrivateDevices=true
-ProtectHome=read-only
-ProtectSystem=strict
-ReadWritePaths={p['home']} {p['storage']} {p['config'].parent} /etc/systemd/system /usr/local/sbin
+{SERVICE_HARDENING}
+# The verified host installer can provision Debian packages through apt/dpkg.
 NoNewPrivileges=true
 RestrictSUIDSGID=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 MemoryMax=768M
 CPUQuota=100%
+
+[Install]
+WantedBy=multi-user.target
 """, 0o644)
     atomic(path_unit, f"""[Unit]
 Description=LovestDNS software update requests ({p['name']})
@@ -531,35 +685,208 @@ Unit={worker_unit.name}
 WantedBy=multi-user.target
 """, 0o644)
     atomic(root / 'protocol.json', json.dumps({'schema_version': 1, 'service_name': worker_unit.name}))
+    # The .path handles queued requests. The worker also checks for an
+    # interrupted job when started at boot, even with no request file.
+    set_unit_enabled(worker_unit, True)
+    set_unit_enabled(path_unit, True)
     command(['systemctl', 'daemon-reload'])
-    command(['systemctl', 'enable', '--now', path_unit.name])
+    command(['systemctl', 'start', path_unit.name])
     command(['systemctl', 'is-active', '--quiet', path_unit.name])
+
+
+def service_files(p, *, include_control):
+    path_unit, worker_unit = update_units(p)
+    files = {'config': (p['config'], 0o600), 'unit': (p['unit'], 0o644),
+             'update_path': (path_unit, 0o644), 'update_unit': (worker_unit, 0o644),
+             'update_protocol': (p['storage'] / 'updates/protocol.json', 0o600)}
+    if include_control:
+        files['ctl'] = (p['ctl'], 0o755)
+    return files
+
+
+def save_transaction(p, transaction, state):
+    transaction['state'] = state
+    atomic(p['home'] / 'transaction.json', json.dumps(transaction, sort_keys=True) + '\n')
+
+
+def begin_transaction(p, action, release, previous, was_active, *, backup=None):
+    storage = p['storage']
+    for name in DATA_NAMES:
+        live = storage / name
+        if live.is_symlink() or (live.exists() and (not live.is_dir() or live.stat().st_dev != storage.stat().st_dev)):
+            raise ValueError(f'{live} must be a directory on the instance storage filesystem')
+    backups = storage / 'backups'
+    if backups.exists() and (backups.is_symlink() or backups.stat().st_dev != storage.stat().st_dev):
+        raise ValueError('Backups must be on the instance storage filesystem')
+    suffix = secrets.token_hex(8)
+    staging = storage / (('.rollback-' if action == 'restore' else '.install-') + suffix)
+    if action == 'upgrade':
+        stamp = time.strftime('%Y%m%d-%H%M%S')
+        for _ in range(16):
+            displaced = backups / f'{stamp}-{secrets.token_hex(2)}'
+            if not (displaced.exists() or displaced.is_symlink()):
+                break
+        else:
+            raise FileExistsError('Could not reserve a unique rollback backup directory')
+        backup = displaced
+    else:
+        displaced = backups / (('pre-rollback-' if action == 'restore' else 'pre-install-') + suffix)
+    files = service_files(p, include_control=action != 'restore')
+    transaction = {'schema_version': 1, 'action': action, 'target_release': str(release),
+                   'previous_release': str(previous) if previous else None,
+                   'backup': str(backup) if backup else None, 'displaced': str(displaced), 'stage': str(staging),
+                   'was_active': was_active, 'originals': {name: (storage / name).is_dir() for name in DATA_NAMES},
+                   'settings': {key: path.read_text(encoding='utf-8') if path.exists() else None
+                                for key, (path, _) in files.items()},
+                   'enabled_units': [unit.name for unit in (p['unit'], *update_units(p)) if unit_wants(unit).is_symlink()],
+                   'swaps': {}}
+    save_transaction(p, transaction, 'preparing')
+    return transaction
+
+
+def stage_data(transaction, source, import_data=None):
+    stage = Path(transaction['stage'])
+    for name in DATA_NAMES:
+        origin = import_data if name == 'data' and import_data is not None else source / name
+        if origin.is_dir():
+            shutil.copytree(origin, stage / name, symlinks=True)
+        else:
+            (stage / name).mkdir(mode=0o700)
+    fsync_tree(stage)
+
+
+def publish_data(p, transaction):
+    storage = p['storage']
+    stage, displaced = Path(transaction['stage']), Path(transaction['displaced'])
+    save_transaction(p, transaction, 'mutating')
+    for name in DATA_NAMES:
+        live = storage / name
+        if transaction['originals'][name]:
+            fsync_tree(live)
+            transaction['swaps'][name] = 'displacing'
+            save_transaction(p, transaction, 'mutating')
+            durable_rename(live, displaced / name)
+        transaction['swaps'][name] = 'replacing'
+        save_transaction(p, transaction, 'mutating')
+        durable_rename(stage / name, live)
+        transaction['swaps'][name] = 'replaced'
+        save_transaction(p, transaction, 'mutating')
+
+
+def complete_transaction(p, transaction):
+    displaced = Path(transaction['displaced'])
+    if transaction['state'] == 'committed':
+        pointer = p['home'] / 'rollback.json'
+        if transaction['action'] == 'install':
+            durable_unlink(pointer)
+        else:
+            atomic(pointer, json.dumps({'backup': str(displaced)}) + '\n')
+    directories = [Path(transaction['stage'])]
+    if transaction['state'] != 'committed' or transaction['action'] == 'install':
+        directories.append(displaced)
+    if transaction['state'] != 'committed' and transaction['action'] != 'restore':
+        release = Path(transaction['target_release'])
+        directories.append(release)
+        durable_unlink(p['home'] / 'receipts' / (release.name + '.json'))
+    for directory in directories:
+        if directory.is_dir():
+            shutil.rmtree(directory)
+            fsync_dir(directory.parent)
+    durable_unlink(p['home'] / 'transaction.json')
+
+
+def restore_settings(p, transaction, *, boot):
+    path_unit, _ = update_units(p)
+    path_enabled = path_unit.name in transaction['enabled_units']
+    if not boot and not path_enabled and path_unit.is_file():
+        # The path unit orders before its worker. ExecStopPost may be
+        # recovering this transaction while the worker is stopping.
+        command(['systemctl', 'stop', '--no-block', path_unit.name])
+    units = (p['unit'], *update_units(p))
+    for unit in units:
+        if unit.name not in transaction['enabled_units'] and unit_wants(unit).is_symlink():
+            set_unit_enabled(unit, False)
+    for key, (path, mode) in service_files(p, include_control=transaction['action'] != 'restore').items():
+        previous = transaction['settings'][key]
+        if previous is None:
+            durable_unlink(path)
+        else:
+            atomic(path, previous, mode)
+    for unit in units:
+        if unit.name in transaction['enabled_units'] and not unit_wants(unit).is_symlink():
+            set_unit_enabled(unit, True)
+    command(['systemctl', 'daemon-reload'])
+    if not boot and path_enabled:
+        command(['systemctl', 'start', '--no-block', path_unit.name])
+
+
+def recover_transaction(p, *, boot=False):
+    """Replay the committed pointer or undo an interrupted change under install_lock."""
+    journal = p['home'] / 'transaction.json'
+    if journal.is_symlink():
+        raise ValueError('Invalid native transaction journal path')
+    if not journal.exists():
+        return False
+    transaction = json.loads(journal.read_text(encoding='utf-8'))
+    state = transaction['state']
+    if (transaction.get('schema_version') != 1 or transaction['action'] not in {'install', 'upgrade', 'restore'}
+            or state not in {'preparing', 'stopping', 'mutating', 'reverted', 'committed'}):
+        raise ValueError('Invalid native transaction journal')
+    if state == 'mutating':
+        if not boot and p['unit'].is_file():
+            stop(p)
+        storage = p['storage']
+        stage, displaced = Path(transaction['stage']), Path(transaction['displaced'])
+        # Directory presence is authoritative if power was lost between a
+        # rename and its checkpoint. Each reverse rename can also be replayed.
+        for name in reversed(DATA_NAMES):
+            live, old, staged = storage / name, displaced / name, stage / name
+            if transaction['originals'][name] and old.is_dir():
+                if live.is_dir():
+                    durable_rename(live, staged)
+                durable_rename(old, live)
+            elif not transaction['originals'][name] and live.is_dir() and not staged.exists():
+                durable_rename(live, staged)
+        current = p['home'] / 'current'
+        if previous := transaction['previous_release']:
+            if current.resolve() != Path(previous):
+                switch(current, Path(previous))
+        else:
+            durable_unlink(current)
+        restore_settings(p, transaction, boot=boot)
+        save_transaction(p, transaction, 'reverted')
+    if not boot and state in {'stopping', 'mutating', 'reverted'} and transaction['was_active']:
+        command(['systemctl', 'reset-failed', p['name'] + '.service'], check=False, capture=True)
+        command(['systemctl', 'start', p['name'] + '.service'])
+        healthy(p)
+    complete_transaction(p, transaction)
+    return True
+
+
+def recover_after_failure(p):
+    try:
+        recover_transaction(p)
+    except Exception as error:
+        print(f'Native recovery remains pending: {error}', file=sys.stderr)
 
 
 def install(args, package):
     manifest = verify_package(package)
     p = paths(args.instance)
-    dependencies()
     with install_lock(p):
+        recover_transaction(p)
         current = p['home'] / 'current'
         previous = current.resolve() if current.exists() else None
         was_active = is_active(p)
-        # The control wrapper is installed after readiness checks succeed. A
-        # failed first install can leave an inactive release linked at current.
         incomplete_install = (previous is not None and not was_active and not p['ctl'].is_file()
                               and not (p['home'] / 'rollback.json').exists())
         old = None if incomplete_install else previous
         release = p['home'] / 'releases' / manifest['version']
-        if release.exists() or release.is_symlink():
-            if old and json.loads((old / 'manifest.json').read_text())['version'] == manifest['version']:
-                raise ValueError('This version is already active; use the installed control command')
-            # Retrying after a failed upgrade or explicit rollback must not
-            # overwrite an earlier release or its venv.
-            release = release.with_name(release.name + '-retry-' + secrets.token_hex(4))
-        p['config'].parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        p['storage'].mkdir(parents=True, exist_ok=True, mode=0o700)
-        for child in ('data', 'state', 'backups'):
-            (p['storage'] / child).mkdir(exist_ok=True, mode=0o700)
+        if old and json.loads((old / 'manifest.json').read_text())['version'] == manifest['version']:
+            raise ValueError('This version is already active; use the installed control command')
+        while release.exists() or release.is_symlink():
+            release = release.with_name(manifest['version'] + '-retry-' + secrets.token_hex(8))
+
         values = {**DEFAULTS, 'WEB_UI_TOKEN': secrets.token_hex(32)}
         if p['config'].exists():
             values.update(read_env(p['config']))
@@ -568,14 +895,35 @@ def install(args, package):
         validate_config(values)
         if not was_active:
             preflight_ports(values)
-        backup = None
-        changed = False
-        prepared = False
-        # Reserve the path exclusively so cleanup owns even a partially copied release.
-        release.mkdir(parents=True)
+        data_source = p['storage'] / 'data'
+        import_data = None
+        if not old and args.import_data:
+            source = Path(args.import_data).resolve(strict=True)
+            populated = data_source.is_dir() and any(data_source.iterdir())
+            if not source.is_dir() or (populated and not incomplete_install):
+                raise ValueError('Import requires a directory and an empty target data directory')
+            if populated:
+                print('Retaining data from the previous installation attempt.', file=sys.stderr)
+            else:
+                import_data = source
+        wheel_bytes = 0
+        for wheel in (package / 'wheels').glob('*.whl'):
+            with zipfile.ZipFile(wheel) as archive:
+                wheel_bytes += sum(item.file_size for item in archive.infolist())
+        data_bytes = tree_size(import_data or data_source) + tree_size(p['storage'] / 'state')
+        check_disk_space((p['home'], tree_size(package) + wheel_bytes), (p['storage'], data_bytes),
+                         (tempfile.gettempdir(), wheel_bytes))
+
+        transaction = begin_transaction(p, 'upgrade' if old else 'install', release, previous, was_active)
         try:
+            configure_recovery(p)
+            dependencies()
+            durable_mkdir(p['config'].parent)
+            durable_mkdir(p['storage'])
+            durable_mkdir(release.parent, 0o755)
+            release.mkdir(mode=0o755)
             shutil.copytree(package, release, dirs_exist_ok=True)
-            # Build the new venv before stopping an existing DNS service.
+            # Build and verify the new runtime before stopping the active one.
             command([sys.executable, '-m', 'venv', str(release / 'venv')])
             command([str(release / 'venv/bin/python'), '-m', 'pip', 'install', '--no-index', '--find-links', str(release / 'wheels'),
                      '-r', str(release / 'requirements.lock.txt')])
@@ -584,145 +932,96 @@ def install(args, package):
             filter_binary = release / 'components/mosdns-filter'
             if filter_binary.is_file():
                 command([str(filter_binary), 'version'], capture=True)
+            fsync_tree(release)
+            fsync_dir(release.parent)
             installation_receipt(p, release, getattr(args, 'sha256', None))
-            prepared = True
+
+            save_transaction(p, transaction, 'stopping')
+            if previous or was_active:
+                stop(p)
+            check_disk_space((p['storage'], tree_size(import_data or data_source) + tree_size(p['storage'] / 'state')))
+            displaced, stage = Path(transaction['displaced']), Path(transaction['stage'])
+            durable_mkdir(displaced)
+            durable_mkdir(stage)
+            stage_data(transaction, p['storage'], import_data)
+            publish_data(p, transaction)
             if old:
-                size = sum(f.stat().st_size for name in ('data', 'state')
-                           for f in (p['storage'] / name).rglob('*') if f.is_file())
-                if shutil.disk_usage(p['storage']).free < size * 2 + 256 * 1024 * 1024:
-                    raise ValueError('Not enough space for a consistent rollback backup')
-                if was_active:
-                    stop(p)
-                stamp = time.strftime('%Y%m%d-%H%M%S')
-                for _ in range(16):
-                    candidate_backup = p['storage'] / 'backups' / f'{stamp}-{secrets.token_hex(2)}'
-                    try:
-                        candidate_backup.mkdir(mode=0o700)
-                    except FileExistsError:
-                        continue
-                    break
-                else:
-                    raise FileExistsError('Could not reserve a unique rollback backup directory')
-                for name in ('data', 'state'):
-                    shutil.copytree(p['storage'] / name, candidate_backup / name, symlinks=True)
-                shutil.copyfile(p['config'], candidate_backup / 'service.env')
-                shutil.copyfile(p['unit'], candidate_backup / 'service.unit')
-                atomic(candidate_backup / 'release.json', json.dumps({'release': str(old), 'was_active': was_active}))
-                backup = candidate_backup
-            elif args.import_data:
-                source = Path(args.import_data).resolve(strict=True)
-                populated = any((p['storage'] / 'data').iterdir())
-                if not source.is_dir() or (populated and not incomplete_install):
-                    raise ValueError('Import requires a directory and an empty target data directory')
-                if populated:
-                    print('Retaining data from the previous installation attempt.', file=sys.stderr)
-                else:
-                    shutil.copytree(source, p['storage'] / 'data', dirs_exist_ok=True, symlinks=True)
-            changed = True
+                record_backup(transaction)
             write_env(p['config'], values)
             atomic(p['unit'], service_unit(p, values), 0o644)
             switch(current, release)
             command(['systemctl', 'daemon-reload'])
             command(['systemctl', 'reset-failed', p['name'] + '.service'], check=False, capture=True)
-            command(['systemctl', 'enable', '--now', p['name'] + '.service'])
+            command(['systemctl', 'start', p['name'] + '.service'])
             result = healthy(p)
             configure_online_updater(p, release)
-            if backup:
-                atomic(p['home'] / 'rollback.json', json.dumps({'backup': str(backup)}))
             ctl = '#!/bin/sh\nexec /usr/bin/python3 ' + shlex.quote(str(p['home'] / 'current/install.py')) + ' --instance ' + shlex.quote(args.instance) + ' "$@"\n'
             atomic(p['ctl'], ctl, 0o755)
+            set_unit_enabled(p['unit'], True)
+            command(['systemctl', 'daemon-reload'])
+            save_transaction(p, transaction, 'committed')
+            complete_transaction(p, transaction)
         except BaseException:
-            try:
-                if prepared and old:
-                    if backup and changed:
-                        command(['systemctl', 'stop', p['name'] + '.service'], check=False, capture=True)
-                        restore(p, backup)
-                    if was_active:
-                        command(['systemctl', 'start', p['name'] + '.service'])
-                        healthy(p)
-                    print('Previous release and its data/configuration restored.', file=sys.stderr)
-                elif prepared:
-                    path_unit = p['unit'].with_name(p['name'] + '-update.path')
-                    if path_unit.exists():
-                        command(['systemctl', 'disable', '--now', path_unit.name], check=False, capture=True)
-                    command(['systemctl', 'disable', '--now', p['name'] + '.service'], check=False, capture=True)
-            finally:
-                try:
-                    if release.resolve() not in (previous, current.resolve()):
-                        shutil.rmtree(release)
-                        (p['home'] / 'receipts' / (release.name + '.json')).unlink(missing_ok=True)
-                except (OSError, RuntimeError) as exc:
-                    print(f'Could not clean failed release {release}: {exc}', file=sys.stderr)
+            recover_after_failure(p)
             raise
 
-        # The upgrade is committed. Finish cleanup before releasing the install lock.
         try:
             _prune_unlocked(p, keep_backups=2, keep_releases=2)
         except (OSError, ValueError) as exc:
             print(f'Could not prune old backups and releases: {exc}', file=sys.stderr)
     print(json.dumps({'installed': manifest['version'], 'service': p['name'], 'config_file': str(p['config']),
-                      'control': str(p['ctl']), 'rollback_backup': str(backup) if backup else None, **result}))
+                      'control': str(p['ctl']), 'rollback_backup': transaction['backup'], **result}))
+
+
+def record_backup(transaction):
+    directory = Path(transaction['displaced'])
+    for name in DATA_NAMES:
+        durable_mkdir(directory / name)
+    for name, key, mode in (('service.env', 'config', 0o600), ('service.unit', 'unit', 0o644)):
+        atomic(directory / name, transaction['settings'][key], mode)
+    atomic(directory / 'release.json', json.dumps({'release': transaction['previous_release'],
+                                                   'was_active': transaction['was_active']}))
 
 
 def restore(p, backup, *, manual=False):
-    info = json.loads((backup / 'release.json').read_text())
-    old = Path(info['release']).resolve(strict=True)
-    if old.parent != (p['home'] / 'releases').resolve():
-        raise ValueError('Rollback release is outside this instance')
+    # The caller holds install_lock, as for an upgrade.
+    old = _rollback_reference(backup / 'release.json', 'release', (p['home'] / 'releases').resolve())
     current = p['home'] / 'current'
     prior = current.resolve(strict=True)
-    configs = [('service.env', 'config', 0o600), ('service.unit', 'unit', 0o644)]
-    candidate = {key: (backup / name).read_text() for name, key, mode in configs}
-    original = {key: p[key].read_text() for _, key, _ in configs}
-    storage = p['storage']
-    names = ('data', 'state')
-    required = sum(path.stat().st_size for name in names for path in (backup / name).rglob('*')
-                   if not path.is_symlink() and path.is_file())
-    if shutil.disk_usage(storage).free < required:
-        raise ValueError('Not enough space to stage rollback')
-    with tempfile.TemporaryDirectory(prefix='.rollback-', dir=storage) as staging:
-        stage = Path(staging)
-        for name in names:
-            shutil.copytree(backup / name, stage / name, symlinks=True)
-        displaced = Path(tempfile.mkdtemp(prefix='pre-rollback-', dir=storage / 'backups'))
-        moved = []
-        was_active = manual and is_active(p)
-        starting = False
-        if was_active:
+    candidate_env = (backup / 'service.env').read_text(encoding='utf-8')
+    candidate_unit = (backup / 'service.unit').read_text(encoding='utf-8')
+    for name in DATA_NAMES:
+        if not (backup / name).is_dir() or (backup / name).is_symlink():
+            raise ValueError(f'Rollback backup lacks a valid {name} directory')
+    check_disk_space((p['home'], 0), (p['storage'], sum(tree_size(backup / name) for name in DATA_NAMES)),
+                     (tempfile.gettempdir(), 0))
+    transaction = begin_transaction(p, 'restore', old, prior, manual and is_active(p), backup=backup)
+    try:
+        configure_recovery(p)
+        durable_mkdir(Path(transaction['stage']))
+        durable_mkdir(Path(transaction['displaced']))
+        stage_data(transaction, backup)
+        save_transaction(p, transaction, 'stopping')
+        if manual:
             stop(p)
-        try:
-            for name in names:
-                (storage / name).rename(displaced / name)
-                moved.append(name)
-                (stage / name).rename(storage / name)
-            for _, key, mode in configs:
-                atomic(p[key], candidate[key], mode)
-            switch(current, old)
-            configure_online_updater(p, old)
-            command(['systemctl', 'daemon-reload'])
-            command(['systemctl', 'reset-failed', p['name'] + '.service'], check=False, capture=True)
-            if manual:
-                starting = True
-                command(['systemctl', 'start', p['name'] + '.service'])
-                return healthy(p)
-        except BaseException:
-            if starting:
-                stop(p)
-            for name in reversed(moved):
-                if (storage / name).exists():
-                    (storage / name).rename(stage / name)
-                (displaced / name).rename(storage / name)
-            if current.resolve() != prior:
-                switch(current, prior)
-            for _, key, mode in configs:
-                if p[key].read_text() != original[key]:
-                    atomic(p[key], original[key], mode)
-            configure_online_updater(p, prior)
-            command(['systemctl', 'daemon-reload'])
-            if was_active:
-                command(['systemctl', 'start', p['name'] + '.service'])
-                healthy(p)
-            raise
+        publish_data(p, transaction)
+        record_backup(transaction)
+        atomic(p['config'], candidate_env, 0o600)
+        atomic(p['unit'], candidate_unit, 0o644)
+        switch(current, old)
+        configure_online_updater(p, old)
+        command(['systemctl', 'daemon-reload'])
+        command(['systemctl', 'reset-failed', p['name'] + '.service'], check=False, capture=True)
+        result = None
+        if manual:
+            command(['systemctl', 'start', p['name'] + '.service'])
+            result = healthy(p)
+        save_transaction(p, transaction, 'committed')
+        complete_transaction(p, transaction)
+        return result
+    except BaseException:
+        recover_after_failure(p)
+        raise
 
 
 def _retention_count(value):
@@ -730,6 +1029,28 @@ def _retention_count(value):
     if not 0 <= count <= 100:
         raise argparse.ArgumentTypeError('expected an integer between 0 and 100')
     return count
+
+
+def recover(p, *, boot):
+    try:
+        with install_lock(p):
+            if boot and (p['home'] / 'transaction.json').exists() and is_active(p):
+                # A live worker can run the startup check with DNS already
+                # active. Its normal recovery path can stop and restart DNS.
+                return
+            pending = recover_transaction(p, boot=boot)
+    except InstallBusy:
+        if not boot:
+            raise
+        # A live installer started the main service for its readiness check.
+        return
+    if pending and boot:
+        # An interrupted first upgrade may restore a worker predating
+        # boot enablement. Its ExecStopPost can still reconcile the old job.
+        _, worker_unit = update_units(p)
+        status = p['storage'] / 'updates/status.json'
+        if status.is_file() and worker_unit.is_file():
+            command(['systemctl', 'start', '--no-block', worker_unit.name], check=False, capture=True)
 
 
 def main():
@@ -743,8 +1064,11 @@ def main():
         if name == 'upgrade':
             mode.add_argument('archive', type=Path)
             mode.add_argument('--sha256', required=True)
+        else:
+            mode.add_argument('--sha256', help=argparse.SUPPRESS)
     for name in ('status', 'health', 'start', 'stop', 'restart', 'logs', 'rollback', 'password'):
         commands.add_parser(name)
+    commands.add_parser('recover').add_argument('--boot', action='store_true', help=argparse.SUPPRESS)
     commands.add_parser('api').add_argument('mode', choices=['on', 'off', 'status'])
     cleanup = commands.add_parser('prune', help='Remove unreferenced backups and releases')
     cleanup.add_argument('--keep-backups', type=_retention_count, default=2, help='Unreferenced backups to keep (default: 2)')
@@ -755,6 +1079,8 @@ def main():
         parser.error('Run as root or through sudo')
     p = paths(args.instance)
     if args.action == 'install':
+        if args.sha256 is not None and not re.fullmatch(r'[a-f0-9]{64}', args.sha256):
+            raise ValueError('Invalid installation archive digest')
         install(args, Path(__file__).resolve().parent)
     elif args.action == 'upgrade':
         with tempfile.TemporaryDirectory(prefix='lovestdns-upgrade-') as directory:
@@ -763,11 +1089,12 @@ def main():
         print(json.dumps(healthy(p, timeout=10)))
     elif args.action == 'prune':
         print(json.dumps(prune(p, keep_backups=args.keep_backups, keep_releases=args.keep_releases, dry_run=args.dry_run)))
+    elif args.action == 'recover':
+        recover(p, boot=args.boot)
     elif args.action == 'rollback':
         with install_lock(p):
-            backup = Path(json.loads((p['home'] / 'rollback.json').read_text())['backup']).resolve(strict=True)
-            if backup.parent != (p['storage'] / 'backups').resolve():
-                raise ValueError('Invalid rollback path')
+            recover_transaction(p)
+            backup = _rollback_reference(p['home'] / 'rollback.json', 'backup', (p['storage'] / 'backups').resolve())
             print(json.dumps(restore(p, backup, manual=True)))
     elif args.action == 'logs':
         command(['journalctl', '-u', p['name'] + '.service', '-n', '80', '--no-pager'])

@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -43,7 +44,8 @@ def main():
         for entry in lock['components'].values():
             name = entry['url'].rsplit('/', 1)[1]
             shutil.copyfile(args.downloads / name, work / 'downloads' / name)
-        subprocess.run(['docker', 'build', '--platform=linux/amd64', '--target=bundle',
+        build_jobs = ['--build-arg', 'BUILD_JOBS'] if os.environ.get('BUILD_JOBS') else []
+        subprocess.run(['docker', 'build', '--platform=linux/amd64', '--target=bundle', *build_jobs,
                         '--build-arg', 'BUILDER_IMAGE=' + lock['builder']['image'],
                         '--build-arg', 'BUILD_PACKAGES=' + ' '.join(lock['builder']['packages']),
                         '--output', 'type=local,dest=' + str(output),

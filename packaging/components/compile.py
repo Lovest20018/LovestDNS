@@ -72,6 +72,7 @@ def closure(binary, folder):
 
 
 metadata = {}
+jobs = os.environ.get('BUILD_JOBS') or str(min(8, max(2, os.cpu_count() or 2)))
 for name, entry in LOCK['components'].items():
     source = extract(name)
     folder = OUT / name
@@ -80,11 +81,11 @@ for name, entry in LOCK['components'].items():
         # The root Makefile starts a separate recursive make for each target.
         # Build both binaries in one dependency graph so their shared Lua
         # library and generated headers are never written concurrently.
-        run(['make', '-C', 'src', '-j2', 'MALLOC=libc', 'BUILD_TLS=no', 'redis-server', 'redis-cli'], cwd=source)
+        run(['make', '-C', 'src', '-j' + jobs, 'MALLOC=libc', 'BUILD_TLS=no', 'redis-server', 'redis-cli'], cwd=source)
         binaries = {x: source / 'src' / x for x in entry['binaries']}
     elif name == 'unbound':
         run(['./configure', *entry['configure']], cwd=source)
-        run(['make', '-j2', 'unbound', 'unbound-checkconf'], cwd=source)
+        run(['make', '-j' + jobs, 'unbound', 'unbound-checkconf'], cwd=source)
         binaries = {x: source / x for x in entry['binaries']}
     else:
         binaries = {'dnscrypt-proxy': source / 'dnscrypt-proxy'}

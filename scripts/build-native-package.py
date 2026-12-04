@@ -1,8 +1,10 @@
 """Build an offline Debian amd64 package; Docker is a build tool only."""
 import argparse
+import gzip
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import runpy
@@ -51,6 +53,34 @@ def verify_frontend(directory, source):
             hashlib.sha256(files[name].read_bytes()).hexdigest() != digest for name, digest in artifacts.items()):
         raise ValueError('Frontend artifact checksum differs from its manifest')
     return manifest
+
+
+def download_wheels(lock, wheels):
+    arguments = ['--require-hashes'] if any('--hash=' in line.split('#', 1)[0]
+                                           for line in lock.read_text(encoding='utf-8').splitlines()) else []
+    # Debian 12 and 13 use CPython 3.11 and 3.13 respectively.
+    for py in ('311', '313'):
+        run([sys.executable, '-m', 'pip', 'download', '--only-binary=:all:', '--platform', 'manylinux2014_x86_64',
+             '--python-version', py, '--implementation', 'cp', '--abi', 'cp' + py,
+             *arguments, '-r', str(lock), '-d', str(wheels)])
+
+
+def write_archive(package, output):
+    epoch = int(os.environ.get('SOURCE_DATE_EPOCH', '0'))
+    if epoch < 0:
+        raise ValueError('SOURCE_DATE_EPOCH must be non-negative')
+
+    def metadata(member):
+        member.uid = member.gid = 0
+        member.uname = member.gname = 'root'
+        member.mtime = epoch
+        return member
+
+    with output.open('wb') as stream, gzip.GzipFile(filename='', fileobj=stream, mode='wb', mtime=0) as compressed:
+        with tarfile.open(fileobj=compressed, mode='w') as archive:
+            archive.add(package, arcname=package.name, filter=metadata, recursive=False)
+            for path in sorted(package.rglob('*'), key=lambda p: p.relative_to(package).as_posix()):
+                archive.add(path, arcname=path.relative_to(package.parent).as_posix(), filter=metadata, recursive=False)
 
 
 def main():
@@ -154,18 +184,13 @@ def main():
         (package / 'source-provenance.json').write_text(json.dumps(source_provenance, sort_keys=True, indent=2) + '\n')
         wheels = package / 'wheels'
         wheels.mkdir()
-        # Debian 12 and 13 use CPython 3.11 and 3.13 respectively. Fetch both
-        # wheel ABIs so installation needs no PyPI connection or compiler.
-        for py in ('311', '313'):
-            run([sys.executable, '-m', 'pip', 'download', '--only-binary=:all:', '--platform', 'manylinux2014_x86_64',
-                 '--python-version', py, '--implementation', 'cp', '--abi', 'cp' + py,
-                 '-r', str(package / 'requirements.lock.txt'), '-d', str(wheels)])
+        download_wheels(package / 'requirements.lock.txt', wheels)
         for script in core.glob('*.sh'):
             run(['bash', '-n', str(script)])
         files = {str(p.relative_to(package)): hashlib.sha256(p.read_bytes()).hexdigest()
                  for p in sorted(package.rglob('*')) if p.is_file()}
         manifest = {'format_version': 1, 'product': 'LovestDNS', 'deployment': 'native', 'version': version,
-                    'installation_receipt_v1': True,
+                    'installation_receipt_v1': True, 'extracted_install_v1': True,
                     'architecture': 'amd64', 'debian': ['12', '13'], 'upstream': lock,
                     'original_upstream_files': origin, 'components': components, 'files': files,
                     'runtime': 'systemd + Debian Python and isolated DNS component runtimes',
@@ -174,10 +199,10 @@ def main():
             manifest.update(candidate_only=True, release_approved=False, performance_acceptance=False)
         (package / 'manifest.json').write_text(json.dumps(manifest, sort_keys=True, indent=2) + '\n')
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        with tarfile.open(args.output, 'w:gz') as archive:
-            archive.add(package, arcname=package.name)
-        digest = hashlib.sha256(args.output.read_bytes()).hexdigest()
-        args.output.with_suffix(args.output.suffix + '.sha256').write_text(digest + '  ' + args.output.name + '\n')
+        write_archive(package, args.output)
+        with args.output.open('rb') as source:
+            digest = hashlib.file_digest(source, 'sha256').hexdigest()
+        args.output.with_suffix(args.output.suffix + '.sha256').write_text(digest + '  ' + args.output.name + '\n', newline='\n')
         print(json.dumps({'package': str(args.output.resolve()), 'sha256': digest, 'version': version, 'files': len(files)}))
 
 

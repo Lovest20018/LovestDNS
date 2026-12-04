@@ -2,10 +2,12 @@
 from contextlib import nullcontext
 import hashlib
 import importlib.util
+from io import BytesIO
 import json
 import lzma
 from pathlib import Path
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -77,6 +79,61 @@ def test_all_bad_downloads_keep_original_and_fail(rules, tmp_path):
     with pytest.raises(rules.RuleUpdateFailed):
         rules.verified_asset("country", path, tmp_path, {}, 123, bad)
     assert path.read_bytes() == b"previous"
+
+
+@pytest.mark.parametrize("url", [
+    "http://github.com/asset", "https://github.com.example.test/asset",
+    "https://127.0.0.1/asset", "https://github.com:444/asset",
+    "https://user@github.com/asset", "https://@github.com/asset",
+])
+def test_rule_redirects_refuse_unapproved_destinations(rules, url):
+    original = rules.urllib.request.Request("https://github.com/asset")
+    with pytest.raises(ValueError, match="Unsafe rule download URL"):
+        rules.RuleRedirect().redirect_request(original, None, 302, "", {}, url)
+    with pytest.raises(ValueError, match="Unsafe rule download URL"):
+        rules.fetch(url, 8, time.monotonic() + 5, None, {})
+
+
+@pytest.mark.parametrize("socks", ["", "fixture:example@[::1]:1080"])
+@pytest.mark.parametrize("length", [8, 9, 32])
+def test_direct_and_socks_rule_fetch_share_redirect_and_streaming_limits(rules, monkeypatch, socks, length):
+    url = "https://raw.githubusercontent.com/test/rules"
+    redirected = "https://release-assets.githubusercontent.com/test/asset"
+    reads = []
+
+    class Response(BytesIO):
+        status = 200
+
+        def geturl(self):
+            return redirected
+
+        def read1(self, count):
+            reads.append(count)
+            return self.read(count)
+
+    def build_opener(*handlers):
+        redirect, = [handler for handler in handlers if isinstance(handler, rules.RuleRedirect)]
+        tunnels = [handler for handler in handlers if isinstance(handler, rules.TunnelHandler)]
+        if socks:
+            assert tunnels[0].settings == {"mode": "socks5", "host": "::1", "port": 1080,
+                                           "username": "fixture", "password": "example"}
+        else:
+            assert not tunnels
+
+        def open_response(request, *, timeout):
+            assert request.full_url == url and 0 < timeout <= 5
+            assert redirect.redirect_request(request, None, 302, "", {}, redirected).full_url == redirected
+            return Response(b"x" * length)
+        return SimpleNamespace(open=open_response)
+
+    monkeypatch.setattr(rules.urllib.request, "build_opener", build_opener)
+    monkeypatch.setattr(rules.subprocess, "run", lambda *a, **kw: pytest.fail("Rule fetch invoked a subprocess"))
+    if length == 8:
+        assert rules.fetch(url, 8, time.monotonic() + 5, None, {"SOCKS5": socks}) == b"x" * 8
+    else:
+        with pytest.raises(ValueError, match="size limit"):
+            rules.fetch(url, 8, time.monotonic() + 5, None, {"SOCKS5": socks})
+    assert reads[0] == 9 and all(0 < size <= 9 for size in reads)
 
 
 def test_compressed_rules_are_bounded_and_have_a_complete_stream(rules, monkeypatch):
@@ -155,13 +212,18 @@ def test_apply_rearms_watcher_after_atomic_publish(rules, core, monkeypatch, tmp
     assert calls[-2:] == [("start", "watcher"), ("wait", "watcher")]
 
 
-def test_failed_apply_restores_live_and_runtime_files_and_watcher(rules, core, monkeypatch, tmp_path):
+@pytest.mark.parametrize("restart_fails", [False, True])
+def test_failed_apply_restores_live_and_runtime_files_and_watcher(rules, core, monkeypatch, tmp_path, restart_fails):
     target = core.data / "Country-only-cn-private.mmdb"
     target.write_bytes(b"previous")
     calls = []
     core.environment = lambda: {}
     core.states = lambda: {"watcher": {"statename": "RUNNING"}}
-    core.control = lambda action, name: calls.append((action, name))
+    def control(action, name):
+        calls.append((action, name))
+        if restart_fails and (action, name) == ("start", "watcher"):
+            raise RuntimeError("injected watcher recovery failure")
+    core.control = control
     core.wait_running = lambda name: None
     core.probe = lambda: None
     monkeypatch.setattr(rules, "maintenance_locks", lambda *args, **kwargs: nullcontext())
@@ -176,9 +238,40 @@ def test_failed_apply_restores_live_and_runtime_files_and_watcher(rules, core, m
         rules.apply(core, tmp_path, {"CNAUTO": "yes"}, {})
     assert error.value.recovery == {"attempted": True, "files_restored": True,
                                     "runtime_restored": True, "service_responded": True}
+    assert str(error.value.__cause__) == "reload failed"
     assert target.read_bytes() == b"previous"
     assert ("restore",) in calls
     assert calls[-1] == ("start", "watcher")
+
+
+def test_runtime_backup_restore_uses_unique_files_and_leaves_legacy_temp_untouched(rules, core, monkeypatch):
+    from native import backup
+
+    target = core.run / "core-env.json"
+    target.write_bytes(b"original")
+    saved = backup.create(core)
+    target.write_bytes(b"current")
+    stale = target.with_name("core-env.json.suite-restore")
+    stale.write_bytes(b"unrelated")
+    calls, flushed = [], []
+    replace = backup.os.replace
+
+    def publish(source, destination):
+        assert source.parent == destination.parent and destination == target and source != stale
+        calls.append(source)
+        if len(calls) == 1:
+            raise OSError("replacement failure")
+        replace(source, destination)
+
+    monkeypatch.setattr(backup.os, "replace", publish)
+    monkeypatch.setattr(backup, "fsync_dir", flushed.append)
+    with pytest.raises(OSError, match="replacement failure"):
+        saved.restore()
+    assert target.read_bytes() == b"current" and not calls[0].exists()
+    saved.restore()
+    assert target.read_bytes() == b"original" and stale.read_bytes() == b"unrelated"
+    assert calls[0] != calls[1] and not calls[1].exists()
+    assert flushed == [core.run]
 
 
 def test_root_hints_restart_uses_supervisor_without_legacy_ps_probe(rules, core, monkeypatch, tmp_path):

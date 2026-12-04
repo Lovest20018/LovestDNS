@@ -1,17 +1,16 @@
 """Run one verified release update outside the DNS/Web service's cgroup."""
 import argparse
-from contextlib import redirect_stderr, redirect_stdout
+import importlib.util
 import json
 import os
 from pathlib import Path
 import re
-import runpy
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import time
-from types import SimpleNamespace
 
 from native import release_download
 from runtime.locking import maintenance_lock
@@ -43,6 +42,12 @@ def claim(root):
             return None
         if job is None:
             return None
+        if (isinstance(value.get('job_id'), str) and job.get('job_id') == value['job_id']
+                and value.get('phase') in protocol.BUSY - {'queued'}):
+            # The BUSY status became durable before removal of this request.
+            # After a crash the same request must never be executed again.
+            request.unlink()
+            return None
         action = job.get('action')
         fields = {'job_id', 'action', 'created_at', 'previous_version'}
         if action == 'apply':
@@ -63,22 +68,33 @@ def claim(root):
         return value
 
 
-def healthy_current(p):
-    installer = runpy.run_path(str(p['home'] / 'current/install.py'))
-    installer['healthy'](p, timeout=10)
+def load_installer(path):
+    spec = importlib.util.spec_from_file_location('native_host_installer', path)
+    installer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(installer)
+    return installer
+
+
+def healthy_current(p, timeout=10):
+    installer = load_installer(p['home'] / 'current/install.py')
+    installer.healthy(p, timeout=timeout)
     return True
 
 
-def space_for_install(p, package):
-    payload = sum(path.stat().st_size for path in package.rglob('*') if path.is_file())
-    data = sum(path.stat().st_size for name in ('data', 'state')
-               for path in (p['storage'] / name).rglob('*') if path.is_file() and not path.is_symlink())
-    release_budget = payload + 128 * 1024 * 1024
-    backup_budget = data * 2 + 256 * 1024 * 1024
-    shared = p['home'].stat().st_dev == p['storage'].stat().st_dev
-    if (shutil.disk_usage(p['home']).free < release_budget + (backup_budget if shared else 0)
-            or shutil.disk_usage(p['storage']).free < backup_budget + (release_budget if shared else 0)):
-        raise protocol.UpdateError('磁盘可用空间不足，尚未停止 DNS 服务；请先清理旧文件')
+def recover_installer(p):
+    if (p['home'] / 'transaction.json').exists():
+        script = p['home'] / 'recover.py'
+        instance = p['name'].removeprefix('lovestdns').removeprefix('-')
+        subprocess.run([sys.executable, str(script), '--instance', instance, 'recover'], check=True)
+
+
+def confirmed(p, value, timeout=10):
+    digest = value.get('archive_sha256')
+    if not isinstance(digest, str) or not protocol.DIGEST.fullmatch(digest) or installed_version(p['home']) != value.get('version'):
+        return False
+    current = (p['home'] / 'current').resolve()
+    receipt = protocol.read_json(p['home'] / 'receipts' / (current.name + '.json'), {})
+    return receipt.get('archive_sha256') == digest and healthy_current(p, timeout)
 
 
 def apply(root, p, value, instance, *, opener, channel='stable'):
@@ -86,6 +102,7 @@ def apply(root, p, value, instance, *, opener, channel='stable'):
             or not isinstance(value.get('archive_sha256'), str)
             or not protocol.DIGEST.fullmatch(value['archive_sha256'])):
         raise protocol.UpdateError('待更新版本或摘要无效')
+    recover_installer(p)
     previous = installed_version(p['home'])
     if previous != value['previous_version']:
         raise protocol.UpdateError('当前安装版本已变化，请重新检查更新')
@@ -106,32 +123,27 @@ def apply(root, p, value, instance, *, opener, channel='stable'):
         manifest = json.loads((package / 'manifest.json').read_text())
         if manifest.get('version') != value['version'] or manifest.get('installation_receipt_v1') is not True:
             raise protocol.UpdateError('安装包版本或安装收据协议不匹配，未开始安装')
-        space_for_install(p, package)
         # Hold all maintenance domains through backup and install. The full
         # guard acquires them in the same order as the service workers.
         with maintenance_lock(p['storage'] / 'state'):
             if installed_version(p['home']) != previous:
                 raise protocol.UpdateError('当前安装版本已变化，请重新检查更新')
             change(root, value, 'installing', '正在备份并升级，DNS 和网页会短暂重启')
-            installer = runpy.run_path(str(package / 'install.py'))
-            args = SimpleNamespace(instance=instance, config=None, import_data=None, sha256=digest)
             log = root / ('install-' + value['job_id'] + '.log')
-            with log.open('x', encoding='utf-8') as output, redirect_stdout(output), redirect_stderr(output):
-                installer['install'](args, package)
-        if installed_version(p['home']) != value['version'] or not healthy_current(p):
-            raise protocol.UpdateError('安装后未能确认新版本健康状态，请检查主机')
-        receipt = protocol.read_json(p['home'] / 'receipts' / ((p['home'] / 'current').resolve().name + '.json'), {})
-        if receipt.get('archive_sha256') != digest:
-            raise protocol.UpdateError('安装后摘要收据不匹配，请检查主机')
+            with log.open('xb') as output:
+                subprocess.run(release_download.installer_command(package, archive, digest, instance),
+                               stdout=output, stderr=subprocess.STDOUT, check=True)
+        if not confirmed(p, value):
+            raise protocol.UpdateError('安装后未能确认新版本的健康状态和摘要收据，请检查主机')
     change(root, value, 'succeeded', '更新完成，DNS 与网页服务已通过健康检查',
            installed_version=value['version'], finished_at=time.time(), healthy=True)
 
 
-def fail(root, p, value, message):
+def fail(root, p, value, message, *, timeout=10):
     current, healthy = None, False
     try:
         current = installed_version(p['home'])
-        healthy = healthy_current(p)
+        healthy = healthy_current(p, timeout)
     except Exception:
         pass
     recovered = value.get('action') == 'apply' and current == value.get('previous_version') and healthy
@@ -145,8 +157,14 @@ def fail(root, p, value, message):
 
 def run(p, instance):
     root = p['storage'] / 'updates'
+    for work in root.glob('work-*'):
+        if work.is_dir() and not work.is_symlink():
+            shutil.rmtree(work)
     value = claim(root)
     if value is None:
+        # A boot invocation can have no request because a previous worker
+        # already claimed it. systemd only runs one worker for this instance.
+        recover(p)
         return
     try:
         profile = update_network.load(root)
@@ -159,7 +177,13 @@ def run(p, instance):
                    release=release, checked_at=time.time(), finished_at=time.time())
         else:
             apply(root, p, value, instance, opener=transport, channel=profile['channel'])
-    except BaseException as exc:
+    except InterruptedError:
+        # ExecStopPost recovers after the child and its process group exit.
+        raise
+    except Exception as exc:
+        if value['action'] == 'apply' and (p['home'] / 'transaction.json').exists():
+            recover(p)
+            return
         message = str(exc) if isinstance(exc, protocol.UpdateError) else (
             '检查更新失败，请稍后重试' if value['action'] == 'check' else '更新未完成，请核对结果后重试')
         fail(root, p, value, message)
@@ -177,17 +201,19 @@ def recover(p):
     value = protocol.read_status(root)
     if value.get('phase') not in protocol.BUSY - {'queued'}:
         return
+    timeout = 240 if value.get('phase') == 'installing' else 10
     if value.get('action') == 'apply':
         try:
-            current = installed_version(p['home'])
-            receipt = protocol.read_json(p['home'] / 'receipts' / ((p['home'] / 'current').resolve().name + '.json'), {})
-            if current == value.get('version') and receipt.get('archive_sha256') == value.get('archive_sha256') and healthy_current(p):
+            recover_installer(p)
+            if confirmed(p, value, timeout=240):
                 change(root, value, 'succeeded', '更新进程已结束，新版本与健康状态已重新确认',
-                       installed_version=current, healthy=True, finished_at=time.time())
+                       installed_version=value['version'], healthy=True, finished_at=time.time())
                 return
-        except Exception:
-            pass
-    fail(root, p, value, '主机更新进程中断，未自动重复执行')
+        except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            print('Native update recovery: ' + type(exc).__name__, file=sys.stderr)
+            timeout = 10
+    fail(root, p, value, '主机更新进程中断，未自动重复执行',
+         timeout=timeout)
 
 
 def main():
@@ -199,8 +225,7 @@ def main():
         parser.error('Run through the installed systemd update service')
     os.umask(0o077)
     home = Path(__file__).resolve().parents[2]
-    installer = runpy.run_path(str(home / 'install.py'))
-    p = installer['paths'](args.instance)
+    p = load_installer(home / 'install.py').paths(args.instance)
     root = p['storage'] / 'updates'
     if not protocol.supported(root) and not (args.recover and root.is_dir() and not root.is_symlink()):
         raise SystemExit('Native update protocol is not installed')

@@ -5,10 +5,11 @@ import io
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tarfile
 import time
-from types import ModuleType, SimpleNamespace
+from types import ModuleType
 
 import pytest
 from runtime import software_update as protocol
@@ -50,11 +51,11 @@ def instance(tmp_path):
     return {'name': 'lovestdns-fixture', 'home': home, 'storage': storage}
 
 
-def bundle(tmp_path, bad_inner=False):
+def bundle(tmp_path, bad_inner=False, script=None, *, extracted=True):
     path = tmp_path / 'release.tar.gz'
-    content = b'# Verified installer fixture; host actions are controlled by the test.\n'
+    content = script or b'# Verified installer fixture; host actions are controlled by the test.\n'
     manifest = {'product': 'LovestDNS', 'deployment': 'native', 'architecture': 'amd64',
-        'version': NEXT_VERSION, 'installation_receipt_v1': True,
+        'version': NEXT_VERSION, 'installation_receipt_v1': True, 'extracted_install_v1': extracted,
         'files': {'install.py': ('0' * 64 if bad_inner else hashlib.sha256(content).hexdigest())}}
     with tarfile.open(path, 'w:gz') as archive:
         for name, payload in [('install.py', content), ('manifest.json', json.dumps(manifest).encode())]:
@@ -87,7 +88,21 @@ def fixture_download(monkeypatch, worker, archive, digest, transports=None):
 
 
 def test_worker_installs_verified_archive_records_digest_and_removes_downloads(worker, instance, tmp_path, monkeypatch):
-    archive, digest = bundle(tmp_path)
+    home = instance['home']
+    script = f"""
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+assert sys.argv[1:5] == ['--instance', 'fixture', 'install', '--sha256']
+subprocess.run([sys.executable, '-c', "import sys; print('child stdout'); print('child stderr', file=sys.stderr)"], check=True)
+home = Path({str(home)!r})
+(home / 'current/manifest.json').write_text(json.dumps({{'version': {NEXT_VERSION!r}}}))
+(home / 'receipts').mkdir()
+(home / 'receipts/current.json').write_text(json.dumps({{'archive_sha256': sys.argv[5]}}))
+""".encode('utf-8')
+    archive, digest = bundle(tmp_path, script=script)
     profile = {'mode': 'socks5', 'host': '192.0.2.10', 'port': 1080,
                'username': 'fixture-user', 'password': 'synthetic-secret', 'channel': 'preview'}
     update_network.save(instance['storage'] / 'updates', profile, CURRENT_VERSION)
@@ -101,20 +116,13 @@ def test_worker_installs_verified_archive_records_digest_and_removes_downloads(w
         return release
     monkeypatch.setattr(protocol, 'checked_release', metadata)
     fixture_download(monkeypatch, worker, archive, digest, transports)
-    calls = []
-    def install(args, package):
-        assert json.loads((package / 'manifest.json').read_text())['version'] == NEXT_VERSION
-        assert args.instance == 'fixture' and args.sha256 == digest
-        calls.append(package)
-        (instance['home'] / 'current/manifest.json').write_text(json.dumps({'version': NEXT_VERSION}))
-        (instance['home'] / 'receipts').mkdir()
-        protocol.atomic_json(instance['home'] / 'receipts/current.json', {'archive_sha256': digest})
-    monkeypatch.setattr(worker, 'runpy', SimpleNamespace(run_path=lambda _: {'install': install}))
-    monkeypatch.setattr(worker, 'healthy_current', lambda _: True)
+    monkeypatch.setattr(worker, 'healthy_current', lambda *_: True)
     worker.run(instance, 'fixture')
     value = protocol.read_json(root / 'status.json')
-    assert len(calls) == 1 and value['phase'] == 'succeeded' and value['healthy']
+    assert value['phase'] == 'succeeded' and value['healthy']
     assert value['installed_version'] == NEXT_VERSION and value['archive_sha256'] == digest
+    log = (root / f"install-{value['job_id']}.log").read_text()
+    assert 'child stdout' in log and 'child stderr' in log
     assert not (root / 'request.json').exists() and not list(root.glob('work-*'))
     assert (instance['storage'] / 'data/custom_env.ini').read_text() == 'CNAUTO="yes"\n'
     assert update_network.load(root) == profile
@@ -130,16 +138,21 @@ def test_failed_update_leaves_previous_version_and_reports_health(worker, instan
     monkeypatch.setattr(protocol, 'checked_release', lambda _, **kwargs: {**release, 'archive_sha256': 'b' * 64} if fault == 'metadata' else release)
     fixture_download(monkeypatch, worker, archive, digest)
     calls = []
-    def install(*_):
-        calls.append(True)
-        raise RuntimeError('controlled installer failure')
-    monkeypatch.setattr(worker, 'runpy', SimpleNamespace(run_path=lambda _: {'install': install}))
-    monkeypatch.setattr(worker, 'healthy_current', lambda _: True)
+    def install(command, *, stdout, stderr, check):
+        calls.append(command)
+        assert command[2:] == ['--instance', 'fixture', 'install', '--sha256', digest]
+        assert not stdout.closed and stderr == subprocess.STDOUT and check
+        stdout.write(b'controlled installer failure')
+        raise subprocess.CalledProcessError(1, command)
+    monkeypatch.setattr(worker.subprocess, 'run', install)
+    monkeypatch.setattr(worker, 'healthy_current', lambda *_: True)
     worker.run(instance, 'fixture')
     value = protocol.read_json(root / 'status.json')
     assert value['phase'] == 'failed' and value['installed_version'] == CURRENT_VERSION
     assert value['previous_version_healthy'] and value['healthy']
     assert len(calls) == (1 if fault == 'install' else 0)
+    if fault == 'install':
+        assert (root / f"install-{value['job_id']}.log").read_bytes() == b'controlled installer failure'
     assert not list(root.glob('work-*'))
 
 
@@ -161,7 +174,7 @@ def test_worker_rejects_downgrade_queued_by_an_older_web_service(worker, instanc
     protocol.atomic_json(root / 'request.json', job)
     protocol.atomic_json(root / 'status.json', {**job, 'phase': 'queued'})
     monkeypatch.setattr(protocol, 'checked_release', lambda *args, **kwargs: pytest.fail('Downgrade reached the network'))
-    monkeypatch.setattr(worker, 'healthy_current', lambda _: True)
+    monkeypatch.setattr(worker, 'healthy_current', lambda *_: True)
 
     worker.run(instance, 'fixture')
 
@@ -210,7 +223,7 @@ def test_recovery_confirms_actual_installation_instead_of_replaying(worker, inst
     protocol.atomic_json(instance['home'] / 'receipts/current.json', {'archive_sha256': 'a' * 64})
     protocol.atomic_json(root / 'status.json', {'phase': 'installing', 'action': 'apply',
         'version': NEXT_VERSION, 'previous_version': CURRENT_VERSION, 'archive_sha256': 'a' * 64})
-    def probe(_):
+    def probe(*_):
         if not healthy: raise RuntimeError('not healthy')
         return True
     monkeypatch.setattr(worker, 'healthy_current', probe)
@@ -219,6 +232,54 @@ def test_recovery_confirms_actual_installation_instead_of_replaying(worker, inst
     value = protocol.read_json(root / 'status.json')
     assert value['phase'] == ('succeeded' if healthy else 'failed')
     assert value['healthy'] is healthy
+
+
+@pytest.mark.parametrize('request_survived', [True, False])
+def test_boot_workers_resolve_busy_job_without_repeating_download(worker, instance, monkeypatch, request_survived):
+    root = instance['storage'] / 'updates'
+    queued = protocol.queue(root, {'action': 'check'}, CURRENT_VERSION)
+    protocol.atomic_json(root / 'status.json', {**queued, 'phase': 'checking'})
+    if not request_survived:
+        (root / 'request.json').unlink()
+    (root / 'work-interrupted').mkdir()
+    (root / 'work-interrupted/partial-download').touch()
+    monkeypatch.setattr(protocol, 'checked_release', lambda *_: pytest.fail('Interrupted request was replayed'))
+    monkeypatch.setattr(worker, 'healthy_current', lambda *_: True)
+    worker.run(instance, 'fixture')
+    value = protocol.read_json(root / 'status.json')
+    assert value['phase'] == 'failed' and value['job_id'] == queued['job_id']
+    assert value['healthy'] and '中断' in value['message']
+    assert not (root / 'request.json').exists() and not list(root.glob('work-*'))
+
+
+def test_termination_leaves_job_for_stop_post_and_recovers_native_journal_first(worker, instance, tmp_path, monkeypatch):
+    archive, digest = bundle(tmp_path)
+    root, release = prepare(instance, archive, digest)
+    monkeypatch.setattr(protocol, 'checked_release', lambda *_args, **_kwargs: release)
+    fixture_download(monkeypatch, worker, archive, digest)
+    journal = instance['home'] / 'transaction.json'
+
+    def terminate(_command, **_kwargs):
+        journal.write_text('{}')
+        raise InterruptedError('SIGTERM')
+
+    monkeypatch.setattr(worker.subprocess, 'run', terminate)
+    with pytest.raises(InterruptedError, match='SIGTERM'):
+        worker.run(instance, 'fixture')
+    assert protocol.read_json(root / 'status.json')['phase'] == 'installing'
+
+    def recover(command, *, check):
+        assert command == [sys.executable, str(instance['home'] / 'recover.py'), '--instance', 'fixture', 'recover']
+        assert check and journal.exists()
+        journal.unlink()
+    monkeypatch.setattr(worker.subprocess, 'run', recover)
+    def probe(*_):
+        assert not journal.exists()
+        return True
+    monkeypatch.setattr(worker, 'healthy_current', probe)
+    worker.recover(instance)
+    value = protocol.read_json(root / 'status.json')
+    assert value['phase'] == 'failed' and value['previous_version_healthy']
 
 
 def test_updater_units_survive_web_restart_and_are_disabled_for_old_release(tmp_path, monkeypatch):
@@ -234,12 +295,19 @@ def test_updater_units_survive_web_restart_and_are_disabled_for_old_release(tmp_
          'unit': unit, 'config': tmp_path / 'config/service.env'}
     calls = []
     monkeypatch.setattr(installer, 'command', lambda args, **kwargs: calls.append(args))
+    installer.configure_recovery(p)
     installer.configure_online_updater(p, release)
     worker_unit = unit.with_name('lovestdns-fixture-update.service').read_text()
-    assert 'KillMode=mixed' in worker_unit and 'PartOf=' not in worker_unit
+    assert 'KillMode=control-group' in worker_unit and 'PartOf=' not in worker_unit
     assert 'Type=oneshot' in worker_unit and '--instance fixture' in worker_unit
-    assert str(release) in worker_unit and 'ProtectSystem=strict' in worker_unit
-    assert ['systemctl', 'enable', '--now', 'lovestdns-fixture-update.path'] in calls
+    assert str(release) in worker_unit and 'ProtectSystem=strict' not in worker_unit
+    assert all(setting in worker_unit for setting in installer.SERVICE_HARDENING.splitlines())
+    assert ['systemctl', 'enable', '--no-reload', 'lovestdns-fixture-update.service'] in calls
+    assert ['systemctl', 'start', 'lovestdns-fixture-update.path'] in calls
+    recovery = unit.with_name('lovestdns-fixture-recovery.service').read_text()
+    assert f'Before={unit.name}\n' in recovery
+    assert 'ExecStartPre=/usr/bin/systemctl start lovestdns-fixture-recovery.service' in worker_unit
+    assert 'ConditionPathExists=' in recovery and 'recover --boot' in recovery
     root = storage / 'updates'
     protocol.atomic_json(root / 'status.json', {'phase': 'succeeded'})
     old = home / 'releases/test.old'
@@ -247,4 +315,4 @@ def test_updater_units_survive_web_restart_and_are_disabled_for_old_release(tmp_
     installer.configure_online_updater(p, old)
     assert not (root / 'protocol.json').exists()
     assert protocol.read_json(root / 'status.json')['phase'] == 'succeeded'
-    assert ['systemctl', 'disable', '--now', 'lovestdns-fixture-update.path'] in calls
+    assert ['systemctl', 'disable', '--no-reload', 'lovestdns-fixture-update.path'] in calls

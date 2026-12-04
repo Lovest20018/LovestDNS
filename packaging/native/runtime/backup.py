@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import tempfile
 import uuid
 
 from runtime.maintenance import atomic_file
@@ -12,6 +13,15 @@ from runtime.maintenance import atomic_file
 LIMIT = 128 * 1024 * 1024
 FILE_LIMIT = 32 * 1024 * 1024
 CHUNK = 64 * 1024
+
+
+def fsync_dir(path):
+    if os.name == 'posix':
+        descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
 
 
 def digest(path):
@@ -63,13 +73,15 @@ class RuntimeBackup:
         for item in self.manifest['files']:
             target = self.target(item)
             target.parent.mkdir(parents=True, exist_ok=True)
-            temporary = target.with_name(target.name + '.suite-restore')
+            descriptor, name = tempfile.mkstemp(prefix='.suite-restore-', dir=target.parent)
+            temporary = Path(name)
             try:
-                with (self.directory / item['blob']).open('rb') as source, temporary.open('wb') as output:
+                with os.fdopen(descriptor, 'wb') as output, (self.directory / item['blob']).open('rb') as source:
                     shutil.copyfileobj(source, output, CHUNK)
                     output.flush()
                     os.fsync(output.fileno())
                 os.replace(temporary, target)
+                fsync_dir(target.parent)
             finally:
                 temporary.unlink(missing_ok=True)
 

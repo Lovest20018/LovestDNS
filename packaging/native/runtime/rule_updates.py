@@ -8,12 +8,14 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import tempfile
+import sys
 import time
+import urllib.parse
 import urllib.request
 
 from runtime.locking import CONFIG_FILES, CORE_RELOAD, maintenance_locks
 from runtime.maintenance import CoreActions, atomic_file
+from runtime.update_network import TunnelHandler
 from native.backup import create as runtime_backup
 
 ASSET_LIMIT = 16 * 1024 * 1024
@@ -22,6 +24,8 @@ CYCLE_SECONDS = 240
 REQUEST_SECONDS = 15
 PERIODS = {"daily": 86400, "weekly": 7 * 86400, "monthly": 30 * 86400}
 STATUS_NAME = "rule-update.json"
+RULE_HOSTS = {"raw.githubusercontent.com", "cdn.jsdelivr.net", "api.github.com",
+              "objects.githubusercontent.com", "release-assets.githubusercontent.com", "github.com", "www.internic.net"}
 
 
 class RuleUpdateFailed(RuntimeError):
@@ -83,33 +87,51 @@ def load_status(state):
     return {}
 
 
-def fetch(url, limit, deadline, core, env):
+def require_rule_url(url):
+    parsed = urllib.parse.urlsplit(url)
+    if (parsed.scheme != "https" or parsed.hostname not in RULE_HOSTS
+            or parsed.port not in {None, 443} or parsed.username is not None or parsed.password is not None):
+        raise ValueError("Unsafe rule download URL")
+
+
+class RuleRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, message, headers, newurl):
+        require_rule_url(newurl)
+        return super().redirect_request(request, fp, code, message, headers, newurl)
+
+
+def socks_handler(value):
+    proxy = urllib.parse.urlsplit("//" + value.strip('"'))
+    username = urllib.parse.unquote(proxy.username or "")
+    password = urllib.parse.unquote(proxy.password or "")
+    if (not proxy.hostname or not proxy.port or proxy.path or proxy.query or proxy.fragment
+            or any(len(field.encode("utf-8")) > 255 for field in (username, password))):
+        raise ValueError("Invalid SOCKS5 rule proxy")
+    return TunnelHandler({"mode": "socks5", "host": proxy.hostname, "port": proxy.port,
+                          "username": username, "password": password})
+
+
+def fetch(url, limit, deadline, _core, env):
+    require_rule_url(url)
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise TimeoutError("Rule update deadline reached")
     timeout = min(REQUEST_SECONDS, remaining)
+    deadline = min(deadline, time.monotonic() + timeout)
+    handlers = [urllib.request.ProxyHandler({}), RuleRedirect()]
     if env.get("SOCKS5"):
-        # Retain the upstream SOCKS transport without adding Python packages.
-        # This command has fixed URLs, a bounded output file and a deadline.
-        import resource
-        def bounded_file():
-            resource.setrlimit(resource.RLIMIT_FSIZE, (limit + 1, limit + 1))
-        with tempfile.TemporaryDirectory(prefix="rule-fetch-") as directory:
-            path = Path(directory) / "download"
-            subprocess.run([str(core / "mosdns"), "curl", url, env["SOCKS5"].strip('"'), str(path)],
-                           env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           check=True, timeout=timeout, preexec_fn=bounded_file)
-            return read(path, limit)
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        handlers.append(socks_handler(env["SOCKS5"]))
+    opener = urllib.request.build_opener(*handlers)
     request = urllib.request.Request(url, headers={
         "User-Agent": "LovestDNS-native-rule-updater/1",
         "Accept": "application/vnd.github.raw+json",
     })
     chunks, length = [], 0
     with opener.open(request, timeout=timeout) as response:
-        if response.status != 200 or not response.geturl().startswith("https://"):
+        require_rule_url(response.geturl())
+        if response.status != 200:
             raise ValueError("Unexpected rule download response")
-        while block := response.read(min(64 * 1024, limit + 1 - length)):
+        while block := response.read1(min(64 * 1024, limit + 1 - length)):
             length += len(block)
             if length > limit:
                 raise ValueError("Rule download exceeds size limit")
@@ -312,7 +334,10 @@ def apply(core, home, env, values):
             raise RuleUpdateFailed("Rule apply failed; inspect recovery result", recovery) from error
         finally:
             if watcher_stopped:
-                core.control("start", "watcher")
+                try:
+                    core.control("start", "watcher")
+                except Exception as error:
+                    print(f"Rule watcher restart failed: {type(error).__name__}", file=sys.stderr, flush=True)
 
 
 def update(home, env, actions=None, downloader=fetch):
