@@ -34,6 +34,27 @@ class FrontendAssemblyTests(unittest.TestCase):
             self.assertEqual(api, (overlay / 'src/api.ts').read_text(encoding='utf-8'))
             self.assertIn('expected_revision: expectedRevision', api)
 
+    def test_overlay_excludes_generated_files_at_every_level(self):
+        with TemporaryDirectory() as directory:
+            target, overlay = (Path(directory) / name for name in ('target', 'overlay'))
+            (target / 'node_modules').mkdir(parents=True)
+            (target / 'node_modules/cache').write_text('keep')
+            (target / 'index.html').write_text('<title>PaoPaoDNS Web UI</title>')
+            (overlay / 'src').mkdir(parents=True)
+            for name in ('App.tsx', 'api.ts'):
+                (overlay / 'src' / name).write_text(name)
+            for base in (overlay, overlay / 'src'):
+                for name in ('node_modules', 'dist', '__pycache__', '.vite'):
+                    (base / name).mkdir()
+                    (base / name / 'cache').write_text('stale overlay output')
+
+            prepare(target, overlay)
+
+            self.assertEqual(
+                {file.relative_to(target).as_posix() for file in target.rglob('*') if file.is_file()},
+                {'index.html', 'node_modules/cache', 'src/App.tsx', 'src/api.ts'})
+            self.assertEqual((target / 'node_modules/cache').read_text(), 'keep')
+
     def test_clean_assembly_removes_deleted_overlay_but_preserves_dependency_cache(self):
         build = runpy.run_path(str(ROOT / 'scripts/build-integrated-ui.py'))
         assemble = build['assemble']

@@ -292,14 +292,25 @@ try {
   await back('#/');
 
   await go('#/diagnostics?tab=query&domain=example.com', '主动查询');
+  const draftSelector = '[aria-label="查询域名"]';
+  await change(draftSelector, 'draft.example');
+  await wait(`document.querySelector(${JSON.stringify(draftSelector)})?.value==='draft.example'`);
+  assert.equal(await evaluate('location.hash'), '#/diagnostics?tab=query&domain=example.com');
+  await go('#/diagnostics?tab=query&domain=linked.example&record=TXT', '主动查询');
+  await wait(`document.querySelector(${JSON.stringify(draftSelector)})?.value==='linked.example'`);
+  await change(draftSelector, 'submitted.example');
+  assert.equal(await evaluate('location.hash'), '#/diagnostics?tab=query&domain=linked.example&record=TXT');
   await change('[aria-label="DNS 服务"]', '192.0.2.5');
   await change('[aria-label="DNS 端口"]', '5300');
   await evaluate(`document.querySelector('[aria-label="DNS 传输"]').value='tcp'; document.querySelector('[aria-label="DNS 传输"]').dispatchEvent(new Event('change',{bubbles:true}))`);
   await click('开始查询');
   await wait("document.querySelector('.suite-report-heading')");
+  const submittedQuery = '#/diagnostics?tab=query&domain=submitted.example&record=TXT';
+  assert.equal(await evaluate('location.hash'), submittedQuery);
+  assert.equal(await evaluate("document.querySelector('.suite-result h3')?.textContent"), 'submitted.example');
   await nav('网关观测', '[aria-label="查询与诊断分区"]');
   await selected('[aria-label="查询与诊断分区"]', '网关观测');
-  await back('#/diagnostics?tab=query&domain=example.com');
+  await back(submittedQuery);
   await wait(`document.querySelector('.suite-report-heading') && document.querySelector('[aria-label="DNS 端口"]').value==='5300' && document.querySelector('[aria-label="DNS 传输"]').value==='tcp'`);
   await go('#/settings?tab=external', '外部接入');
   await wait(`document.querySelector('${gatewayToggle}')?.checked`);

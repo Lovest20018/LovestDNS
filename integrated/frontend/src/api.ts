@@ -110,7 +110,7 @@ export async function readFile(filename: string, signal?: AbortSignal): Promise<
 }
 
 export async function writeFile(filename: string, content: string, expectedRevision?: string): Promise<SaveResult> {
-  return apiFetch<SaveResult>(`/api/file/${filename}`, {
+  return apiFetch<SaveResult>(`/api/file/${encodeURIComponent(filename)}`, {
     method: 'PUT',
     body: JSON.stringify({ content, expected_revision: expectedRevision }),
   });

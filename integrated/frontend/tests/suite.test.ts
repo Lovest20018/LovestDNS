@@ -4,6 +4,7 @@ import { appendTrend, trendSegments } from '../src/trend.ts';
 import { configDiff } from '../src/configDiff.ts';
 import { parseSuiteReport, REPORT_LIMIT } from '../src/reports.ts';
 import type { RuntimeSnapshot } from '../src/suiteApi.ts';
+import { bytes } from '../src/suiteApi.ts';
 import { runtimeLifetimeMs } from '../src/runtimeFreshness.ts';
 
 function sample(at: number, comparable = true): RuntimeSnapshot {
@@ -11,6 +12,16 @@ function sample(at: number, comparable = true): RuntimeSnapshot {
     layers: { recursive: { available: true, comparable, qps: 0, cache_hit_ratio: 0 } },
     redis: { available: true, info: { used_memory: 0 } } };
 }
+
+test('byte counts use KiB from one kibibyte up to the MiB boundary', () => {
+  assert.equal(bytes(1023), '1023 B');
+  assert.equal(bytes(1024), '1.0 KiB');
+  assert.equal(bytes(2048), '2.0 KiB');
+  assert.equal(bytes(1024 ** 2 - 1), '1024.0 KiB');
+  assert.equal(bytes(1024 ** 2), '1.0 MiB');
+  assert.equal(bytes(1024 ** 3), '1.00 GiB');
+  assert.equal(bytes(Infinity), '—');
+});
 
 test('server freshness survives browser clock skew and still expires stale samples', () => {
   const value = { ...sample(100), freshness: { age_seconds: 3, max_age_seconds: 25 } };

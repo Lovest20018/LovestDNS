@@ -87,6 +87,4 @@ python scripts/test-integrated-container.py --image lovestdns:test
 
 `.github/workflows/integrated-check.yml` 提供相同构建和运行验收，只验证，不推送镜像。Windows 本地不具备完整 Linux 运行环境，最终交付还需固定制品的 Linux 安装/升级/回退与实际下载验证，范围见[验证说明](../docs/verification.md)。
 
-2026-10-25 本地收尾验证：151 项 Python 测试（分进程运行集成版与独立版套件）、14 项前端测试、TypeScript/构建/ESLint 和独立版冻结校验通过。浏览器实测配置历史、差异、预览文件恢复及链路错误展示。运行验收脚本已补充上述容器场景，但尚未运行；未验证真实核心下的应用/恢复或发布就绪性。
-
 开发预览可在 `.build/integrated-web` 设置 `SUITE_DEV_API_URL=http://127.0.0.1:8081` 后运行 `npm run dev -- --host 127.0.0.1 --port 5174`。此变量只控制 Vite 开发代理，生产接口仍走同源 `/api/v1/`。

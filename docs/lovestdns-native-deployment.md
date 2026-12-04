@@ -7,7 +7,7 @@
 仓库为 `Lovest20018/LovestDNS`，由原 `PaoPaoDNS` fork 更名。独立 `PaoPaoDNS-WebUI` 仓库不参与本次发布。
 
 ```sh
-curl -fL https://raw.githubusercontent.com/Lovest20018/LovestDNS/main/install.py -o install.py
+curl -fL https://github.com/Lovest20018/LovestDNS/releases/download/v0.2.4/install.py -o install.py
 curl -fL https://raw.githubusercontent.com/Lovest20018/LovestDNS/main/.env.native.example -o lovestdns-install.env
 chmod 600 lovestdns-install.env
 nano lovestdns-install.env
@@ -177,7 +177,7 @@ sudo python3 "$release_before_rollback/app/runtime/source_devices.py" \
 
 ## 跟进上游更新
 
-`UPDATE` 支持 `no/daily/weekly/monthly`；规则库由原生调度组件调用适配后的上游更新脚本，不改宿主机 cron 或软件源。原上游来源由 `packaging/upstream.lock.json` 固定，独立组件由 `packaging/components.lock.json` 固定。组件更新需要重建组件产物和 LovestDNS 包，完成历史缓存兼容、功能及性能对照后通过 `upgrade` 发布。网页“设置”显示包内声明的独立组件版本与清单摘要。不会直接用上游容器入口脚本覆盖原生服务。
+`UPDATE` 支持 `no/daily/weekly/monthly`。原生调度组件通过 `native.rule_updates` 更新规则库，不改宿主机 cron 或软件源。原上游来源由 `packaging/upstream.lock.json` 固定，独立组件由 `packaging/components.lock.json` 固定。组件更新需要重建组件产物和 LovestDNS 包，完成历史缓存兼容、功能及性能对照后通过 `upgrade` 发布。网页“设置”显示包内声明的独立组件版本与清单摘要。不会直接用上游容器入口脚本覆盖原生服务。
 
 原生验收脚本只接受带 `.lovestdns-test-instance` 标记的命名测试数据目录，会切换运行模式、写入人工规则、注入一次 MosDNS 启动失败、检查恢复，并保留测试预览。**仅用于测试实例**：
 

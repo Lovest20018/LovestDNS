@@ -117,6 +117,9 @@ def test_upgrade_streams_checksums_and_uses_supported_extraction_filter(tmp_path
 
     def observe_extraction(archive, *args, **kwargs):
         filters.append(kwargs.get('filter'))
+        if not with_data_filter and hasattr(tarfile, 'data_filter'):
+            # Emulate the unfiltered default of Python versions without filters.
+            kwargs.setdefault('filter', 'fully_trusted')
         return extract(archive, *args, **kwargs)
 
     def receive(args, path):
@@ -124,7 +127,10 @@ def test_upgrade_streams_checksums_and_uses_supported_extraction_filter(tmp_path
         installed.append(install.verify_package(path)['version'])
 
     if not with_data_filter:
-        monkeypatch.delattr(tarfile, 'data_filter', raising=False)
+        legacy_tarfile = SimpleNamespace(**vars(tarfile))
+        if hasattr(legacy_tarfile, 'data_filter'):
+            del legacy_tarfile.data_filter
+        monkeypatch.setattr(install, 'tarfile', legacy_tarfile)
     monkeypatch.setattr(Path, 'read_bytes', forbid_whole_file_reads)
     monkeypatch.setattr(tarfile.TarFile, 'extractall', observe_extraction)
     monkeypatch.setattr(install, 'install', receive)
@@ -311,7 +317,7 @@ def prune_instance(tmp_path, monkeypatch):
 @pytest.fixture
 def install_link(monkeypatch):
     aliases = {}
-    resolve, path_stat = Path.resolve, Path.stat
+    resolve, path_stat, path_lstat, is_symlink = Path.resolve, Path.stat, Path.lstat, Path.is_symlink
 
     def link(path, target, *, is_dir=False):
         try:
@@ -334,8 +340,16 @@ def install_link(monkeypatch):
             path = aliases[path]
         return path_stat(path, follow_symlinks=follow_symlinks)
 
+    def is_symlink_link(path):
+        return path in aliases or is_symlink(path)
+
+    def lstat_link(path):
+        return stat_link(path, follow_symlinks=False) if path in aliases else path_lstat(path)
+
     monkeypatch.setattr(Path, 'resolve', resolve_link)
     monkeypatch.setattr(Path, 'stat', stat_link)
+    monkeypatch.setattr(Path, 'lstat', lstat_link)
+    monkeypatch.setattr(Path, 'is_symlink', is_symlink_link)
     return link
 
 

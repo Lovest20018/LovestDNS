@@ -8,9 +8,11 @@ def prepare(root, overlay):
     root, overlay = Path(root), Path(overlay)
     if not all((overlay / path).is_file() for path in ('src/App.tsx', 'src/api.ts')):
         raise ValueError('Integrated overlay requires its own App.tsx and API adapter')
+    excluded = {"node_modules", "dist", "__pycache__", ".vite"}
     for path in overlay.rglob("*"):
-        if path.is_file():
-            target = root / path.relative_to(overlay)
+        relative = path.relative_to(overlay)
+        if excluded.isdisjoint(relative.parts) and path.is_file():
+            target = root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, target)
     path = root / "index.html"

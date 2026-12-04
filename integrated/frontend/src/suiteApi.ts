@@ -263,6 +263,7 @@ export interface MaintenanceTask {
 export function bytes(value: unknown) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
   if (value < 1024) return `${value} B`;
+  if (value < 1024 ** 2) return `${(value / 1024).toFixed(1)} KiB`;
   return value < 1024 ** 3 ? `${(value / 1024 ** 2).toFixed(1)} MiB` : `${(value / 1024 ** 3).toFixed(2)} GiB`;
 }
 export function when(value?: number) { return value ? new Date(value * 1000).toLocaleString('zh-CN', { hour12: false }) : '未采集'; }
