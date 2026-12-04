@@ -3,14 +3,14 @@
   "artifacts": {
     "openapi.json": {
       "hash_mode": "UTF-8 canonical JSON with LF",
-      "sha256": "52a00bd67d46d9bd07b799b41ae0075d8ab21717e02d48c84d90063b977b2273"
+      "sha256": "f4ee8c4691013f9e31d76f3954c5808e6c86c282ec1af251ec16c19add588014"
     },
     "samples.json": {
       "hash_mode": "UTF-8 canonical JSON with LF",
-      "sha256": "23e8f9fc26bc9835c9d8f12e3fbf8d2fc09554b744116ac04734fb871ef64362"
+      "sha256": "695f098718b56b8596713ddb39c23b0f4a5f6996eb45c7e4f4419435f58af6f2"
     }
   },
-  "candidate_version": "0.2.4",
+  "candidate_version": "0.2.5",
   "container_runtime_acceptance": "isolated_linux_amd64_passed_for_recorded_revision",
   "format_version": 1,
   "provenance": "All responses from actual Flask handlers with synthetic I/O and clocks; no live core/network acceptance evidence",
@@ -33,9 +33,9 @@
       "docker-compose-web.yaml": "0409bc4340124407c7a72fdb01a352f8ef74347e5470af9ae1d21e020d5d7214",
       "docker-compose.integrated.yaml": "b40f095e7fe8119b627abd161e1b4d62a8649a27e854978c67ec7813d8e845fb",
       "docker-compose.sidecar.yaml": "2e9bd7a32e43599b9aedbc8bae3ef9e7cd2b93379d642446016940903fc45609",
-      "docs/lovestdns-native-deployment.md": "cc54364988db4ed3b0741e272ba5d8501b6fd4fc58cde3fd9f61aa91b1da9d7a",
-      "install.py": "47adb79e647ebd3f80a16c1bb8a678c5cb599ab1c2c63b695f2c83c6d6e93cd6",
-      "integrated/README.md": "293e01e4b81e695cbc7d0207a52461f1963cd07547d3c062d0fb3dbb170446c7",
+      "docs/lovestdns-native-deployment.md": "5058df183f30af130de86e41ca0b49f13b77197554404ad6bfc720ef59ea1f94",
+      "install.py": "4010abf6f737a99b69495eb68b7e9f18b6ce22185f58fa8d1036f4302e11ad47",
+      "integrated/README.md": "4ea72b913410dd3bf3cb5498e89cb4a6ff2df75769294ff5e8f3d3976f25207d",
       "integrated/backend/api_schema.py": "e21384220249bf6d837cd052862ed7ded578ca25e46aa875967daf97676d5b06",
       "integrated/backend/api_v1.py": "f3ecb67d7ecfd68bc8b2132ca35429d34ef5c98f6cb9ebe31258d3db24a0c193",
       "integrated/backend/browser_auth.py": "5ea4a279a1dc1ad227b66c0aa48f751276e0901f340044c9c359d5507c2a25ad",
@@ -51,13 +51,13 @@
       "integrated/backend/routes_queries.py": "7c4e83c34aebe34c18e72f52072a354741a05031bd02afff6bb6e2f9c381ba5c",
       "integrated/backend/routes_system.py": "4f8ec88ca312eae1e6a8cc28bc8dadbea61480bb9cf0c7fa8bf4c6593ad5baea",
       "integrated/backend/runtime_client.py": "e274def848368a184a6d637ce9e75fe197942a100f1bc161ff1f88e58d3f9f70",
-      "integrated/backend/server.py": "8da204b6c652dc47d9d66485cfcf891222717632974ee7f272fbaee1a91e9fc8",
+      "integrated/backend/server.py": "d1e34f98672c75c27b91a157209b107dbdf6647bfbf0ef2a0e5117fec124496b",
       "integrated/backend/software_update.py": "762ce011b9706aa8620f470df5b391e1bb79cb851b2896eb985e4384d8d23587",
       "integrated/backend/state_database.py": "79b9eb301cd15ba7e1b5a005d076f921c23fba913e95aa908809f10a4c8313ac",
       "integrated/frontend/eslint.config.js": "cf80a7510234dcd5ae594b30b44682b8b45ba13c0fcb5bf8928bea143802aa1c",
       "integrated/frontend/index.html": "87da4d4695e5170e8d768313040342a1c4ebdb430ca1c4f544458d701a8d2e1f",
-      "integrated/frontend/package-lock.json": "a9cc6c4341237b1ddb91874a72cf08878df13787d20fc3cbc19b1bfc56a915a7",
-      "integrated/frontend/package.json": "465e17dc4fde55be78c58247330b5bd39920eef42123a3917c564b41b2a08d38",
+      "integrated/frontend/package-lock.json": "d15d9695af04e214360de59fdc3283a0b385a08fdb5a8ebacb0dd6a9343387eb",
+      "integrated/frontend/package.json": "47040a5466584d910b15d4cd74a28f1763c8be466acc7a6ab5f300d99f8622fd",
       "integrated/frontend/public/favicon.svg": "f40f9a0426f725f1294587b6b222af620f22785f9e3d173d067aed3c879c9642",
       "integrated/frontend/public/lovestdns-icon.png": "4679f95d1be09ad3d1e639c1dd0975a6891e55ba9a234505b3b87312619d9d13",
       "integrated/frontend/public/lovestdns-icon.svg": "f40f9a0426f725f1294587b6b222af620f22785f9e3d173d067aed3c879c9642",
@@ -455,7 +455,7 @@
       "packaging/dnscrypt-source.lock.json",
       "packaging/mosdns-filter.lock.json"
     ],
-    "sha256": "f916c4ddd87cf81f616f712acf25fdcb01ce349c4c3ccaa4fcfa7ce4b8d416ac"
+    "sha256": "173a34795f486a19081cb32eb5e617b668b3ff938192ebdb37469f7ba41138e5"
   },
   "stable_release": false,
   "standalone_checkpoint": "standalone-20261024",
