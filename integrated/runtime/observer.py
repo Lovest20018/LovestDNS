@@ -12,6 +12,7 @@ import threading
 import time
 import xmlrpc.client
 from runtime.dns_listeners import summary as dns_listener_summary
+from runtime.ipc_server import BoundedUnixStreamServer
 
 RUN_DIR = Path(os.environ.get("SUITE_RUN_DIR", "/run/paopaodns-suite"))
 MAX_RESPONSE = 512 * 1024
@@ -268,38 +269,10 @@ def main():
             except OSError:
                 pass
 
-    class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
-        daemon_threads = True
-
-        def __init__(self, *args):
-            self.slots = threading.BoundedSemaphore(8)
-            super().__init__(*args)
-
-        def process_request(self, request, address):
-            if not self.slots.acquire(blocking=False):
-                try:
-                    request.setblocking(False)
-                    request.sendall(b'{"error":"Collector busy"}\n')
-                except OSError:
-                    pass
-                finally:
-                    self.shutdown_request(request)
-                return
-            try:
-                super().process_request(request, address)
-            except BaseException:
-                self.slots.release()
-                raise
-
-        def process_request_thread(self, request, address):
-            try:
-                super().process_request_thread(request, address)
-            finally:
-                self.slots.release()
-
     socket_path = RUN_DIR / "observer.sock"
     socket_path.unlink(missing_ok=True)
-    server = Server(str(socket_path), Handler)
+    server = BoundedUnixStreamServer(str(socket_path), Handler, max_workers=8,
+                                     busy_response=b'{"error":"Collector busy"}\n')
     os.chmod(socket_path, 0o600)
     server.serve_forever()
 

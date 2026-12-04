@@ -120,14 +120,17 @@ def test_tcp_activity_orders_stream_expiry_and_scans_are_throttled():
 
 
 def test_saturated_recorder_replies_with_structured_retry():
-    class Server(query_recorder.RecorderAdmission, socketserver.TCPServer):
+    from runtime.ipc_server import BoundedThreadingMixIn
+
+    class Server(BoundedThreadingMixIn, socketserver.TCPServer):
         pass
 
     def unexpectedly_admitted(*_):
         pytest.fail('The saturated request was admitted')
 
     accepted, peer = socket.socketpair()
-    with accepted, peer, Server(('127.0.0.1', 0), unexpectedly_admitted) as service:
+    with accepted, peer, Server(('127.0.0.1', 0), unexpectedly_admitted,
+                                max_workers=4, busy_response=query_recorder.IPC_BUSY_RESPONSE) as service:
         assert all(service.slots.acquire(blocking=False) for _ in range(4))
         service.process_request(accepted, None)
         peer.settimeout(1)

@@ -8,20 +8,11 @@ import shutil
 import tempfile
 import uuid
 
-from runtime.maintenance import atomic_file
+from runtime.atomic_io import atomic_file, fsync_dir
 
 LIMIT = 128 * 1024 * 1024
 FILE_LIMIT = 32 * 1024 * 1024
 CHUNK = 64 * 1024
-
-
-def fsync_dir(path):
-    if os.name == 'posix':
-        descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
 
 
 def digest(path):

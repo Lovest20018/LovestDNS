@@ -1,5 +1,6 @@
 import json
 import os
+import stat
 import threading
 import time
 from pathlib import Path
@@ -7,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from runtime import maintenance
+from runtime.atomic_io import atomic_json
 from runtime.maintenance import ActionFailed, CoreActions
 from runtime.locking import CONFIG_FILES, CORE_RELOAD, DNS_FILTER, REDIS_SNAPSHOT, MaintenanceBusy, maintenance_lock, maintenance_locks
 from runtime.manager import Manager
@@ -20,12 +22,12 @@ def test_atomic_maintenance_write_cleans_failed_temporary_file(tmp_path, monkeyp
     names = []
     real_replace = os.replace
 
-    def replace(source, target):
-        names.append(Path(source))
+    def replace(source, target, **kwargs):
+        names.append(Path(source) if not kwargs else path.parent / source)
         assert names[-1].parent == path.parent
         if len(names) == 1:
             raise OSError('injected replace failure')
-        real_replace(source, target)
+        real_replace(source, target, **kwargs)
 
     monkeypatch.setattr(maintenance.os, 'replace', replace)
     with pytest.raises(OSError, match='injected'):
@@ -46,6 +48,37 @@ def test_atomic_maintenance_write_refuses_symlink(tmp_path, file_symlink):
     with pytest.raises(ValueError, match='symbolic-link'):
         maintenance.atomic_file(link, b'changed')
     assert link.is_symlink() and target.read_bytes() == b'saved'
+
+
+def test_atomic_json_flushes_data_and_directory(tmp_path, monkeypatch):
+    path = tmp_path / 'settings.json'
+    synchronized = []
+    sync = os.fsync
+
+    def observe(descriptor):
+        synchronized.append(stat.S_ISDIR(os.fstat(descriptor).st_mode))
+        sync(descriptor)
+
+    monkeypatch.setattr(os, 'fsync', observe)
+    value = {'name': '测试'}
+    atomic_json(path, value)
+    assert json.loads(path.read_bytes()) == value
+    assert synchronized == ([False, True] if os.name == 'posix' else [False])
+
+
+def test_atomic_io_refuses_symlinked_ancestor(tmp_path):
+    real = tmp_path / 'real'
+    real.mkdir()
+    (real / 'nested').mkdir()
+    link = tmp_path / 'alias'
+    if os.name == 'nt':
+        import _winapi
+        _winapi.CreateJunction(str(real), str(link))
+    else:
+        link.symlink_to(real, target_is_directory=True)
+    with pytest.raises(ValueError, match='symbolic-link'):
+        atomic_json(link / 'nested/settings.json', {'enabled': True})
+    assert list((real / 'nested').iterdir()) == []
 
 
 class FakeCore(CoreActions):

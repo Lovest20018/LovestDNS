@@ -7,6 +7,7 @@ import re
 import time
 
 from runtime.configuration import read_bounded
+from runtime.atomic_io import atomic_file
 
 FILES = ('custom_env.ini', 'unbound_custom.conf', 'custom_mod.yaml', 'force_forward_list.txt',
          'force_dnscrypt_list.txt', 'force_recurse_list.txt', 'force_ttl_rules.txt', 'custom_cn_mark.txt', 'trackerslist.txt')
@@ -39,7 +40,6 @@ def identity(core, action):
 
 
 def record(core, action, before):
-    from runtime.maintenance import atomic_file
     after = inputs(core.data)
     # External host writers do not participate in our API locks. Fail closed
     # rather than associate their newly changed bytes with a completed action.

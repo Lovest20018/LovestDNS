@@ -16,7 +16,7 @@ import uuid
 from runtime.filter_download import destination, download
 from runtime.filter_rules import MAX_LIST_BYTES, MAX_POLICY_BYTES, compile_policy, digest, encode_policy, encoded, normalized_domain, parse
 from runtime.locking import CORE_RELOAD, DNS_FILTER, maintenance_locks
-from runtime.maintenance import atomic_file
+from runtime.atomic_io import atomic_file
 from runtime.query_wire import dns_message
 
 LOGGER = logging.getLogger('paopaodns.dns_filter')

@@ -14,7 +14,8 @@ import urllib.parse
 import urllib.request
 
 from runtime.locking import CONFIG_FILES, CORE_RELOAD, maintenance_locks
-from runtime.maintenance import CoreActions, atomic_file
+from runtime.maintenance import CoreActions
+from runtime.atomic_io import atomic_file
 from runtime.update_network import TunnelHandler
 from native.backup import create as runtime_backup
 

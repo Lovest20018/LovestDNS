@@ -6,6 +6,7 @@ from pathlib import Path
 import socketserver
 import threading
 
+from runtime.ipc_server import BoundedUnixStreamServer
 from runtime.locking import CONFIG_FILES, MaintenanceBusy, maintenance_locks
 from runtime.maintenance import ActionFailed, CoreActions
 from runtime.tasks import TaskStore, validate_submission
@@ -181,33 +182,8 @@ def main():
     path.unlink(missing_ok=True)
     # Bound admission before spawning threads. Slow previews cannot monopolize
     # tasks/capabilities reads, and mutations retain their domain locks.
-    class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
-        daemon_threads = True
-
-        def __init__(self, *args):
-            self.slots = threading.BoundedSemaphore(8)
-            super().__init__(*args)
-
-        def process_request(self, request, address):
-            if not self.slots.acquire(blocking=False):
-                try:
-                    request.sendall(b'{"ok":false,"code":"UNAVAILABLE","error":"Manager busy"}\n')
-                finally:
-                    self.shutdown_request(request)
-                return
-            try:
-                super().process_request(request, address)
-            except BaseException:
-                self.slots.release()
-                raise
-
-        def process_request_thread(self, request, address):
-            try:
-                super().process_request_thread(request, address)
-            finally:
-                self.slots.release()
-
-    server = Server(str(path), Handler)
+    server = BoundedUnixStreamServer(str(path), Handler, max_workers=8,
+                                     busy_response=b'{"ok":false,"code":"UNAVAILABLE","error":"Manager busy"}\n')
     os.chmod(path, 0o600)
     manager.start()
     server.serve_forever()

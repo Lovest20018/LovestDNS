@@ -9,6 +9,7 @@ import threading
 
 import pytest
 from runtime import observer, resources, entrypoint, component, dns_listeners
+from runtime.ipc_server import BoundedThreadingMixIn
 
 
 @pytest.mark.parametrize('nonfinite', [False, True])
@@ -30,6 +31,22 @@ def test_collector_publishes_serialized_snapshot(monkeypatch, nonfinite):
         assert 'error' in collector.snapshot
     else:
         assert collector.snapshot == {'schema_version': 1, 'records': [7]}
+
+
+def test_ipc_worker_limit_releases_slot_if_start_fails(monkeypatch):
+    class Server(BoundedThreadingMixIn, socketserver.TCPServer):
+        pass
+
+    def fail_start(*_):
+        raise RuntimeError('thread could not start')
+
+    monkeypatch.setattr(socketserver.ThreadingMixIn, 'process_request', fail_start)
+    with Server(('127.0.0.1', 0), socketserver.BaseRequestHandler, bind_and_activate=False,
+                max_workers=1, busy_response=b'{"error":"busy"}\n') as service:
+        with pytest.raises(RuntimeError, match='thread could not start'):
+            service.process_request(None, None)
+        assert service.slots.acquire(blocking=False)
+        service.slots.release()
 
 
 @pytest.mark.skipif(not hasattr(socket, 'AF_UNIX'), reason='Unix sockets unavailable')

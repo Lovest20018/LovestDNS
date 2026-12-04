@@ -6,11 +6,11 @@ from pathlib import Path
 import re
 import secrets
 import sqlite3
-import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from runtime.atomic_io import atomic_json
 
 REPOSITORY = 'Lovest20018/LovestDNS'
 ASSET = 'lovestdns-native-debian-amd64.tar.gz'
@@ -86,26 +86,6 @@ def read_json(path, default=None):
     if not isinstance(value, dict):
         raise UpdateError('更新记录格式无效')
     return value
-
-
-def atomic_json(path, value):
-    path = Path(path)
-    descriptor, temporary = tempfile.mkstemp(prefix='.update-', dir=path.parent)
-    try:
-        with os.fdopen(descriptor, 'w', encoding='utf-8') as target:
-            json.dump(value, target, ensure_ascii=False)
-            target.write('\n')
-            target.flush()
-            os.fsync(target.fileno())
-        os.replace(temporary, path)
-        if os.name != 'nt':
-            directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
-    finally:
-        Path(temporary).unlink(missing_ok=True)
 
 
 @contextmanager
@@ -291,10 +271,14 @@ def checked_release(version=None, *, opener=None, channel='stable'):
         releases = [release for release in releases if not release['prerelease']]
     if version is not None:
         releases = [release for release in releases if release['version'] == version]
+    else:
+        releases = [release for release in releases if _version_precedence(release['version']) is not None]
     if not releases:
         raise UpdateError('未找到完整发布的正式版 Debian amd64 原生安装包' if channel == 'stable'
                           else '未找到完整发布的 Debian amd64 原生安装包')
-    release = max(releases, key=lambda item: item['published_at'])
+    # Explicit version requests identify one tag. Automatic checks order only
+    # comparable releases by SemVer, irrespective of their publication dates.
+    release = releases[0] if version is not None else max(releases, key=lambda item: _version_precedence(item['version']))
     url = f'https://github.com/{REPOSITORY}/releases/download/v{release["version"]}/{ASSET}.sha256'
     checksum = fetch(url, 4096).decode('ascii').strip()
     match = re.fullmatch(r'([a-f0-9]{64})  ' + re.escape(ASSET), checksum)

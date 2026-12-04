@@ -5,11 +5,11 @@ import os
 from pathlib import Path
 import socket
 import struct
-import tempfile
 import time
 import xmlrpc.client
 
 from runtime.configuration import prepare, read_bounded
+from runtime.atomic_io import atomic_file
 from runtime.locking import CONFIG_FILES, CORE_RELOAD, REDIS_SNAPSHOT, maintenance_locks
 from runtime.observer import UnixTransport, process_status, redis_stats
 
@@ -18,29 +18,6 @@ class ActionFailed(RuntimeError):
     def __init__(self, message, details=None):
         super().__init__(message)
         self.details = details or {}
-
-
-def atomic_file(path, data, *, mode=None):
-    path = Path(path)
-    if path.is_symlink():
-        raise ValueError("Refusing symbolic-link configuration files")
-    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}-", dir=path.parent)
-    try:
-        with os.fdopen(descriptor, "wb") as stream:
-            if mode is not None:
-                os.chmod(temporary, mode)
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-        if os.name == "posix":
-            directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
-    finally:
-        Path(temporary).unlink(missing_ok=True)
 
 
 class CoreActions:

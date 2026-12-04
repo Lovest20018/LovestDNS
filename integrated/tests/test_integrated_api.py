@@ -142,6 +142,34 @@ def test_file_read_uses_published_bytes_while_config_write_has_a_pending_intent(
         assert server.history.has_pending(filename)
 
 
+def test_legacy_file_route_shares_versioned_bounded_reader(client, monkeypatch):
+    api, data, _ = client
+    filename = 'custom_env.ini'
+    target = data / filename
+    legacy, versioned = f'/api/file/{filename}', f'/api/v1/file/{filename}'
+    assert server.app.view_functions['api_read_file'] is server.api_read_file
+
+    target.write_bytes(b'VALUE="old"\r\n')
+    old = api.get(legacy, headers=AUTH)
+    new = api.get(versioned, headers=AUTH)
+    assert old.status_code == new.status_code == 200
+    assert old.get_json() == new.get_json()['data']
+    assert old.get_etag() == new.get_etag() == (server.file_revision(target.read_bytes()), False)
+
+    target.write_bytes(b'#' * (server.base.FILE_SIZE_LIMITS[filename] + 1))
+    original_open = Path.open
+
+    def reject_oversized_read(path, *args, **kwargs):
+        assert path != target, 'Oversized configuration must be rejected before reading'
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'open', reject_oversized_read)
+    old = api.get(legacy, headers=AUTH)
+    new = api.get(versioned, headers=AUTH)
+    assert old.status_code == new.status_code == 413
+    assert old.get_json()['error'] == new.get_json()['error']['message'] == 'File too large'
+
+
 def test_history_failure_prevents_configuration_write(client, monkeypatch):
     api, data, _ = client
     target = data / "custom_env.ini"

@@ -13,7 +13,9 @@ import threading
 import time
 import uuid
 
+from runtime.atomic_io import atomic_json
 from runtime.filter_events import CoreEvents
+from runtime.ipc_server import BoundedUnixStreamServer
 from runtime.query_capture import PacketSocket, local_addresses
 from runtime.query_store import MAX_AGE, Store
 from runtime.query_wire import Correlator, MAX_PENDING, MAX_STREAMS, WAIT_SECONDS
@@ -40,36 +42,6 @@ OBSERVED_NUMBERS = {'hours': (1, 24), 'limit': (1, 100), 'offset': (0, 100000),
 COVERAGE_LOSS = ('kernel_drops', 'queue_drops', 'storage_drops', 'storage_errors', 'pending_evictions',
                  'stream_evictions', 'tcp_gaps', 'tcp_untracked_packets', 'discarded_pending',
                  'discarded_events', 'unparsed_packets', 'invalid_timing', 'capture_errors', 'core_event_drops')
-
-
-class RecorderAdmission(socketserver.ThreadingMixIn):
-    daemon_threads = True
-
-    def __init__(self, *args):
-        self.slots = threading.BoundedSemaphore(4)
-        super().__init__(*args)
-
-    def process_request(self, request, address):
-        if not self.slots.acquire(blocking=False):
-            try:
-                request.setblocking(False)
-                request.sendall(IPC_BUSY_RESPONSE)
-            except OSError:
-                pass
-            finally:
-                self.shutdown_request(request)
-            return
-        try:
-            super().process_request(request, address)
-        except BaseException:
-            self.slots.release()
-            raise
-
-    def process_request_thread(self, request, address):
-        try:
-            super().process_request_thread(request, address)
-        finally:
-            self.slots.release()
 
 
 class QueryRetry(RuntimeError):
@@ -220,16 +192,7 @@ class Recorder:
         with self.storage_lock, self.lock:
             if self.settings.is_symlink():
                 raise ValueError('查询采集设置不可写')
-            temporary = self.settings.with_name('.query-recording-' + uuid.uuid4().hex)
-            try:
-                with temporary.open('x', encoding='utf-8') as target:
-                    temporary.chmod(0o600)
-                    target.write(json.dumps({'enabled': enabled}))
-                    target.flush()
-                    os.fsync(target.fileno())
-                os.replace(temporary, self.settings)
-            finally:
-                temporary.unlink(missing_ok=True)
+            atomic_json(self.settings, {'enabled': enabled})
             if self.enabled != enabled:
                 self.generation += 1
                 self.summary_cache.clear()
@@ -618,11 +581,8 @@ def main():
     path = run / 'query-recorder.sock'
     path.unlink(missing_ok=True)
 
-    class Server(RecorderAdmission, socketserver.UnixStreamServer):
-        pass
-
     try:
-        with Server(str(path), Handler) as service:
+        with BoundedUnixStreamServer(str(path), Handler, max_workers=4, busy_response=IPC_BUSY_RESPONSE) as service:
             path.chmod(0o600)
             service.serve_forever(poll_interval=.2)
     finally:

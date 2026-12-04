@@ -249,9 +249,12 @@ def release(version, published, **changes):
 
 
 def test_latest_native_release_includes_prereleases_and_ignores_incomplete_or_draft(monkeypatch):
-    values = [release('test.old', '2026-01-01T00:00:00Z'), release('test.new', '2026-02-01T00:00:00Z'),
-              release('test.draft', '2026-04-01T00:00:00Z', draft=True),
-              release('test.incomplete', '2026-05-01T00:00:00Z', assets=[])]
+    values = [release('0.2.9', '2026-04-01T00:00:00Z', prerelease=False),
+              release('0.2.10-rc.2', '2026-03-01T00:00:00Z'),
+              release('0.2.10-rc.10', '2026-01-01T00:00:00Z'),
+              release('0.3.0', '2026-05-01T00:00:00Z', draft=True),
+              release('0.4.0', '2026-06-01T00:00:00Z', assets=[]),
+              release('test.nonsemver', '2026-07-01T00:00:00Z')]
     urls = []
     def fetch(url, limit):
         urls.append(url)
@@ -259,8 +262,16 @@ def test_latest_native_release_includes_prereleases_and_ignores_incomplete_or_dr
                 if url.endswith('.sha256') else json.dumps(values).encode())
     monkeypatch.setattr(update, 'public_bytes', fetch)
     result = update.checked_release(channel='preview')
-    assert result['version'] == 'test.new' and result['prerelease'] is True and result['archive_sha256'] == 'a' * 64
-    assert urls[1] == f'https://github.com/{update.REPOSITORY}/releases/download/vtest.new/{update.ASSET}.sha256'
+    assert result['version'] == '0.2.10-rc.10' and result['prerelease'] is True and result['archive_sha256'] == 'a' * 64
+    assert urls[1] == f'https://github.com/{update.REPOSITORY}/releases/download/v0.2.10-rc.10/{update.ASSET}.sha256'
+
+
+def test_preview_prefers_final_release_over_its_later_published_prerelease(monkeypatch):
+    values = [release('1.0.0-rc.10', '2026-06-01T00:00:00Z'),
+              release('1.0.0', '2026-01-01T00:00:00Z', prerelease=False)]
+    monkeypatch.setattr(update, 'public_bytes', lambda url, limit: (
+        ('a' * 64 + '  ' + update.ASSET).encode() if url.endswith('.sha256') else json.dumps(values).encode()))
+    assert update.checked_release(channel='preview')['version'] == '1.0.0'
 
 
 @pytest.mark.parametrize('fault', ['url', 'asset', 'duplicate', 'size', 'version'])
@@ -288,9 +299,9 @@ def test_metadata_and_checksum_share_explicit_update_transport(monkeypatch):
     def fetch(url, limit, *, opener):
         seen.append(opener)
         return (('a' * 64 + '  ' + update.ASSET).encode() if url.endswith('.sha256')
-                else json.dumps(release('test.new', '2026-02-01T00:00:00Z', prerelease=False)).encode())
+                else json.dumps(release('0.2.10', '2026-02-01T00:00:00Z', prerelease=False)).encode())
     monkeypatch.setattr(update, 'public_bytes', fetch)
-    assert update.checked_release(opener=marker)['version'] == 'test.new'
+    assert update.checked_release(opener=marker)['version'] == '0.2.10'
     assert seen == [marker, marker]
 
 

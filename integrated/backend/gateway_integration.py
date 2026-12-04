@@ -4,7 +4,6 @@ import http.client
 import ipaddress
 import json
 import math
-import os
 from pathlib import Path
 import re
 import socket
@@ -18,6 +17,7 @@ from werkzeug.exceptions import BadRequest, Conflict, Forbidden, ServiceUnavaila
 from browser_auth import current_session, csrf_valid
 from runtime.locking import CONFIG_FILES, MaintenanceBusy, maintenance_locks
 from runtime.admission import slots, CapacityBusy
+from runtime.atomic_io import atomic_json
 
 LIMIT = 512 * 1024
 FEATURES = ('connections', 'connection_history', 'persistent_history', 'mihomo_connection_snapshots', 'fakeip_lookup')
@@ -124,14 +124,7 @@ class Store:
         with maintenance_locks(self.root / 'gateway-config-lock', CONFIG_FILES):
             if self.read().get('revision') != expected: raise Conflict('联动配置已改变，请重新读取')
             value = {**value, 'revision': uuid.uuid4().hex}
-            temp = self.root / ('.gateway-' + uuid.uuid4().hex)
-            fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            try:
-                with os.fdopen(fd, 'w', encoding='utf-8') as stream:
-                    json.dump(value, stream); stream.flush(); os.fsync(stream.fileno())
-                os.replace(temp, self.path)
-            finally:
-                temp.unlink(missing_ok=True)
+            atomic_json(self.path, value)
         return self.public(value)
 
 def summary(config):
