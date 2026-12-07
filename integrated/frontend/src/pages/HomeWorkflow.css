@@ -59,8 +59,6 @@
 .suite-home-component { min-width:0; padding:13px 0; border-bottom:1px solid var(--suite-line); }
 .suite-home-component>summary { display:flex; justify-content:space-between; align-items:center; gap:8px; list-style:none; }
 .suite-home-component>summary::-webkit-details-marker { display:none; }
-.suite-home-component>summary::after { content:'+'; color:var(--suite-muted); }
-.suite-home-component[open]>summary::after { content:'−'; }
 .suite-home-component>summary>span:first-child { min-width:0; flex:1; }
 .suite-home-component strong { font-size:13px; overflow-wrap:anywhere; }
 .suite-home-component small { display:block; color:var(--suite-muted); margin-top:3px; }
