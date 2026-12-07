@@ -343,7 +343,7 @@ body { min-width: 0; }
 .suite-main[data-width=form] { --content-width: 1240px; }
 .suite-content-inner { max-width: var(--content-width); margin-inline: auto; }
 @media (min-width: 901px) {
-  .suite-topbar { padding-inline-start: max(34px, calc((100% - var(--content-width)) / 2)); }
+  .suite-topbar { padding-inline: max(34px, calc((100% - var(--content-width)) / 2)); }
 }
 .suite-page-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .suite-page-heading p { margin-top: 4px; color: var(--ui-muted); }
@@ -372,3 +372,7 @@ body { min-width: 0; }
   .suite-collapse { display: none; }
   .suite-top-actions :is(button,summary) { min-width: 44px; min-height: 44px; }
 }
+
+.suite-page-title-row { display: flex; align-items: center; gap: 8px; }
+.suite-topbar .suite-icon-button { border-radius: var(--ui-radius-pill); }
+.is-collapsed .suite-nav a.is-active::before { inset-inline-start: 0; }

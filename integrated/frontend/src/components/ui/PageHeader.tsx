@@ -10,7 +10,7 @@ interface Props {
 
 export function PageHeader({ title, headingRef, subtitle, actions, badge }: Props) {
   return <header className="suite-page-heading">
-    <div><h1 ref={headingRef} tabIndex={-1}>{title}</h1>{badge}{subtitle && <p>{subtitle}</p>}</div>
+    <div><div className="suite-page-title-row"><h1 ref={headingRef} tabIndex={-1}>{title}</h1>{badge}</div>{subtitle && <p>{subtitle}</p>}</div>
     {actions}
   </header>;
 }

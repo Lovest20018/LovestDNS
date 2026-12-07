@@ -1,4 +1,4 @@
-import { Activity, ArrowUpRight, RefreshCw } from 'lucide-react';
+import { Activity, ArrowUpRight, Clock3, Network, RefreshCw, ShieldCheck } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { diagnosticHash, parseDiagnosticRoute } from '../diagnosticRoute';
@@ -10,7 +10,8 @@ import { navigationPosition, restoreQueryPosition, useQueryHistory } from '../qu
 import { sourceAddressKey, useSourceDevices } from '../sourceDevices';
 import type { SourceDevice } from '../sourceDevices';
 import { SourceAddress } from './SourceDevices';
-import { Empty, Notice, Section } from './SuiteUI';
+import { MetricCard } from './ui/MetricCard';
+import { Empty, Notice } from './SuiteUI';
 import BlockedQueries from './BlockedQueries';
 import './QueryAnalytics.css';
 
@@ -81,19 +82,23 @@ function QueryAnalytics({ instance, paused }: { instance: string; paused: boolea
   }, [hours, instance, paused, refresh, keepSnapshot, reloadDevices]);
 
   const result = data && data.end - data.start === hours * 3600 ? data : null;
-  return <Section title="解析概览" subtitle={result ? fullTime(result.start) + ' – ' + fullTime(result.end) : undefined} icon={Activity} actions={<div className="query-analytics-actions">
-    <select className="form-select" aria-label="统计时间范围" value={hours}
-      onChange={event => {
-        const next = event.target.value === '24' ? 24 : 1;
-        setRetained(false); setHours(next); history.write({ hours: next, summary: null, expanded });
-      }}>
-      <option value="1">最近 1 小时</option><option value="24">最近 24 小时</option>
-    </select>
-    <button type="button" className="btn btn-secondary btn-sm" aria-label="刷新解析概览"
-      onClick={() => { reloadDevices(); setRetained(false); setRefresh(value => value + 1); }} disabled={loading}><RefreshCw size={14} /></button>
-  </div>}>
+  return <section className="query-analytics" aria-label="解析概览">
+    <header className="analytics-heading"><div><h2>解析概览</h2>
+      {result && <small>{fullTime(result.start)} – {fullTime(result.end)}</small>}</div>
+      <div className="query-analytics-actions">
+        <select className="form-select" aria-label="统计时间范围" value={hours}
+          onChange={event => {
+            const next = event.target.value === '24' ? 24 : 1;
+            setRetained(false); setHours(next); history.write({ hours: next, summary: null, expanded });
+          }}>
+          <option value="1">最近 1 小时</option><option value="24">最近 24 小时</option>
+        </select>
+        <button type="button" className="btn btn-secondary btn-sm" aria-label="刷新解析概览"
+          onClick={() => { reloadDevices(); setRetained(false); setRefresh(value => value + 1); }} disabled={loading}><RefreshCw size={14} /></button>
+      </div>
+    </header>
     {error && <Notice tone="error">{error}</Notice>}
-    {result ? <div onClickCapture={event => {
+    {result ? <div className="analytics-panels" onClickCapture={event => {
       const position = navigationPosition(event);
       if (position) history.write({ hours, summary: result, expanded }, position);
     }}><AnalyticsContent data={result} owners={owners} matchesCatalog={!result.catalog_revision || !catalogRevision
@@ -101,7 +106,7 @@ function QueryAnalytics({ instance, paused }: { instance: string; paused: boolea
       const next = expanded.includes(title) ? expanded.filter(value => value !== title) : [...expanded, title];
       setExpanded(next); history.write({ hours, summary: null, expanded: next });
     }} /></div> : !error && <Empty title="正在读取解析概览" />}
-  </Section>;
+  </section>;
 }
 
 export default memo(QueryAnalytics);
@@ -115,56 +120,71 @@ function AnalyticsContent({ data, owners, matchesCatalog, expanded, toggle }: { 
     ? { deviceId: item.device_id, deviceRevision: item.binding_revision } : { source: item.value };
   const sourceRanks = (matchesCatalog && data.device_sources) || data.sources;
   const blockRanks = (matchesCatalog && data.blocked_device_sources) || data.blocked_sources;
-  const peak = Math.max(1, ...data.buckets.map(bucket => bucket.count));
   const hasCoverage = data.buckets.some(bucket => bucket.coverage !== 'unknown');
-  const knownBuckets = data.buckets.filter(bucket => bucket.coverage === 'complete').length;
   if (!data.status.enabled && !data.total) return <Notice>查询记录已关闭。<a href="#/diagnostics?tab=records&manage=1">管理采集</a></Notice>;
   return <>
     {!data.status.enabled && <Notice>查询记录已关闭。<a href="#/diagnostics?tab=records&manage=1">管理采集</a></Notice>}
     {data.status.enabled && !data.status.active && <Notice>正在等待入口采集恢复。{!hasCoverage && '当前时段覆盖未知。'}</Notice>}
-    <div className="query-analytics-trend">
-      <dl className="query-analytics-kpis">
-        <div><dt>已记录查询</dt><dd><a href={link()} data-query-focus="total">{data.total.toLocaleString()}</a></dd></div>
-        <div><dt>已确认拦截</dt><dd><a href={link({ decision: 'block' })} data-query-focus="blocked">{data.evaluated ? data.blocked.toLocaleString() : '—'}</a></dd>
-          <small>{data.evaluated ? `${data.evaluated.toLocaleString()} 条有过滤判定 · ${(data.total - data.evaluated).toLocaleString()} 条无判定` : '尚无过滤判定样本'}</small></div>
-        <div><dt>活跃来源 IP</dt><dd>{data.source_count.toLocaleString()}</dd></div>
-        <div><dt>P95 响应耗时</dt><dd>{data.p95_ms === null ? '—' : data.p95_ms.toFixed(2) + ' ms'}</dd>
-          <small>{data.latency_samples.toLocaleString()} 个响应样本
-            {Object.keys(data.latency_scopes).length > 1 ? ' · 混合采集口径'
-              : data.latency_scopes.mosdns_entry_processing ? ' · 核心处理' : data.latency_scopes.passive_entry_packet_interval ? ' · 入口报文间隔' : ''}
-          </small></div>
-      </dl>
-      <div className="query-analytics-chart-wrap">
-        <div className="query-analytics-chart-heading"><h3>查询量</h3><a className="analytics-log-link" href={link()} data-query-focus="analytics-records">查询记录<ArrowUpRight size={14} /></a></div>
-        <div className="query-analytics-chart" aria-label="查询量时间图">
-          {data.buckets.map((bucket, index) => {
-            const coverage = bucket.coverage === 'complete' ? '覆盖完整' : bucket.coverage === 'partial' ? '部分覆盖' : '覆盖未知';
-            const label = localTime(bucket.start) + ' – ' + localTime(bucket.end) + '，' + bucket.count + ' 条，' + coverage;
-            const height = bucket.count ? Math.max(4, 100 * bucket.count / peak) + '%' : undefined;
-            return <a key={bucket.start} href={link({ start: bucket.start, end: bucket.end })}
-              aria-label={label} title={label} data-query-focus={`bucket:${bucket.start}`} className={'query-analytics-bucket ' + bucket.coverage}>
-              <span className="query-analytics-bar" style={{ height }} data-count={bucket.count} />
-              {index % Math.ceil(data.buckets.length / 6) === 0 && <small>{localTime(bucket.start)}</small>}
-            </a>;
-          })}
-        </div>
-        <p className="query-analytics-key">
-          <span><i className="complete" /> 覆盖完整</span><span><i className="partial" /> 部分覆盖</span>
-          <span><i className="unknown" /> 覆盖未知</span>
-          {knownBuckets < data.buckets.length && <span>缺口时段仅统计保留的记录</span>}
-        </p>
-      </div>
+    <div className="query-analytics-kpis">
+      <MetricCard label="已记录查询" icon={<><Activity className="metric-symbol" /><ArrowUpRight className="metric-arrow" /></>} value={<a href={link()} aria-label={`已记录查询 ${data.total}，查看记录`} data-query-focus="total">{data.total.toLocaleString()}</a>} />
+      <MetricCard label="已确认拦截" icon={<><ShieldCheck className="metric-symbol" /><ArrowUpRight className="metric-arrow" /></>} value={<a href={link({ decision: 'block' })} aria-label="查看已确认拦截记录" data-query-focus="blocked">{data.evaluated ? data.blocked.toLocaleString() : '—'}</a>}
+        detail={data.evaluated ? `占已判定 ${(100 * data.blocked / data.evaluated).toFixed(1)}% · ${data.evaluated.toLocaleString()} 条有过滤判定 · ${(data.total - data.evaluated).toLocaleString()} 条无判定` : '尚无过滤判定样本'} />
+      <MetricCard label="活跃来源 IP" icon={<Network />} value={data.source_count.toLocaleString()} />
+      <MetricCard label="P95 响应耗时" icon={<Clock3 />} value={data.p95_ms === null ? '—' : data.p95_ms.toFixed(2) + ' ms'}
+        detail={`${data.latency_samples.toLocaleString()} 个响应样本${Object.keys(data.latency_scopes).length > 1 ? ' · 混合采集口径'
+          : data.latency_scopes.mosdns_entry_processing ? ' · 核心处理' : data.latency_scopes.passive_entry_packet_interval ? ' · 入口报文间隔' : ''}`} />
     </div>
+    <QueryVolume buckets={data.buckets} link={link} />
     <div className="query-analytics-ranks">
       <Ranking title={matchesCatalog && data.device_sources ? '来源设备排行' : '来源 IP 排行'} items={sourceRanks}
         owners={owners} expanded={expanded} toggle={toggle} href={item => link(sourceTarget(item))} />
       <Ranking title="热门域名" items={data.domains} expanded={expanded} toggle={toggle} href={item => link({ exactDomain: item.value })} />
-      {!!blockRanks.length && <Ranking title="拦截来源排行" items={blockRanks}
-        owners={owners} expanded={expanded} toggle={toggle} href={item => link({ ...sourceTarget(item), decision: 'block' })} />}
+      <Ranking title="拦截来源排行" items={blockRanks}
+        owners={owners} expanded={expanded} toggle={toggle} href={item => link({ ...sourceTarget(item), decision: 'block' })} />
     </div>
     {data.device_sources && <p className="suite-note">{matchesCatalog ? '设备排行按当前 IP 绑定归并。' : '正在同步设备备注。'}</p>}
     <BlockedQueries key={data.end - data.start} windowData={data} />
   </>;
+}
+
+const coverageLabel = { complete: '覆盖完整', partial: '部分覆盖', unknown: '覆盖未知' };
+
+function QueryVolume({ buckets, link }: {
+  buckets: QuerySummary['buckets']; link: (patch?: Partial<DiagnosticRoute>) => string;
+}) {
+  const [hovered, setHovered] = useState<number | null>(null);
+  const [focused, setFocused] = useState<number | null>(null);
+  const current = buckets.find(bucket => bucket.start === (hovered ?? focused));
+  const peak = Math.max(0, ...buckets.map(bucket => bucket.count));
+  return <section className="card query-analytics-chart-wrap" aria-label="查询量趋势">
+    <header className="query-analytics-chart-heading"><h3>查询量趋势</h3>
+      <a className="analytics-log-link" href={link()} data-query-focus="analytics-records">查询记录<ArrowUpRight size={14} /></a>
+    </header>
+    <div className="analytics-plot" onPointerLeave={() => setHovered(null)} onBlur={event => {
+      if (!event.currentTarget.contains(event.relatedTarget)) setFocused(null);
+    }} onKeyDown={event => { if (event.key === 'Escape') { setHovered(null); setFocused(null); } }}>
+      <div className="analytics-axis" aria-hidden="true"><span>{peak || ''}</span><span>{peak ? peak / 2 : ''}</span><span>0</span></div>
+      <div className="analytics-scroll"><div className="query-analytics-chart" style={{ '--bucket-count': buckets.length } as CSSProperties}>
+        {buckets.map((bucket, index) => {
+          const label = `${fullTime(bucket.start)} – ${fullTime(bucket.end)}，${bucket.count} 条，${coverageLabel[bucket.coverage]}`;
+          return <a key={bucket.start} href={link({ start: bucket.start, end: bucket.end })} aria-label={label}
+            onPointerEnter={() => setHovered(bucket.start)} onFocus={() => { setHovered(null); setFocused(bucket.start); }}
+            data-query-focus={`bucket:${bucket.start}`} className={`query-analytics-bucket ${bucket.coverage}`}>
+            <span className="query-analytics-bar" data-query-focus={`bucket:${bucket.start}`} data-count={bucket.count}
+              style={{ height: `${peak ? 100 * bucket.count / peak : 0}%` }} />
+            {index % Math.ceil(buckets.length / 6) === 0 && <small>{localTime(bucket.start)}</small>}
+          </a>;
+        })}
+      </div></div>
+      {current && <div className="analytics-tooltip" role="tooltip">
+        <span>{fullTime(current.start)} – {fullTime(current.end)}</span>
+        <strong>{current.count.toLocaleString()} 条 · {coverageLabel[current.coverage]}</strong>
+      </div>}
+    </div>
+    <p className="query-analytics-key">{Object.entries(coverageLabel).map(([key, label]) => <span key={key}><i className={key} />{label}</span>)}
+      {buckets.some(bucket => bucket.coverage !== 'complete') && <span>缺口时段仅统计保留的记录</span>}
+    </p>
+  </section>;
 }
 
 function Ranking({ title, items, href, owners, expanded, toggle }: { title: string; items: QueryDeviceRank[]; href: (item: QueryDeviceRank) => string;
@@ -172,7 +192,7 @@ function Ranking({ title, items, href, owners, expanded, toggle }: { title: stri
   const open = expanded.includes(title);
   const largest = Math.max(1, ...items.map(item => item.count));
   const visible = open ? items : items.slice(0, 5);
-  return <div className="query-analytics-ranking"><h3>{title}</h3>
+  return <div className="card query-analytics-ranking"><h3>{title}</h3>
     {items.length ? <ul>{visible.map(item => <li key={item.value}>
       <a className="analytics-rank-link" href={href(item)} data-query-focus={`${title}:${item.value}`}
         style={{ '--rank-width': (item.count / largest * 100) + '%' } as CSSProperties}>

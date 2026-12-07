@@ -72,7 +72,7 @@ export default function BlockedQueries({ windowData }: { windowData?: Pick<Query
     memory.dismissRestoration();
   };
   if (!allowed) return null;
-  return <section className="blocked-queries" aria-label="最近拦截" onClickCapture={event => {
+  return <section className="card blocked-queries" aria-label="最近拦截" onClickCapture={event => {
     const position = navigationPosition(event);
     if (position) memory.write({ ...memory.value, snapshot: data?.snapshot }, { ...position, focus: open ? `block:${open}` : position.focus });
   }}>
@@ -96,7 +96,7 @@ export default function BlockedQueries({ windowData }: { windowData?: Pick<Query
           onClick={() => memory.write({ ...memory.value, open: open === event.id ? '' : event.id })}>{event.domain}</button>
         <a href={diagnosticHash({ ...route, source: event.source_ip, decision: '' })} data-query-focus={`block-source:${event.id}`}>
           <SourceAddress ip={event.source_ip} name={owners[sourceAddressKey(event.source_ip)]?.name} /></a>
-        <span>{event.filter?.source || '—'}</span><time>{when(event.observed_at)}</time></div>
+        <span className="blocked-source-tag">{event.filter?.source || '—'}</span><time>{when(event.observed_at)}</time></div>
       {open === event.id && <QueryDetails event={event} route={route} />}
     </li>)}</ul>
     {pages && <footer className="blocked-query-pages">

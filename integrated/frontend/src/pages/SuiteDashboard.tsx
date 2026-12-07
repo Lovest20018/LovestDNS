@@ -12,6 +12,7 @@ import { componentSummary, CORE } from '../runtimePresentation';
 import { dnsAddress, entryListeners } from '../dnsListeners';
 import { processFingerprint } from '../queryEvidence';
 import { copyTextFromPage } from '../copyText';
+import { Badge } from '../components/ui/Badge';
 import QueryAnalytics from '../components/QueryAnalytics';
 import { isActiveTask, taskLabel, TASK_NAMES, useMaintenance } from '../maintenanceContext';
 import './SuitePage.css';
@@ -99,47 +100,51 @@ export default function SuiteDashboard() {
   });
   const [firstAlert, ...otherAlerts] = alerts.sort((a, b) => severity[a.tone] - severity[b.tone]);
   return <div className="suite-page suite-home">
-    <section className="card suite-home-health" data-healthy={!!runtime?.core_healthy && !activeConfig && !historical && !error} aria-label="DNS 状态与待处理操作">
-      <div className="suite-home-health-main">
-        <p className="suite-home-instance"><Network size={15} />{caps.name}</p>
-        <div role="status">
-          <h2><Activity size={21} aria-hidden="true" />{activeConfig ? `${error || readError ? '上次看到 · ' : ''}${taskLabel(activeConfig)}` : process}</h2>
-          <p>{activeConfig ? `任务更新于 ${when(activeConfig.updated)}`
-            : runtime ? `进程状态采样于 ${when(runtime.sampled_at)}` : runtimeError ? '运行状态暂不可用' : '正在连接 DNS 实例'}</p>
+    <div className="suite-home-control">
+      <section className="card suite-home-health" data-task={!!activeConfig} data-healthy={!!runtime?.core_healthy && !activeConfig && !historical && !error} aria-label="DNS 状态与待处理操作">
+        <div className="suite-home-health-main">
+          <p className="suite-home-instance"><Network size={15} />{caps.name}</p>
+          <div role="status">
+            <h2><Activity size={21} aria-hidden="true" />{activeConfig ? `${error || readError ? '上次看到 · ' : ''}${taskLabel(activeConfig)}` : process}</h2>
+            <p>{activeConfig ? `任务更新于 ${when(activeConfig.updated)}`
+              : runtime ? `进程状态采样于 ${when(runtime.sampled_at)}` : runtimeError ? '运行状态暂不可用' : '正在连接 DNS 实例'}</p>
+          </div>
+          <div className="suite-home-actions">{activeConfig ? <a className="btn btn-primary" href="#/system?tab=tasks">查看任务进度</a> : caps.permissions.diagnose && <button className="btn btn-primary" disabled={checking || !!error} onClick={() => void runProbe()}>
+            {checking ? '正在测试解析…' : '测试本机解析'}</button>}
+            <a className="btn btn-ghost" href="#/diagnostics?tab=query&help=device">检查设备接入<ArrowUpRight size={13} /></a>
+            <a className="btn btn-ghost" href="#/system?tab=status">查看运行状态<ArrowUpRight size={13} /></a></div>
+          <div className="suite-probe-region" aria-live="polite" aria-atomic="true">
+            {checking && <p>正在向本机 DNS 查询两个样本域名…</p>}
+            {checkError && <div className="suite-probe-result is-failed">
+              <strong>未能完成本机解析测试</strong>
+              <p>请重新测试，或在「查询与诊断」中单独查询域名。</p>
+              <details><summary>请求详情</summary><p>{checkError}</p></details>
+            </div>}
+            {result && <div className={`suite-probe-result ${probeHistorical ? 'is-historical' : result.pass ? 'is-passed' : 'is-failed'}`}>
+              <strong>{probeHistorical && '历史样本 · '}{result.pass ? '本机解析测试通过' : '部分或全部样本解析失败'}</strong>
+              <small className="suite-probe-summary">{dnsAddress(result.server, result.port)} · {probeSamples.filter(sample => sample.resolved).length} / {probeSamples.length} 个域名取得 A 记录</small>
+              <ul>{probeSamples.map(sample => <li key={sample.domain}>
+                <code>{sample.domain}</code><Badge tone={probeHistorical ? 'neutral' : sample.resolved ? 'good' : 'error'}>{probeResultText(sample)}</Badge>
+                {typeof sample.result.elapsed_ms === 'number' && <small className="suite-probe-latency">{sample.result.elapsed_ms} ms</small>}
+                {!sample.resolved && caps.permissions.diagnose && <a href={`#/diagnostics?tab=query&domain=${encodeURIComponent(sample.domain)}`}>
+                  主动查询<ArrowUpRight size={13} aria-hidden="true" />
+                </a>}
+              </li>)}</ul>
+              <small>从本机服务发起 · {probeTime !== undefined ? when(probeTime) : '查询时间未返回'}</small>
+            </div>}
+          </div>
         </div>
-        <div className="suite-home-actions">{activeConfig ? <a className="btn btn-primary" href="#/system?tab=tasks">查看任务进度</a> : caps.permissions.diagnose && <button className="btn btn-primary" disabled={checking || !!error} onClick={() => void runProbe()}>
-          {checking ? '正在测试解析…' : '测试本机解析'}</button>}
-          <a href="#/diagnostics?tab=query&help=device">检查设备接入<ArrowUpRight size={13} /></a>
-          <a href="#/system?tab=status">查看运行状态<ArrowUpRight size={13} /></a></div>
-        <div className="suite-probe-region" aria-live="polite" aria-atomic="true">
-          {checking && <p>正在向本机 DNS 查询两个样本域名…</p>}
-          {checkError && <div className="suite-probe-result is-failed">
-            <strong>未能完成本机解析测试</strong>
-            <p>请重新测试，或在「查询与诊断」中单独查询域名。</p>
-            <details><summary>请求详情</summary><p>{checkError}</p></details>
-          </div>}
-          {result && <div className={`suite-probe-result ${probeHistorical ? 'is-historical' : result.pass ? 'is-passed' : 'is-failed'}`}>
-            <strong>{probeHistorical && '历史样本 · '}{result.pass ? '本机解析测试通过' : '部分或全部样本解析失败'}</strong>
-            <small>{dnsAddress(result.server, result.port)} · {probeSamples.filter(sample => sample.resolved).length} / {probeSamples.length} 个域名取得 A 记录</small>
-            <ul>{probeSamples.map(sample => <li key={sample.domain}>
-              <code>{sample.domain}</code><span>{probeResultText(sample)}{typeof sample.result.elapsed_ms === 'number' ? ` · ${sample.result.elapsed_ms} ms` : ''}</span>
-              {!sample.resolved && caps.permissions.diagnose && <a href={`#/diagnostics?tab=query&domain=${encodeURIComponent(sample.domain)}`}>
-                主动查询<ArrowUpRight size={13} aria-hidden="true" />
-              </a>}
-            </li>)}</ul>
-            <small>从本机服务发起 · {probeTime !== undefined ? when(probeTime) : '查询时间未返回'}</small>
-          </div>}
-        </div>
-      </div>
-      <div className="suite-home-followup suite-home-entry">
+      </section>
+      <section aria-label="入口与防护" className="card suite-home-followup suite-home-entry">
         <div><h3><Radio size={16} />{caps.deployment === 'container' ? '容器内 DNS 入口' : 'DNS 监听入口'}</h3>
           <DnsEntryAddress key={addresses.join('|')} addresses={addresses} />
           {historical && <small>上次采样</small>}</div>
         {caps.features.dns_filter && caps.permissions.configure && <div><h3><Shield size={16} />广告过滤</h3>
-          <a href="#/filter">{(filter.error || paused ? '上次读取 · ' : '') + filterStatus(filter.state)}</a>
-          {filter.state?.draft && <p><a href={filterPreviewHref(filter.state.draft)}>订阅待复核 · {filter.state.draft.name}</a></p>}</div>}
-      </div>
-    </section>
+          <a href="#/filter"><Badge tone={filter.error || paused ? 'warning' : filterStatus(filter.state) === '过滤生效' ? 'good' : 'neutral'}>{(filter.error || paused ? '上次读取 · ' : '') + filterStatus(filter.state)}</Badge></a>
+          {filter.state?.draft && <p className="suite-home-review"><a href={filterPreviewHref(filter.state.draft)}>订阅待复核 · {filter.state.draft.name}</a></p>}</div>}
+        {gateway?.enabled && <a className="suite-gateway-link" href="#/diagnostics?tab=gateway"><strong>{gateway.name ?? 'LovestGateway'}</strong><span>查看网关观测 →</span></a>}
+      </section>
+    </div>
     {firstAlert && <div className="suite-home-alerts">
       <Notice tone={firstAlert.tone}>{firstAlert.content}</Notice>
       {otherAlerts.length > 0 && <details className="suite-home-alerts-more">
@@ -149,6 +154,6 @@ export default function SuiteDashboard() {
     </div>}
     {caps.features.query_recording && caps.permissions.configure
       && <QueryAnalytics key={caps.instance_id} instance={caps.instance_id} paused={paused} />}
-    {gateway?.enabled && <a className="suite-gateway-link" href="#/diagnostics?tab=gateway"><strong>{gateway.name ?? 'LovestGateway'}</strong><span>查看网关观测 →</span></a>}
+
   </div>;
 }
