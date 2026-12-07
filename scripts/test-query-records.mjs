@@ -90,6 +90,23 @@ try {
   await wait("[...document.querySelectorAll('.query-analytics-bucket')].some(node=>Number(node.firstElementChild.dataset.count)>0)");
   await input('[aria-label="统计时间范围"]', '24');
   await wait("document.querySelectorAll('.query-analytics-bucket').length===24");
+  await send('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: false});
+  const nearLatest = "(()=>{const el=document.querySelector('.analytics-scroll');return el.scrollWidth-el.clientWidth-el.scrollLeft<=1})()";
+  await wait(nearLatest);
+  await evaluate("document.querySelector('.analytics-scroll').scrollLeft=0");
+  await wait("!"+nearLatest);
+  await evaluate(`window.__summaryRequests = 0; window.__summaryFetch = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await window.__summaryFetch(...args);
+      if (String(args[0]).includes('/query-records/summary')) window.__summaryRequests++;
+      return response;
+    }`);
+  try {
+    await evaluate("document.querySelector('[aria-label=刷新解析概览]').click()");
+    await wait("window.__summaryRequests>0 && !document.querySelector('[aria-label=刷新解析概览]').disabled");
+    assert.equal(await evaluate("document.querySelector('.analytics-scroll').scrollLeft"), 0);
+  } finally { await evaluate('window.fetch = window.__summaryFetch'); }
+  await send('Emulation.setDeviceMetricsOverride', {width: 1360, height: 1050, deviceScaleFactor: 1, mobile: false});
   const overviewHref = await evaluate("document.querySelector('.analytics-log-link').hash");
   const overviewRange = new URLSearchParams(overviewHref.split('?')[1]);
   assert.equal(Number(overviewRange.get('end')) - Number(overviewRange.get('start')), 86400);

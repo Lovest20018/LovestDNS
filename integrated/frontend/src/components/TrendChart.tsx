@@ -17,7 +17,7 @@ export default function TrendChart({ samples, field, label, unit, color = 'var(-
   const max = ratio ? 1 : Math.max(1, ...points.map(point => point[field]!)) * 1.15;
   const start = samples[0]?.at ?? 0;
   const lastTime = samples.at(-1)?.at ?? start;
-  const x = (at: number) => 48 + (at - start) / Math.max(30, lastTime - start) * 330;
+  const x = (at: number) => 48 + (at - start) / Math.max(Number.EPSILON, lastTime - start) * 330;
   const y = (value: number) => 150 - value / max * 122;
   const format = (value: number) => ratio ? (value * 100).toLocaleString('zh-CN', { maximumFractionDigits: 2 }) + '%'
     : (field === 'memory' ? value / 1048576 : value).toLocaleString('zh-CN', { maximumFractionDigits: 3 });

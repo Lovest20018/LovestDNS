@@ -62,9 +62,27 @@ def test_verified_archive_reaches_only_supported_installer_receipt_path(tmp_path
     if extracted_capable:
         assert calls[0][5:] == ['--sha256', digest]
     elif receipt_capable:
-        assert calls[0][5:] == [str(package.resolve()), '--sha256', digest]
+        snapshot = Path(calls[0][5])
+        assert snapshot.name == installer.ASSET and snapshot != package
+        assert not snapshot.parent.exists()
+        assert calls[0][6:] == ['--sha256', digest]
     else:
         assert len(calls[0]) == 5
+
+
+def test_offline_export_uses_verified_snapshot(tmp_path, monkeypatch):
+    package, digest = bundle(tmp_path)
+    destination = tmp_path / 'export'
+    unpack = installer.unpack
+    def verify(snapshot, expected, directory):
+        assert snapshot != package and snapshot.parent == directory.parent
+        package.unlink()
+        return unpack(snapshot, expected, directory)
+    monkeypatch.setattr(installer, 'unpack', verify)
+    monkeypatch.setattr(sys, 'argv', ['install.py', '--package', str(package), '--sha256', digest,
+                                      '--download-only', str(destination)])
+    installer.main()
+    assert hashlib.sha256((destination / installer.ASSET).read_bytes()).hexdigest() == digest
 
 
 def test_corrupt_package_never_reaches_extraction(tmp_path):

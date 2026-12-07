@@ -188,6 +188,14 @@ try {
     assert.equal(new Set(positions.map(item => item.icon)).size, 1, 'Sidebar icons should align');
   };
   const configNav = '[aria-label="解析配置分区"]';
+  const tabMetrics = () => evaluate(`[...document.querySelectorAll('.suite-page-tabs > *')].map(item => {
+    const range = document.createRange();
+    range.selectNodeContents(item);
+    const {top, height} = item.getBoundingClientRect();
+    const style = getComputedStyle(item);
+    return { label: item.textContent, top, height, lines: new Set([...range.getClientRects()].map(rect => rect.top)).size,
+      active: item.matches('[aria-current=page], [aria-pressed=true]'), style: [style.color, style.borderBottomColor, style.fontWeight] };
+  })`);
   const settingsNav = '[aria-label="系统设置分区"]';
   const gatewayToggle = '.suite-gateway-toggle input';
   const gatewayTab = `${settingsNav} a[href="#/settings?tab=gateway"]`;
@@ -312,6 +320,29 @@ try {
   await go('#/settings?tab=external', '外部接入');
   await wait(`document.querySelector('${gatewayToggle}')?.checked`);
   assert(!await evaluate("document.querySelector('#gateway-integration')"));
+  await wait("document.querySelector('.suite-api-setting button:enabled')");
+  const apiButton = '.suite-api-setting button';
+  const oldApi = await evaluate(`document.querySelector('${apiButton}').getAttribute('aria-pressed')`);
+  await nav('服务信息', settingsNav);
+  await evaluate(`window.__apiFetch = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await window.__apiFetch(...args);
+      if (args[0] === '/auth/external-api' && args[1]?.method === 'GET') {
+        await new Promise(resolve => {window.__releaseApi = resolve;});
+      }
+      return response;
+    }`);
+  try {
+    await nav('外部接入', settingsNav);
+    await wait('!!window.__releaseApi');
+    await evaluate(`document.querySelector('${apiButton}').click()`);
+    await wait(`document.querySelector('${apiButton}').getAttribute('aria-pressed') !== '${oldApi}'`);
+    await evaluate('window.__releaseApi()');
+    await sleep(150);
+    assert.notEqual(await evaluate(`document.querySelector('${apiButton}').getAttribute('aria-pressed')`), oldApi);
+  } finally {
+    await evaluate('window.fetch = window.__apiFetch; window.__releaseApi?.()');
+  }
   const externalFonts = await evaluate(`(() => {
     const style = (selector) => getComputedStyle(document.querySelector(selector));
     const body = style('.suite-app').fontFamily;
@@ -414,15 +445,41 @@ try {
   await wait(`document.querySelector('[aria-label="网关 API 地址"]:enabled')`);
   await change('[aria-label="网关 API 地址"]', 'https://192.0.2.100:18788/api/v1');
   await change('[aria-label="网关只读 Token"]', 'synthetic-gateway-observer-token-only');
+  await back('#/settings?tab=external');
+  await evaluate('history.forward()');
+  const gatewayUrl = '[aria-label="网关 API 地址"]';
+  const gatewayToken = '[aria-label="网关只读 Token"]';
+  await wait(`document.querySelector('${gatewayToken}')?.value === 'synthetic-gateway-observer-token-only'`);
+  assert.equal(await evaluate(`document.querySelector('${gatewayUrl}').value`), 'https://192.0.2.100:18788/api/v1');
+  assert(!await evaluate("JSON.stringify([localStorage,sessionStorage,location.href]).includes('synthetic-gateway-observer-token-only')"));
   await click('保存并启用');
   await wait("document.body?.textContent.includes('联动已启用')");
   assert.equal((await gatewayConfig()).enabled, true);
   assert(await evaluate("[...document.querySelectorAll('button.btn-danger')].some(b=>b.textContent.trim()==='断开并清除凭据')"));
+  await change(gatewayToken, 'discard-on-disconnect');
   await click('断开并清除凭据');
   await wait(`location.hash === '#/settings?tab=external' && !document.querySelector('${gatewayTab}')`);
   assert.equal((await gatewayConfig()).has_token, false);
   await wait(`document.querySelector('${gatewayToggle}')?.disabled === false`);
   await screenshot('gateway-opt-in-1280-light.png');
+  await evaluate(`document.querySelector('${gatewayToggle}').click()`);
+  await nav('网关联动', settingsNav);
+  await wait(`document.querySelector('${gatewayToken}:enabled')`);
+  assert.equal(await evaluate(`document.querySelector('${gatewayToken}').value`), '');
+  await change(gatewayToken, 'discard-on-expiry');
+  await evaluate("window.dispatchEvent(new Event('lovestdns-auth-expired'))");
+  await wait(`document.querySelector('${gatewayToken}:enabled')?.value === ''`);
+  await change(gatewayToken, 'discard-on-logout');
+  await evaluate('window.confirm = () => true');
+  await evaluate("document.querySelector('.suite-account').open = true");
+  await click('退出登录');
+  await login();
+  await wait(`document.querySelector('${gatewayToken}:enabled')`);
+  assert.equal(await evaluate(`document.querySelector('${gatewayToken}').value`), '');
+  await nav('外部接入', settingsNav);
+  await evaluate(`document.querySelector('${gatewayToggle}').click()`);
+  await wait(`!document.querySelector('${gatewayTab}')`);
+
   await go('#/diagnostics?tab=query', '主动查询');
   assert.equal(await evaluate("getComputedStyle(document.querySelector('select.form-select')).appearance"), 'auto');
   assert(!await evaluate(`document.querySelector('.suite-diagnostic-tabs a[href="#/diagnostics?tab=gateway"]')`));
@@ -455,7 +512,7 @@ try {
   await back('#/settings?tab=updates');
 
   await send('Emulation.setDeviceMetricsOverride', { width: 2560, height: 1000, deviceScaleFactor: 1, mobile: false });
-  let workspaceLeft;
+  let workspaceLeft, wideTabStyle;
   for (const [route, title, file] of [
     ['#/', '概览', 'overview'],
     ['#/lists?file=force_dnscrypt_list.txt', '域名分流', 'routing'],
@@ -483,6 +540,14 @@ try {
       return { left: box.left, width: box.width, heading: left('h1'), breadcrumb: left('.suite-breadcrumb'),
         tabs: document.querySelector('.suite-page-tabs')?.getBoundingClientRect().left ?? box.left };
     })()`);
+    if (file !== 'overview') {
+      const tabs = await tabMetrics();
+      assert(tabs.length && tabs.every(t => t.lines === 1));
+      const active = tabs.find(t => t.active);
+      assert(active);
+      wideTabStyle ??= active.style;
+      assert.deepEqual(active.style, wideTabStyle);
+    }
     workspaceLeft ??= geometry.left;
     assert.deepEqual(geometry, {left: workspaceLeft, width: 1480, heading: workspaceLeft, breadcrumb: workspaceLeft, tabs: workspaceLeft});
     await assertFits(`${title} at 2560px`);
@@ -503,14 +568,19 @@ try {
       await nav('解析配置');
       await selected(configNav, '运行参数');
       if (width < 900) await wait("document.activeElement.matches('.suite-page-heading h1') && document.querySelector('.suite-sidebar').getBoundingClientRect().right <= 0");
+      let activeStyle;
       for (const [scope, labels] of [
         [configNav, ['运行参数', '配置状态与应用', 'TTL 规则', '高级配置文件']],
+        ['[aria-label="维护分区"]', ['运行状态', '组件日志', '缓存与快照', '配置历史']],
         [settingsNav, ['服务信息', '软件更新', '外部接入', '来源设备']],
       ]) {
+        if (scope.includes('维护分区')) await go('#/system', '运行状态');
         if (scope === settingsNav) await go('#/settings?tab=service', '服务信息');
-        const tabs = await evaluate(`Array.from(document.querySelectorAll('${scope}.suite-page-tabs a'), a => {
-          const r = a.getBoundingClientRect(); return { label: a.textContent, top: r.top, height: r.height };
-        })`);
+        const tabs = await tabMetrics();
+        const style = tabs.find(item => item.active).style;
+        activeStyle ??= style;
+        assert.deepEqual(style, activeStyle);
+        assert(tabs.every(t => t.lines === 1));
         assert.deepEqual(tabs.map(t => t.label), labels);
         assert(tabs.every(t => t.top === tabs[0].top && t.height >= 44));
         assert(!await evaluate("!!document.querySelector('.suite-settings-nav, .suite-settings-shell')"));

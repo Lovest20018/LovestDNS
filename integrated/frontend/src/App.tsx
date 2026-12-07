@@ -20,6 +20,7 @@ import PageTabs from './components/PageTabs';
 import { PageHeader, Segmented } from './components/ui';
 import { Status, Permission, Offline } from './components/SuiteUI';
 import { confirmDiscard, useUnsavedChanges } from './unsaved';
+import { gatewayDrafts } from './gatewayDrafts';
 import { clearFileDrafts } from './fileDrafts';
 import { useMediaQuery } from './useMediaQuery';
 import { clearMaintenanceRequests } from './maintenanceRequests';
@@ -369,7 +370,7 @@ export default function App() {
     void browserAuth('session').then((value) => { if (!cancelled) { setSession(value); setAuthError(''); } })
       .catch((e) => { if (!cancelled) { setSession(null); setAuthError(errorText(e)); } })
       .finally(() => { if (!cancelled) setLoading(false); });
-    const expired = () => { clearDiagnosticRoutes(); clearSourceDevices(); setBrowserCsrf(''); setChanging(false); setLoading(true); void checkSession(); };
+    const expired = () => { gatewayDrafts.clear(); clearDiagnosticRoutes(); clearSourceDevices(); setBrowserCsrf(''); setSession(null); setChanging(false); setLoading(true); void checkSession(); };
     window.addEventListener('lovestdns-auth-expired', expired);
     return () => { cancelled = true; window.removeEventListener('lovestdns-auth-expired', expired); };
   }, [checkSession]);
@@ -382,7 +383,7 @@ export default function App() {
   const logout = async () => {
     if (!confirmDiscard()) return;
     setActionError('');
-    try { const value = await browserAuth('logout', {}); clearFileDrafts(); clearMaintenanceRequests(); clearDiagnosticRoutes(); clearSourceDevices(); setSession(value); setChanging(false); }
+    try { const value = await browserAuth('logout', {}); gatewayDrafts.clear(); clearFileDrafts(); clearMaintenanceRequests(); clearDiagnosticRoutes(); clearSourceDevices(); setSession(value); setChanging(false); }
     catch (e) { setActionError(errorText(e)); }
   };
   if (!session?.authenticated || session.must_change_password || changing) return <BrowserLogin key={changing || session?.must_change_password ? 'password' : 'login'} session={session} loading={loading} error={authError} changePassword={changing} onAuthenticated={(value) => { setSession(value); setChanging(false); setActionError(''); }} onCancel={() => setChanging(false)} onRetry={() => { setLoading(true); void checkSession(); }} />;

@@ -1,5 +1,5 @@
 import { ExternalLink, KeyRound, Network, Server, ShieldCheck, TerminalSquare } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSuiteConfig } from '../suiteContext';
 import { useGateway } from '../gatewayContext';
 import { errorText, externalApiSetting } from '../suiteApi';
@@ -35,21 +35,26 @@ export default function SuiteDeploy() {
     return () => cancelAnimationFrame(frame);
   }, [route]);
   const [apiEnabled, setApiEnabled] = useState<boolean | null>(null);
+  const apiGeneration = useRef(0);
+  const writePending = useRef(false);
   const [savingApi, setSavingApi] = useState(false);
   const [apiError, setApiError] = useState('');
   useEffect(() => {
-    if (tab !== 'external' || !canConfigure) return;
+    if (tab !== 'external' || !canConfigure || writePending.current) return;
+    const generation = ++apiGeneration.current;
     let active = true;
-    externalApiSetting().then((value) => { if (active) setApiEnabled(value); })
-      .catch((error) => { if (active) setApiError(errorText(error)); });
+    externalApiSetting().then((value) => { if (active && generation === apiGeneration.current) setApiEnabled(value); })
+      .catch((error) => { if (active && generation === apiGeneration.current) setApiError(errorText(error)); });
     return () => { active = false; };
   }, [canConfigure, tab]);
   const changeApi = async () => {
-    if (savingApi) return;
+    if (writePending.current) return;
+    writePending.current = true;
+    ++apiGeneration.current;
     setSavingApi(true); setApiError('');
     try { setApiEnabled(await externalApiSetting(apiEnabled === null ? undefined : !apiEnabled)); }
     catch (error) { setApiError(errorText(error)); }
-    finally { setSavingApi(false); }
+    finally { writePending.current = false; setSavingApi(false); }
   };
   if (!caps) return <Empty title="等待 DNS 服务响应">连接后可查看服务版本和主机维护信息。</Empty>;
   const native = caps.deployment === 'native';

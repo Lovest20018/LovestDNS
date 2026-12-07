@@ -134,7 +134,7 @@ function AnalyticsContent({ data, owners, matchesCatalog, expanded, toggle }: { 
         detail={`${data.latency_samples.toLocaleString()} 个响应样本${Object.keys(data.latency_scopes).length > 1 ? ' · 混合采集口径'
           : data.latency_scopes.mosdns_entry_processing ? ' · 核心处理' : data.latency_scopes.passive_entry_packet_interval ? ' · 入口报文间隔' : ''}`} />
     </div>
-    <QueryVolume buckets={data.buckets} link={link} />
+    <QueryVolume key={data.end - data.start} buckets={data.buckets} link={link} />
     <div className="query-analytics-ranks">
       <Ranking title={matchesCatalog && data.device_sources ? '来源设备排行' : '来源 IP 排行'} items={sourceRanks}
         owners={owners} expanded={expanded} toggle={toggle} href={item => link(sourceTarget(item))} />
@@ -154,12 +154,13 @@ function QueryVolume({ buckets, link }: {
 }) {
   const [hovered, setHovered] = useState<number | null>(null);
   const [focused, setFocused] = useState<number | null>(null);
+  const followLatest = useRef(true);
   const scroll = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = scroll.current;
     if (!el) return;
     const latest = () => {
-      if (!el.contains(document.activeElement)) el.scrollLeft = el.scrollWidth;
+      if (followLatest.current && !el.contains(document.activeElement)) el.scrollLeft = el.scrollWidth;
     };
     latest();
     const observer = new ResizeObserver(latest);
@@ -177,7 +178,9 @@ function QueryVolume({ buckets, link }: {
       if (!event.currentTarget.contains(event.relatedTarget)) setFocused(null);
     }} onKeyDown={event => { if (event.key === 'Escape') { setHovered(null); setFocused(null); } }}>
       <div className="analytics-axis" aria-hidden="true"><span>{peak || ''}</span><span>{midpoint || ''}</span><span>0</span></div>
-      <div ref={scroll} className="analytics-scroll"><div className="query-analytics-chart" style={{ '--bucket-count': buckets.length } as CSSProperties}>
+      <div ref={scroll} className="analytics-scroll" onScroll={({ currentTarget }) => {
+        followLatest.current = currentTarget.scrollWidth - currentTarget.clientWidth - currentTarget.scrollLeft <= 24;
+      }}><div className="query-analytics-chart" style={{ '--bucket-count': buckets.length } as CSSProperties}>
         {buckets.map((bucket, index) => {
           const label = `${fullTime(bucket.start)} – ${fullTime(bucket.end)}，${bucket.count} 条，${coverageLabel[bucket.coverage]}`;
           return <a key={bucket.start} href={link({ start: bucket.start, end: bucket.end })} aria-label={label}

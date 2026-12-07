@@ -156,7 +156,17 @@ def main():
         parser.error('Run installation as root or through sudo')
     with tempfile.TemporaryDirectory(prefix='lovestdns-release-') as temporary:
         work = Path(temporary)
-        package, digest = (args.package.resolve(), args.sha256) if args.package else download(args.version, work)
+        if args.package:
+            package, digest = work / ASSET, args.sha256
+            with args.package.open('rb') as source, package.open('xb') as snapshot:
+                total = 0
+                while chunk := source.read(1024 * 1024):
+                    total += len(chunk)
+                    if total > MAX_ARCHIVE:
+                        raise ValueError('Native package exceeds its size limit')
+                    snapshot.write(chunk)
+        else:
+            package, digest = download(args.version, work)
         root = unpack(package, digest, work / 'payload')
         if not args.package and json.loads((root / 'manifest.json').read_text())['version'] != args.version:
             raise ValueError('Package version differs from the selected release')
