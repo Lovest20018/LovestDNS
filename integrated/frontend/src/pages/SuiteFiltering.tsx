@@ -1,3 +1,4 @@
+import PageTabs from '../components/PageTabs';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ListFilter, Plus, RefreshCw, Shield } from 'lucide-react';
 import { checkFilter, filterLabels } from '../filterApi';
@@ -65,11 +66,11 @@ export default function SuiteFiltering() {
   ] as const;
 
   return <div className="suite-page dns-filter-page">
-    <nav className="suite-page-tabs" aria-label="广告过滤分区">
+    <PageTabs label="广告过滤分区">
       {([['records', '拦截记录'], ['rules', '订阅与规则'], ['allow', '放行列表']] as const).map(([key, label]) =>
         <a key={key} href={key === 'records' ? '#/filter' : '#/filter?tab=' + key}
           aria-current={tab === key ? 'page' : undefined}>{label}</a>)}
-    </nav>
+    </PageTabs>
     {(readError || !task && error) && <Notice tone="error">{readError || error} <button onClick={() => void refresh()}>重新读取</button></Notice>}
     {task && <div aria-live="polite"><Notice tone={task.phase === 'failed' ? 'error' : task.phase === 'uncertain' ? 'warning' : undefined}>
       {task.message}{task.id && <small> · 任务 <code>{task.id}</code></small>}

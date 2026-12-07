@@ -110,7 +110,7 @@ try {
       const alpha = opacity / 255;
       return background(element.parentElement).map((under, i) => [r, g, b][i] * alpha + under * (1 - alpha));
     }
-    return ['.suite-file-toolbar .btn-primary', '.suite-file-tabs .tab-item.active', '.suite-file-tabs .tab-item:not(.active)',
+    return ['.suite-file-toolbar .btn-primary', '.suite-list-tabs [aria-pressed=true]', '.suite-list-tabs [aria-pressed=false]',
       '.suite-editor-actions .btn-secondary', '.suite-nav a.is-active', '.suite-brand span',
       '.suite-sidebar-footer small', '.suite-page-heading h1', '.suite-file-toolbar small'].map(selector => {
       const element = document.querySelector(selector);

@@ -113,7 +113,6 @@
   .suite-file-toolbar-actions a, .suite-save-next { display: inline-flex; align-items: center; min-height: 44px; }
   .suite-content { padding-bottom: 32px; }
   .suite-file-tabs { display: grid; width: 100%; box-sizing: border-box; grid-template-columns: 1fr; gap: 4px; }
-  .suite-list-tabs { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .suite-file-tabs .tab-item { display: flex; justify-content: flex-start; text-align: left; padding: 10px 12px; }
   .suite-editor-help .info-table td,.suite-editor-help .info-table th { white-space: normal; overflow-wrap: anywhere; }
   .suite-editor-toolbar small { font-size: var(--suite-detail-size); }
@@ -128,10 +127,8 @@
   .suite-breadcrumb { min-width: 0; flex: 1; }
   .suite-breadcrumb strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .suite-account > summary { gap: 4px; padding: 0 9px; white-space: nowrap; }
-  .suite-page-tabs a { flex: 1 1 auto; text-align: center; min-height: 44px; box-sizing: border-box; padding: 8px 3px; font-size: 13px; }
   .suite-segment button { min-width: 44px; min-height: 44px; }
   .suite-query-endpoint { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .suite-page-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; }
   .suite-toolbar { flex-wrap: wrap; gap: 10px; }
   .suite-target-row { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .suite-target-row > label:first-child { grid-column: 1/-1; }
@@ -142,7 +139,6 @@
 }
 
 @media (max-width: 360px) {
-  .suite-page-tabs a { padding-inline: 1px; }
   .suite-file-toolbar > .suite-file-toolbar-actions { flex-basis: 100%; }
 }
 

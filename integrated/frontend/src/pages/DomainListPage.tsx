@@ -1,3 +1,4 @@
+import PageTabs from '../components/PageTabs';
 import { parseListContent, serializeListContent } from '../domainEditor';
 import type { DomainEntry } from '../domainEditor';
 import EditorToolbar from '../components/EditorToolbar';
@@ -150,20 +151,19 @@ function DomainFileEditor({ activeList, scope }: { activeList: DomainList; scope
     <div>
       <fieldset className="suite-editor-fieldset" disabled={saving} aria-busy={saving}>
 
-      <div className="tab-bar suite-file-tabs suite-list-tabs">
+      <PageTabs className="suite-list-tabs" label="域名分流分区">
         {DOMAIN_LISTS.map((list) => (
           <button
             type="button"
             key={list.key}
             data-dirty={dirtyFiles.includes(list.filename)}
             aria-pressed={activeTab === list.key}
-            className={`tab-item ${activeTab === list.key ? 'active' : ''}`}
             onClick={() => { window.location.hash = `/lists?file=${encodeURIComponent(list.filename)}`; }}
           >
             {domainListLabel(list)}
           </button>
         ))}
-      </div>
+      </PageTabs>
 
       <div className="suite-local-links">
         <a href="#/settings?tab=runtime&group=cn_routing"><ArrowUpRight size={13} />分流模式与上游</a>

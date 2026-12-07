@@ -187,6 +187,7 @@ try {
     assert.equal(new Set(positions.map(item => item.text)).size, 1, `Sidebar labels should align: ${JSON.stringify(positions)}`);
     assert.equal(new Set(positions.map(item => item.icon)).size, 1, 'Sidebar icons should align');
   };
+  const configNav = '[aria-label="解析配置分区"]';
   const settingsNav = '[aria-label="系统设置分区"]';
   const gatewayToggle = '.suite-gateway-toggle input';
   const gatewayTab = `${settingsNav} a[href="#/settings?tab=gateway"]`;
@@ -211,9 +212,9 @@ try {
     assert.equal(await evaluate("document.querySelector('.suite-breadcrumb > span')?.textContent"), '域名分流');
   };
 
-  await wait("document.querySelectorAll('.suite-nav a').length===6");
+  await wait("document.querySelectorAll('.suite-nav a').length===7");
   assert.deepEqual(await evaluate("[...document.querySelectorAll('.suite-nav a')].map(link=>link.querySelector('span').textContent)"),
-    ['概览', '域名分流', '查询与诊断', '广告过滤', '维护', '系统设置']);
+    ['概览', '域名分流', '查询与诊断', '广告过滤', '解析配置', '维护', '系统设置']);
   await nav('域名分流');
   await wait("document.querySelector('textarea')?.value.includes('domain:example.com')");
   await routingBreadcrumb('DNSCrypt');
@@ -253,9 +254,9 @@ try {
   await wait("location.hash === '#/lists?file=custom_cn_mark.txt&context=fixture'");
   await routingBreadcrumb('自定义 CN 域名标记');
 
-  await nav('系统设置');
+  await nav('解析配置');
   await wait("document.querySelector('#settings-search')");
-  await selected(settingsNav, '运行参数');
+  await selected(configNav, '运行参数');
   await go('#/env', '运行参数');
   await go('#/ttl', 'TTL 规则');
   await wait("document.querySelector('textarea')?.value.includes('example.com@@')");
@@ -331,7 +332,7 @@ try {
   assert.equal(externalFonts.helpWeight, '400');
   assert.equal(externalFonts.helpSize, '12px');
   assert.equal(externalFonts.noteSize, '13px');
-  assert.deepEqual(await settingsLinks(), ['运行参数', '配置状态与应用', 'TTL 规则', '高级配置文件', '软件更新', '服务信息', '外部接入', '网关联动', '来源设备']);
+  assert.deepEqual(await settingsLinks(), ['服务信息', '软件更新', '外部接入', '网关联动', '来源设备']);
   await nav('网关联动', settingsNav);
   await selected(settingsNav, '网关联动');
   await wait(`document.querySelector('[aria-label="网关 API 地址"]')?.value`);
@@ -454,13 +455,15 @@ try {
   await back('#/settings?tab=updates');
 
   await send('Emulation.setDeviceMetricsOverride', { width: 2560, height: 1000, deviceScaleFactor: 1, mobile: false });
+  let workspaceLeft;
   for (const [route, title, file] of [
     ['#/', '概览', 'overview'],
     ['#/lists?file=force_dnscrypt_list.txt', '域名分流', 'routing'],
     ['#/diagnostics?tab=compare', '链路对照', 'diagnostics'],
     ['#/filter', '拦截记录', 'filtering'],
     ['#/system?tab=status', '运行状态', 'maintenance'],
-    ['#/settings?tab=runtime', '运行参数', 'settings'],
+    ['#/settings?tab=runtime', '运行参数', 'config'],
+    ['#/settings?tab=service', '服务信息', 'settings'],
   ]) {
     await go(route, title);
     const frame = await evaluate(`(() => {
@@ -474,6 +477,14 @@ try {
       };
     })()`);
     assert.deepEqual(frame, { left: 0, right: 0, heading: 0 }, `${title} should fill the workspace and align with the breadcrumb`);
+    const geometry = await evaluate(`(() => {
+      const box = document.querySelector('.suite-content-inner').getBoundingClientRect();
+      const left = selector => document.querySelector(selector).getBoundingClientRect().left;
+      return { left: box.left, width: box.width, heading: left('h1'), breadcrumb: left('.suite-breadcrumb'),
+        tabs: document.querySelector('.suite-page-tabs')?.getBoundingClientRect().left ?? box.left };
+    })()`);
+    workspaceLeft ??= geometry.left;
+    assert.deepEqual(geometry, {left: workspaceLeft, width: 1480, heading: workspaceLeft, breadcrumb: workspaceLeft, tabs: workspaceLeft});
     await assertFits(`${title} at 2560px`);
     await screenshot(`wide-${file}.png`);
   }
@@ -489,43 +500,21 @@ try {
         await assertSidebarAlignment();
         if (width === 390 && theme === 'dark') await screenshot('sidebar-mobile-dark.png');
       }
-      await nav('系统设置');
-      await wait("document.querySelector('#settings-search')");
+      await nav('解析配置');
+      await selected(configNav, '运行参数');
       if (width < 900) await wait("document.activeElement.matches('.suite-page-heading h1') && document.querySelector('.suite-sidebar').getBoundingClientRect().right <= 0");
-      await assertFits(`settings ${width} ${theme}`);
-      assert.deepEqual(await settingsLinks(), ['运行参数', '配置状态与应用', 'TTL 规则', '高级配置文件', '软件更新', '服务信息', '外部接入', '来源设备']);
-      const tabs = await evaluate(`Array.from(document.querySelectorAll('${settingsNav} a'), (link) => {
-        const {top, height} = link.getBoundingClientRect();
-        const text = document.createRange();
-        text.selectNodeContents(link);
-        return {top, height, lines: new Set(Array.from(text.getClientRects(), (box) => box.top)).size};
-      })`);
-      assert(tabs.every(tab => tab.lines === 1), 'Settings tab labels should fit on one line');
-      if (width >= 1024) {
-        assert.deepEqual(await evaluate("[...document.querySelectorAll('.settings-link-group > strong')].map(el => el.textContent)"), ['解析引擎配置', '实例与系统']);
-        assert(tabs.every((tab, i) => !i || tab.top >= tabs[i - 1].top + tabs[i - 1].height));
-        const layout = await evaluate(`(() => {
-          const nav = document.querySelector('.suite-settings-nav');
-          const content = document.querySelector('.suite-settings-shell .suite-page-body').getBoundingClientRect();
-          const bounds = nav.getBoundingClientRect();
-          return {
-            width: bounds.width,
-            separate: bounds.right <= content.left,
-            headingsVisible: [...nav.querySelectorAll('strong')].every(el => el.getBoundingClientRect().height > 0),
-          };
-        })()`);
-        assert.deepEqual(layout, { width: 204, separate: true, headingsVisible: true });
-      } else {
-        assert(tabs.every(tab => tab.top === tabs[0].top && tab.height >= 44));
-        const scroll = await evaluate(`(() => {
-          const nav = document.querySelector('.suite-settings-nav');
-          nav.scrollLeft = nav.scrollWidth;
-          const offset = nav.scrollLeft;
-          nav.scrollLeft = 0;
-          return { offset, overflow: getComputedStyle(nav).overflowX, fits: nav.scrollWidth === nav.clientWidth };
-        })()`);
-        assert.equal(scroll.overflow, 'auto');
-        assert(scroll.offset > 0 || (width > 390 && scroll.fits), 'Small-screen settings links must scroll within the nav');
+      for (const [scope, labels] of [
+        [configNav, ['运行参数', '配置状态与应用', 'TTL 规则', '高级配置文件']],
+        [settingsNav, ['服务信息', '软件更新', '外部接入', '来源设备']],
+      ]) {
+        if (scope === settingsNav) await go('#/settings?tab=service', '服务信息');
+        const tabs = await evaluate(`Array.from(document.querySelectorAll('${scope}.suite-page-tabs a'), a => {
+          const r = a.getBoundingClientRect(); return { label: a.textContent, top: r.top, height: r.height };
+        })`);
+        assert.deepEqual(tabs.map(t => t.label), labels);
+        assert(tabs.every(t => t.top === tabs[0].top && t.height >= 44));
+        assert(!await evaluate("!!document.querySelector('.suite-settings-nav, .suite-settings-shell')"));
+        await assertFits(`${scope} ${width} ${theme}`);
       }
       await screenshot(`settings-${width}-${theme}.png`);
     }
@@ -535,7 +524,7 @@ try {
   await routingBreadcrumb('自定义 CN 域名标记');
   await assertFits('domain routing at 320px');
   await screenshot('routing-breadcrumb-320.png');
-  await go('#/settings?tab=runtime', '运行参数');
+  await go('#/settings?tab=service', '服务信息');
   await control({ role: 'observer', gateway: true });
   const previousAdminPage = await evaluate('performance.timeOrigin');
   await send('Page.reload');
@@ -546,8 +535,11 @@ try {
   await nav('系统设置');
   await wait("location.hash==='#/settings?tab=service'");
   assert(!await evaluate(`document.querySelector('.suite-nav a[href="#/lists"]')`));
-  await go('#/system?tab=logs', '组件日志');
-  await wait("document.body?.textContent.includes('需要管理权限')");
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.suite-nav a span')].map(s=>s.textContent)"), ['概览','查询与诊断','维护','系统设置']);
+  for (const [path, label] of [['env','运行参数'],['config','配置状态与应用'],['ttl','TTL 规则'],['advanced','高级配置文件'],['system?tab=logs','组件日志']]) {
+    await go('#/' + path, label);
+    await wait("document.body?.textContent.includes('需要管理权限')");
+  }
   await go('#/cache', '缓存与快照');
   assert(!await evaluate("[...document.querySelectorAll('button')].some(button=>button.textContent.includes('保存 Redis 快照'))"));
   await go('#/settings?tab=external', '外部接入');
@@ -563,7 +555,7 @@ try {
 
   await control({ role: 'admin', deployment: 'container' });
   await send('Page.reload');
-  await wait(`document.querySelector('${settingsNav} a[href="#/settings?tab=runtime"]')`);
+  await wait(`document.querySelector('${settingsNav} a[href="#/settings?tab=updates"]')`);
   await go('#/settings?tab=updates', '软件更新');
   await wait("document.body?.textContent.includes('通过宿主机更新容器')");
   assert.equal(errors.length, 0, JSON.stringify(errors));

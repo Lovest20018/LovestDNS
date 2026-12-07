@@ -56,7 +56,7 @@ try{
  assert.equal(await e('window.isSecureContext'),false,'the console must be tested on an ordinary HTTP origin');
  assert.equal(await e('typeof crypto.randomUUID'),'undefined');
  await input('input[name=password]','synthetic-browser-password');await e("document.querySelector('.suite-login-submit').click()");
- await wait("document.querySelectorAll('.suite-nav a').length===5 && !!document.querySelector('.suite-home')");
+ await wait("document.querySelectorAll('.suite-nav a').length===6 && !!document.querySelector('.suite-home')");
  await wait("document.querySelector('.suite-home-address')?.textContent.includes('15453')");
  await e("window.__originalCopy = document.execCommand; document.execCommand = function(command) { window.__copiedAddress = document.activeElement.value; return command === 'copy'; }");
  try {
@@ -104,9 +104,9 @@ try{
  await input('textarea',trackerTemplate);
  await wait("document.querySelector('.suite-file-toolbar').textContent.includes('无未保存修改')");
  await e("location.hash='#/ttl'");
- await wait("document.querySelector('.suite-nav [aria-current=page]')?.textContent==='系统设置'");
+ await wait("document.querySelector('.suite-nav [aria-current=page]')?.textContent==='解析配置'");
  await e("location.hash='#/system?tab=apply'");
- await wait("document.activeElement?.id==='config-apply' && document.querySelector('.suite-nav [aria-current=page]')?.textContent==='系统设置'");
+ await wait("document.activeElement?.id==='config-apply' && document.querySelector('.suite-nav [aria-current=page]')?.textContent==='解析配置'");
  await e("location.hash='#/config?tab=apply'");
  await wait("location.hash==='#/config?tab=apply' && document.activeElement?.id==='config-apply'");
  await wait("!!document.querySelector('.suite-config-state .suite-config-version')");

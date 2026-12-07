@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import type { LucideIcon } from 'lucide-react';
 import {
   Activity, ChevronRight, FileCog, HeartPulse, KeyRound,
-  LogOut, Menu, PanelLeftClose, PanelLeftOpen, Monitor, Moon, Network, Pause, Play, RefreshCw, ScrollText, Shield, Sun, X,
+  LogOut, Menu, PanelLeftClose, PanelLeftOpen, Monitor, Moon, Network, Pause, Play, RefreshCw, ScrollText, SlidersHorizontal, Shield, Sun, X,
 } from 'lucide-react';
 import { useFilterView } from './filterContext';
 import { FilterProvider } from './FilterProvider';
@@ -16,6 +16,7 @@ import { useGateway } from './gatewayContext';
 import { useSuite, useSuiteConfig } from './suiteContext';
 import { browserAuth, errorText, setBrowserCsrf } from './suiteApi';
 import type { BrowserSession } from './suiteApi';
+import PageTabs from './components/PageTabs';
 import { PageHeader, Segmented } from './components/ui';
 import { Status, Permission, Offline } from './components/SuiteUI';
 import { confirmDiscard, useUnsavedChanges } from './unsaved';
@@ -50,11 +51,11 @@ const COMPONENTS = {
 function retryPage(page: Page) { COMPONENTS[page] = lazy(LOADERS[page]); }
 const NAV: { title: string; items: { key: Page; icon: LucideIcon }[] }[] = [
   { title: '核心面板', items: [{ key: 'dashboard', icon: Activity }, { key: 'lists', icon: FileCog }, { key: 'diagnostics', icon: HeartPulse }, { key: 'filter', icon: Shield }] },
-  { title: '运维与系统', items: [{ key: 'system', icon: ScrollText }, { key: 'deploy', icon: Network }] },
+  { title: '运维与系统', items: [{ key: 'env', icon: SlidersHorizontal }, { key: 'system', icon: ScrollText }, { key: 'deploy', icon: Network }] },
 ];
 function navPage(page: Page): Page {
   if (page === 'cache') return 'system';
-  return ['config', 'ttl', 'env', 'advanced'].includes(page) ? 'deploy' : page;
+  return ['config', 'ttl', 'env', 'advanced'].includes(page) ? 'env' : page;
 }
 
 const DNS_SETTINGS = [
@@ -64,8 +65,8 @@ const DNS_SETTINGS = [
   { page: 'advanced', href: '#/advanced', label: TITLES.advanced },
 ];
 const INSTANCE_SETTINGS = [
-  { tab: 'updates', label: '软件更新', maintain: true },
   { tab: 'service', label: '服务信息' },
+  { tab: 'updates', label: '软件更新', maintain: true },
   { tab: 'external', label: '外部接入', configure: true },
   { tab: 'gateway', label: '网关联动', configure: true },
   { tab: 'devices', label: '来源设备', configure: true },
@@ -163,11 +164,6 @@ function FilterDraftBadge() {
   return useFilterView().state?.draft ? <small>待复核</small> : null;
 }
 
-function GatewaySettingsLink({ current }: { current: boolean }) {
-  const { settingsVisible } = useGateway();
-  return settingsVisible ? <a href="#/settings?tab=gateway" aria-current={current ? 'page' : undefined}>网关联动</a> : null;
-}
-
 function Shell({ theme, setTheme, onLogout, onPassword, actionError }: { theme: Theme; setTheme: (value: Theme) => void; onLogout: () => void; onPassword: () => void; actionError: string }) {
   const { caps, error, paused, refresh } = useSuiteConfig();
   const [hash, setHash] = useState(() => location.hash);
@@ -178,16 +174,8 @@ function Shell({ theme, setTheme, onLogout, onPassword, actionError }: { theme: 
   const breadcrumbTitle = domainList ? domainListLabel(domainList) : title;
   const { icon: ThemeIcon, label: themeLabel, next: nextTheme } = THEMES[theme];
   const heading = useRef<HTMLHeadingElement>(null);
-  const settingsNav = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const nav = settingsNav.current;
-    const current = nav?.querySelector('[aria-current="page"]');
-    if (!nav || !current || nav.scrollWidth <= nav.clientWidth) return;
-    const bounds = nav.getBoundingClientRect();
-    const link = current.getBoundingClientRect();
-    if (link.left < bounds.left) nav.scrollLeft += link.left - bounds.left;
-    else if (link.right > bounds.right) nav.scrollLeft += link.right - bounds.right;
-  }, [page, tab, caps?.access_role]);
+  const { settingsVisible } = useGateway();
+  const primaryTitle = primaryPage === 'env' ? '解析配置' : TITLES[primaryPage];
   const focusHeading = useRef(false);
   const account = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
@@ -283,15 +271,14 @@ function Shell({ theme, setTheme, onLogout, onPassword, actionError }: { theme: 
         {NAV.map(group => <div className="suite-nav-group" key={group.title}>
           <h2>{group.title}</h2>
           {group.items.map(({ key, icon: Icon }) => {
-            if (key === 'lists' && caps && !caps.permissions.configure) return null;
+            if ((key === 'lists' || key === 'env') && !caps?.permissions.configure) return null;
             if (key === 'filter' && !(caps?.features.dns_filter && caps.permissions.configure)) return null;
             const active = primaryPage === key;
-            const href = key === 'deploy'
-              ? caps?.permissions.configure ? '#/settings?tab=runtime' : '#/settings?tab=service'
-              : `#${PATHS[key]}`;
-            return <a key={key} href={href} title={TITLES[key]} aria-label={collapsed && !narrow ? TITLES[key] : undefined}
+            const label = key === 'env' ? '解析配置' : TITLES[key];
+            const href = key === 'deploy' ? '#/settings?tab=service' : key === 'env' ? '#/settings?tab=runtime' : `#${PATHS[key]}`;
+            return <a key={key} href={href} title={label} aria-label={collapsed && !narrow ? label : undefined}
               aria-current={active ? 'page' : undefined} className={active ? 'is-active' : ''}>
-              <Icon size={17} /><span>{TITLES[key]}</span>
+              <Icon size={17} /><span>{label}</span>
               {key === 'filter' && <FilterDraftBadge />}
               {active && <ChevronRight size={14} />}
             </a>;
@@ -309,14 +296,14 @@ function Shell({ theme, setTheme, onLogout, onPassword, actionError }: { theme: 
         </button>
       </div>
     </aside>
-    <main className="suite-main" data-width={primaryPage === 'deploy' ? 'form' : 'wide'} inert={mobileOpen}>
+    <main className="suite-main" inert={mobileOpen}>
       <header className="suite-topbar">
         <button ref={menuButton} aria-controls="suite-navigation" aria-expanded={mobileOpen} className="suite-mobile-menu"
           onClick={() => { if (account.current) account.current.open = false; setMobileOpen(true); }} aria-label="打开导航">
           <Menu size={19} aria-hidden="true" />
         </button>
         <div className="suite-breadcrumb">
-          {breadcrumbTitle !== TITLES[primaryPage] && <><span>{TITLES[primaryPage]}</span><ChevronRight size={14} /></>}
+          {breadcrumbTitle !== primaryTitle && <><span>{primaryTitle}</span><ChevronRight size={14} /></>}
           <strong>{breadcrumbTitle}</strong>
         </div>
         <div className="suite-top-actions">
@@ -339,20 +326,20 @@ function Shell({ theme, setTheme, onLogout, onPassword, actionError }: { theme: 
         {(error || actionError) && <div className="suite-global-error"><HeartPulse size={16} /><div><strong>{error ? '连接暂时中断，草稿已保留' : '操作未完成'}</strong><p>{error || actionError}</p></div><button className="btn btn-secondary btn-sm" onClick={() => void refresh()}>重试</button></div>}
         {page !== 'dashboard' && <RuntimeWarning />}
         {paused && <div className="suite-refresh-paused" role="status"><div><strong>自动刷新已暂停</strong><p>页面保留上次结果。进行中的维护任务会继续跟踪，DNS 查询记录沿用当前开关。</p></div></div>}
-        {primaryPage === 'system' && caps && <nav className="suite-page-tabs" aria-label="维护分区">
+        {primaryPage === 'system' && caps && <PageTabs label="维护分区">
           {[['status', '运行状态'], ...(caps.permissions.maintain ? [['logs', '组件日志']] : []), ['cache', '缓存与快照'], ...(caps.permissions.maintain ? [['history', '配置历史']] : [])].map(([key, label]) => <a key={key} href={`#/system?tab=${key}`} aria-current={(page === 'cache' ? 'cache' : ['logs', 'history'].includes(tab) ? tab : 'status') === key ? 'page' : undefined}>{label}</a>)}
-        </nav>}
-        <div className={primaryPage === 'deploy' && caps ? 'suite-settings-shell' : undefined}>
-        {primaryPage === 'deploy' && caps && <nav ref={settingsNav} className="suite-settings-nav" aria-label="系统设置分区">
-          {caps.permissions.configure && <div className="settings-link-group"><strong>解析引擎配置</strong>{DNS_SETTINGS.map((item) => <a key={item.page} href={item.href} aria-current={page === item.page ? 'page' : undefined}>{item.label}</a>)}</div>}
-          <div className="settings-link-group"><strong>实例与系统</strong>{INSTANCE_SETTINGS.filter((item) => (!item.maintain || caps.permissions.maintain || (caps.deployment === 'container' && caps.access_role !== 'observer'))
-            && (!item.configure || caps.permissions.configure))
-            .map((item) => item.tab === 'gateway' ? <GatewaySettingsLink key={item.tab} current={page === 'deploy' && tab === item.tab} />
-              : <a key={item.tab} href={`#/settings?tab=${item.tab}`} aria-current={page === 'deploy' && tab === item.tab ? 'page' : undefined}>{item.label}</a>)}</div>
-        </nav>}
+        </PageTabs>}
+        {primaryPage === 'env' && caps?.permissions.configure && <PageTabs label="解析配置分区">
+          {DNS_SETTINGS.map(item => <a key={item.page} href={item.href} aria-current={page === item.page ? 'page' : undefined}>{item.label}</a>)}
+        </PageTabs>}
+        {primaryPage === 'deploy' && caps && <PageTabs label="系统设置分区">
+          {INSTANCE_SETTINGS.filter(item => (!item.maintain || caps.permissions.maintain || (caps.deployment === 'container' && caps.access_role !== 'observer'))
+            && (!item.configure || caps.permissions.configure) && (item.tab !== 'gateway' || settingsVisible))
+            .map(item => <a key={item.tab} href={`#/settings?tab=${item.tab}`} aria-current={tab === item.tab ? 'page' : undefined}>{item.label}</a>)}
+        </PageTabs>}
         <div className="suite-page-body"><PageBoundary key={`${page}-${pageAttempt}`} onRetry={() => { retryPage(page); setPageAttempt((value) => value + 1); }}><Suspense fallback={<p role="status">正在加载页面…</p>}>
         {['env', 'lists', 'ttl', 'advanced', 'filter'].includes(page) ? caps ? <Permission allowed={caps.permissions.configure && (page !== 'filter' || !!caps.features.dns_filter)}><Active key={`${page}-${caps.instance_id}-${caps.access_role}`} /></Permission> : <Offline /> : <Active key={`${caps?.instance_id}-${caps?.access_role}`} />}
-        </Suspense></PageBoundary></div></div>
+        </Suspense></PageBoundary></div>
         </div>
       </section>
     </main>

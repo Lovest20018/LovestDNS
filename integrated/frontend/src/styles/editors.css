@@ -24,7 +24,7 @@
 .editor-frame summary { cursor:pointer; min-height:36px; align-content:center; }
 .editor-frame .suite-notice, .suite-editor-fieldset > .suite-notice { margin-bottom:12px; }
 .suite-editor-fieldset > .suite-file-tabs { display:flex; flex-wrap:wrap; width:fit-content; padding:4px; margin-bottom:10px; }
-.suite-file-tabs [data-dirty=true]::after, .suite-draft-dot::before { content:''; display:inline-block; width:7px; height:7px; background:var(--ui-warning); border-radius:50%; }
+.suite-list-tabs [data-dirty=true]::after, .suite-draft-dot::before { content:''; display:inline-block; width:7px; height:7px; background:var(--ui-warning); border-radius:50%; }
 .suite-editor-fieldset .suite-local-links { margin-bottom:12px; }
 .suite-local-links a:not(.btn) { display:inline-flex; align-items:center; gap:4px; padding:4px 9px; border-radius:999px; text-decoration:none; background:var(--ui-accent-soft); color:var(--ui-accent); font-size:13px; }
 .suite-editor-fieldset > .suite-editor-help { padding:12px 16px; margin:14px 0 0; }

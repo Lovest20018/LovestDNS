@@ -341,9 +341,8 @@ body { min-width: 0; }
 
 .suite-main { --content-width: 1480px; }
 @media (min-width: 1024px) {
-  html:has(.suite-main[data-width=form]) { scrollbar-gutter: stable; }
+  html:has(.suite-main) { scrollbar-gutter: stable; }
 }
-.suite-main[data-width=form] { --content-width: 1360px; }
 .suite-content-inner { max-width: var(--content-width); margin-inline: auto; }
 @media (min-width: 901px) {
   .suite-topbar { padding-inline: max(34px, calc((100% - var(--content-width)) / 2)); }
@@ -380,28 +379,4 @@ body { min-width: 0; }
 .suite-topbar .suite-icon-button { border-radius: var(--ui-radius-pill); }
 .is-collapsed .suite-nav a.is-active::before { inset-inline-start: 0; }
 
-.suite-page-body, .suite-settings-shell { min-width: 0; }
-.suite-settings-shell { display: grid; align-items: start; grid-template-columns: 204px minmax(0, 1fr); gap: 18px; }
-.suite-settings-nav {
-  position: sticky;
-  top: var(--suite-anchor-offset);
-  padding: 10px;
-  border: 1px solid var(--ui-border);
-  border-radius: var(--ui-radius-lg);
-  background: var(--ui-surface);
-  box-shadow: var(--ui-shadow-sm);
-}
-.settings-link-group { display: grid; gap: 2px; }
-.settings-link-group + .settings-link-group { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--ui-border); }
-.settings-link-group > strong { padding: 5px 10px; color: var(--ui-muted); font-size: 12px; }
-.settings-link-group a { display: flex; align-items: center; min-height: 36px; padding: 4px 10px; border-radius: 6px; color: var(--ui-ink-secondary); font-size: 13px; text-decoration: none; white-space: nowrap; }
-.settings-link-group a:hover { background: var(--ui-surface-hover); }
-.settings-link-group a[aria-current] { background: var(--ui-accent-soft); color: var(--ui-accent); font-weight: 650; }
-@media (max-width: 1023px) {
-  .suite-settings-shell { grid-template-columns: minmax(0, 1fr); gap: 10px; }
-  .suite-settings-nav { position: static; display: flex; overflow-x: auto; padding: 3px; }
-  .settings-link-group { display: flex; flex: none; }
-  .settings-link-group + .settings-link-group { margin: 0 0 0 4px; padding: 0 0 0 4px; border: 0; border-left: 1px solid var(--ui-border); }
-  .settings-link-group > strong { display: none; }
-  .settings-link-group a { min-height: 44px; }
-}
+.suite-page-body { min-width: 0; }

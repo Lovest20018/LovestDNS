@@ -431,23 +431,23 @@
 .suite-kpi-list dd { font-variant-numeric: tabular-nums; }
 
 /* System settings */
-.suite-settings-shell section.suite-config-workflow { padding: 14px; border: 1px solid var(--ui-border); border-radius: var(--ui-radius-lg); background: var(--ui-surface); }
-.suite-settings-shell .suite-inline-query { border-inline-start: 3px solid var(--ui-accent); padding-inline-start: 12px; }
-.suite-settings-shell .suite-config-version { align-items: center; }
-.suite-settings-shell .suite-settings-find { padding: 12px; border-radius: 10px; background: var(--ui-surface); }
+.suite-page-body section.suite-config-workflow { padding: 14px; border: 1px solid var(--ui-border); border-radius: var(--ui-radius-lg); background: var(--ui-surface); }
+.suite-page-body .suite-inline-query { border-inline-start: 3px solid var(--ui-accent); padding-inline-start: 12px; }
+.suite-page-body .suite-config-version { align-items: center; }
+.suite-page-body .suite-settings-find { padding: 12px; border-radius: 10px; background: var(--ui-surface); }
 .suite-runtime-status .suite-home-components .suite-local-links a { background: var(--ui-surface); border: 1px solid var(--ui-border); text-decoration: none; }
 
-.suite-settings-shell .suite-settings-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
-.suite-settings-shell .suite-setting { padding: 12px; }
+.suite-page-body .suite-settings-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.suite-page-body .suite-setting { padding: 12px; }
 .setting-heading { display: flex; align-items: start; justify-content: space-between; gap: 6px; }
 .setting-heading .suite-setting-title { display: grid; gap: 3px; }
 .setting-heading code { font-size: 12px; color: var(--ui-muted); }
 .setting-heading .ui-switch { flex: none; font-size: 12px; }
 .suite-setting[data-overridden=true] { border-color: var(--ui-accent); }
-.suite-settings-shell .suite-setting p { min-height: 0; margin: 6px 0; }
+.suite-page-body .suite-setting p { min-height: 0; margin: 6px 0; }
 .suite-setting > .ui-badge { margin-bottom: 5px; }
 .suite-settings-find nav a, .suite-api-setting, .suite-software-versions > div { border-radius: 8px; padding: 6px 10px; background: var(--ui-surface-soft); }
-.suite-settings-shell .suite-settings-find nav a { display: inline-flex; min-height: 32px; border-radius: var(--ui-radius-pill); align-items: center; text-decoration: none; }
+.suite-page-body .suite-settings-find nav a { display: inline-flex; min-height: 32px; border-radius: var(--ui-radius-pill); align-items: center; text-decoration: none; }
 .suite-software-versions > div, .suite-api-setting { padding: 12px; border: 1px solid var(--ui-border); }
 .suite-software-versions strong { font: 600 18px var(--ui-mono); }
 @media (max-width: 900px) { .suite-history { grid-template-columns: minmax(0,1fr); } }
@@ -490,8 +490,8 @@
 .setting-fields > p { flex: 1 0 auto; }
 .setting-fields > .ui-badge { align-self: start; margin-bottom: 5px; }
 @media (max-width: 759px) {
-  .suite-settings-shell .suite-settings-find nav a { min-height: 44px; }
-  .cache-layers, .suite-settings-shell .suite-settings-grid { grid-template-columns: minmax(0,1fr); }
+  .suite-page-body .suite-settings-find nav a { min-height: 44px; }
+  .cache-layers, .suite-page-body .suite-settings-grid { grid-template-columns: minmax(0,1fr); }
 }
 
 }

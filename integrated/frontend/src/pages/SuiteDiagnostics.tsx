@@ -1,3 +1,4 @@
+import PageTabs from '../components/PageTabs';
 import { ResponseBadge } from '../components/ResponseBadge';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Download, HeartPulse, Plus, Search, Upload, X } from 'lucide-react';
@@ -38,10 +39,10 @@ export default function SuiteDiagnostics() {
 function DiagnosticTabs({ route, canRecord, observing = false, busy = false }: { route: DiagnosticRoute; canRecord: boolean; observing?: boolean; busy?: boolean }) {
   const { config: gateway } = useGateway();
   const tabs: DiagnosticTab[] = canRecord ? ['records', 'query', 'compare'] : ['query', 'compare'];
-  return <nav className="suite-page-tabs suite-diagnostic-tabs" aria-label="查询与诊断分区">
+  return <PageTabs className="suite-diagnostic-tabs" label="查询与诊断分区">
     {tabs.map(tab => <a key={tab} aria-current={!observing && route.tab === tab ? 'page' : undefined} aria-disabled={busy} href={diagnosticHash({ ...route, tab })} onClick={event => { if (busy) event.preventDefault(); }}>{({ records: '查询记录', query: '主动查询', compare: '链路对照' })[tab]}</a>)}
     {(gateway?.enabled || observing) && <a href="#/diagnostics?tab=gateway" aria-current={observing ? 'page' : undefined}>网关观测</a>}
-  </nav>;
+  </PageTabs>;
 }
 
 function QueryCompare({ caps, route, navigate, canRecord, observing }: { caps: Capabilities | null; route: DiagnosticRoute;
