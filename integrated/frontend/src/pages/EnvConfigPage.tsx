@@ -17,7 +17,7 @@ function showSetting(target: HTMLElement, behavior: ScrollBehavior = 'auto') {
   const margin = Number.parseFloat(getComputedStyle(group ?? target).scrollMarginTop) || 0;
   const offset = margin + (toolbar?.getBoundingClientRect().height ?? 0);
   (target.matches(':disabled') ? group : target)?.focus({ preventScroll: true });
-  window.scrollBy({ top: target.getBoundingClientRect().top - offset, behavior });
+  window.scrollBy({ top: (target.closest('.suite-setting') ?? target).getBoundingClientRect().top - offset - 8, behavior });
 }
 
 export default function EnvConfigPage() {
@@ -89,11 +89,12 @@ export default function EnvConfigPage() {
           : native && v.key === 'SERVER_IP' ? '向客户端公布的 DNS 服务器地址，并用于 paopao.dns 记录。不会更改主机监听地址。'
           : v.description.replace(/Docker 启动时的|容器/g, '服务');
         return <div className={`suite-setting ${cnOnly ? 'is-inactive' : ''}`} data-overridden={enabled} key={v.key}>
-          <div className="setting-heading"><label className="suite-setting-title" htmlFor={`setting-${v.key}`}><strong>{v.label}</strong><code>{v.key}</code></label>
+          <div className="setting-fields"><div className="setting-heading"><label className="suite-setting-title" htmlFor={`setting-${v.key}`}><strong>{v.label}</strong><code>{v.key}</code></label>
           <Switch label="覆盖" aria-label={`覆盖服务启动设置 · ${v.label}`} checked={enabled} disabled={busy || !loaded} onChange={(e) => { setContent(editOverride(content, v.key, e.target.checked ? value : null)); }} /></div><p>{description}</p>
           {itemDirty ? <Badge tone="warning">未保存</Badge> : enabled && runtime !== undefined && value !== runtime && <Badge tone="info">待应用确认</Badge>}
           {v.type === 'select' ? <select id={`setting-${v.key}`} className="form-select" value={value} disabled={!enabled || busy} onChange={(e) => { setContent(editOverride(content, v.key, e.target.value)); }}>{!v.options?.some((o) => o.value === value) && <option value={value}>{value || '未设置'}</option>}{v.options?.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
             : <input id={`setting-${v.key}`} className="form-input" type={v.type === 'number' ? 'number' : 'text'} min={v.min} max={v.max} value={value} placeholder={v.placeholder} disabled={!enabled || busy} onChange={(e) => { setContent(editOverride(content, v.key, e.target.value)); }} />}
+          </div>
           {(enabled || itemDirty || runtime === undefined || cnOnly) && <small>运行值：{runtime ?? '未采集'}{itemDirty ? (enabled ? ' · 草稿：覆盖值未保存' : ' · 草稿：改用服务启动设置，未保存') : enabled && runtime !== undefined && value !== runtime ? ' · 已保存目标与运行值不同，待应用确认' : ''}{cnOnly ? ' · 当前目标模式未开启智能分流' : ''}</small>}
         </div>;
       })}</div>

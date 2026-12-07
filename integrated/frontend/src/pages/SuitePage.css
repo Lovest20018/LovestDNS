@@ -465,14 +465,30 @@
 .suite-home-auxiliary, .env-workspace #config-next-step { padding: 10px 14px; border: 1px solid var(--ui-border); border-radius: 10px; background: var(--ui-surface); }
 .suite-page.env-workspace { row-gap: 0; }
 .env-workspace > :not(.suite-file-toolbar-wrap) + * { margin-top: 12px; }
-.env-workspace .suite-file-toolbar { margin-bottom: 0; border-radius: 10px 10px 0 0; }
-.env-workspace #config-next-step { margin: 0; padding-block: 0; border-top: 0; border-radius: 0 0 10px 10px; }
+.env-workspace .suite-file-toolbar {
+  top: var(--suite-anchor-offset);
+  margin-bottom: 0;
+  border-radius: 10px;
+  box-shadow: var(--ui-shadow-md);
+}
+.env-workspace .suite-file-toolbar::before {
+  content: '';
+  position: absolute;
+  inset: auto -2px calc(100% + 1px);
+  height: calc(var(--suite-anchor-offset) - var(--suite-topbar-height));
+  background: var(--suite-bg);
+  pointer-events: none;
+}
+.env-workspace #config-next-step { margin: 8px 0 0; padding-block: 0; }
 .env-workspace .suite-settings-find { margin-top: 8px; }
 .env-workspace .suite-settings-find p { margin: 0; }
 .suite-maintenance-links { border-top: 1px solid var(--ui-border); padding-top: 12px; }
 .suite-maintenance-links a { padding: 6px 10px; border-radius: 6px; background: var(--ui-surface-soft); }
 .suite-section:has(.suite-gateway-toggle) .suite-gateway-toggle { display: flex; padding: 8px 12px; border: 1px solid var(--ui-border); border-radius: 8px; background: var(--ui-surface-soft); }
-@media (min-width: 1700px) { .env-workspace .suite-settings-grid { grid-template-columns: repeat(3,minmax(0,1fr)); } }
+.env-workspace .suite-setting { display: grid; grid-row: span 2; grid-template-rows: subgrid; row-gap: 0; }
+.setting-fields { display: flex; flex-direction: column; }
+.setting-fields > p { flex: 1 0 auto; }
+.setting-fields > .ui-badge { align-self: start; margin-bottom: 5px; }
 @media (max-width: 759px) {
   .suite-settings-shell .suite-settings-find nav a { min-height: 44px; }
   .cache-layers, .suite-settings-shell .suite-settings-grid { grid-template-columns: minmax(0,1fr); }

@@ -1,6 +1,6 @@
 /* The frame owns the document chrome. Only its toolbar sticks during edits. */
-.editor-frame { min-width:0; border:1px solid var(--ui-border); border-radius:var(--ui-radius-lg); background:var(--ui-surface); box-shadow:var(--ui-card-highlight),var(--ui-shadow-md); }
-.editor-frame .suite-file-toolbar { margin:0; border:0; border-bottom:1px solid var(--ui-border); border-radius:14px 14px 0 0; background:var(--ui-surface-soft); }
+.editor-frame { overflow:clip; min-width:0; border:1px solid var(--ui-border); border-radius:var(--ui-radius-lg); background:var(--ui-surface); box-shadow:var(--ui-card-highlight),var(--ui-shadow-md); }
+.editor-frame .suite-file-toolbar { margin:0; border:0; border-bottom:1px solid var(--ui-border); border-radius:0; background:var(--ui-surface-soft); box-shadow:var(--ui-shadow-sm); }
 .editor-file, .editor-file code, .editor-frame .suite-file-toolbar-actions a { display:inline-flex; align-items:center; flex-wrap:wrap; gap:6px; }
 .editor-file code { padding:5px 8px; border:1px solid var(--ui-border); border-radius:6px; background:var(--ui-surface); color:var(--ui-ink); overflow-wrap:anywhere; }
 .editor-file small { margin:0; }
