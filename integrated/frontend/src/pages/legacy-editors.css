@@ -1,17 +1,5 @@
+@layer pages {
 /* Layout and preview styles for the domain, TTL, and advanced file editors. */
-.page-header {
-  margin-bottom: 22px;
-  padding: 22px 24px;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-xl);
-  background: linear-gradient(135deg, rgba(96, 165, 250, 0.1), rgba(167, 139, 250, 0.055)), rgba(15, 23, 42, 0.45);
-  box-shadow: var(--shadow-md);
-}
-
-:root[data-theme='light'] .page-header {
-  background: linear-gradient(135deg, rgba(37, 99, 235, 0.08), rgba(124, 58, 237, 0.045)), rgba(255, 255, 255, 0.68);
-}
-
 .page-header h2 {
   font-size: 26px;
   font-weight: 850;
@@ -55,7 +43,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 800;
   padding: 3px 9px;
   border: 1px solid currentColor;
@@ -185,7 +173,7 @@
   min-width: 42px;
   padding: 3px 8px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 800;
   text-align: center;
   flex-shrink: 0;
@@ -386,4 +374,5 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .toast { animation: none; }
+}
 }

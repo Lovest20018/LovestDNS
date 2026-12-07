@@ -1,3 +1,4 @@
+@layer pages {
 .dns-filter-page { --filter-tint: color-mix(in srgb, var(--suite-teal) 7%, var(--suite-panel)); }
 .dns-filter-statusbar {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px;
@@ -92,4 +93,5 @@
 @media (max-width: 360px) {
   .dns-filter-new:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
   .dns-filter-new label:has(input[type=url]) { grid-row: auto; }
+}
 }

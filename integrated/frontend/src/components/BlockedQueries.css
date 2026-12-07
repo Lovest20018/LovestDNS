@@ -1,3 +1,4 @@
+@layer pages {
 .blocked-queries { min-width:0; }
 .dns-filter-page .blocked-queries {
   padding:1rem 1.25rem;
@@ -35,3 +36,4 @@
 .blocked-query-summary:has([aria-expanded=true]) { background:var(--suite-panel-soft); }
 .blocked-queries .blocked-query-summary a:not(.btn) { text-decoration:none; color:var(--suite-link); }
 .blocked-queries .blocked-query-summary a:hover { text-decoration:underline; }
+}

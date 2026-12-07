@@ -1,3 +1,4 @@
+@layer pages {
 .query-recording-status,.query-record-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 14px}
 .query-recording-status>div:first-child{display:grid;gap:5px}.query-recording-status span,.query-record-toolbar{color:var(--text-secondary);font-size:12px}
 .query-record-filters{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) 100px 130px auto;align-items:end;gap:10px;margin:16px 0}.query-record-filters label{display:grid;gap:6px;min-width:0;font-size:12px;color:var(--text-secondary)}
@@ -74,4 +75,5 @@
   .query-filter-mobile.suite-button-row { display: flex; flex-wrap: wrap; margin-bottom: .65rem; }
   .query-record-filters[data-mobile-open=false] { display: none; }
   .query-record-filters .suite-button-row > button[type=button] { display: none; }
+}
 }

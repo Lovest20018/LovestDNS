@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import type { LucideIcon } from 'lucide-react';
 import {
   Activity, ChevronRight, FileCog, HeartPulse, KeyRound,
-  LogOut, Menu, Monitor, Moon, Network, Pause, Play, RefreshCw, ScrollText, Shield, Sun, X,
+  LogOut, Menu, PanelLeftClose, PanelLeftOpen, Monitor, Moon, Network, Pause, Play, RefreshCw, ScrollText, Shield, Sun, X,
 } from 'lucide-react';
 import { useFilterView } from './filterContext';
 import { FilterProvider } from './FilterProvider';
@@ -16,6 +16,7 @@ import { useGateway } from './gatewayContext';
 import { useSuite, useSuiteConfig } from './suiteContext';
 import { browserAuth, errorText, setBrowserCsrf } from './suiteApi';
 import type { BrowserSession } from './suiteApi';
+import { PageHeader, Segmented } from './components/ui';
 import { Status, Permission, Offline } from './components/SuiteUI';
 import { confirmDiscard, useUnsavedChanges } from './unsaved';
 import { clearFileDrafts } from './fileDrafts';
@@ -48,7 +49,8 @@ const COMPONENTS = {
 };
 function retryPage(page: Page) { COMPONENTS[page] = lazy(LOADERS[page]); }
 const NAV: { title: string; items: { key: Page; icon: LucideIcon }[] }[] = [
-  { title: 'DNS 控制台', items: [{ key: 'dashboard', icon: Activity }, { key: 'lists', icon: FileCog }, { key: 'diagnostics', icon: HeartPulse }, { key: 'filter', icon: Shield }, { key: 'system', icon: ScrollText }, { key: 'deploy', icon: Network }] },
+  { title: '核心面板', items: [{ key: 'dashboard', icon: Activity }, { key: 'lists', icon: FileCog }, { key: 'diagnostics', icon: HeartPulse }, { key: 'filter', icon: Shield }] },
+  { title: '运维与系统', items: [{ key: 'system', icon: ScrollText }, { key: 'deploy', icon: Network }] },
 ];
 function navPage(page: Page): Page {
   if (page === 'cache') return 'system';
@@ -133,7 +135,7 @@ function InstanceLink() {
   const { caps, error, loading } = useSuite();
   const { tasks } = useMaintenance();
   const active = tasks.some(isActiveTask);
-  return <a href="#/status" className="suite-instance"><div className="suite-instance-icon"><Network size={17} /></div><div><small>当前 DNS</small><strong title={caps?.name ?? 'LovestDNS'}>{caps?.name ?? 'LovestDNS'}</strong></div><Status value={error ? 'warning' : 'neutral'} label={error ? '失联' : active ? '维护中' : loading ? '连接中' : caps?.deployment === 'native' ? '原生' : caps ? '容器' : '等待连接'} /></a>;
+  return <a href="#/status" className="suite-instance" aria-label={`当前 DNS：${caps?.name ?? 'LovestDNS'}`}><div className="suite-instance-icon"><Network size={17} /></div><div><small>当前 DNS</small><strong title={caps?.name ?? 'LovestDNS'}>{caps?.name ?? 'LovestDNS'}</strong></div><Status value={error || active ? 'warning' : loading || !caps ? 'neutral' : 'good'} label={error ? '失联' : active ? '维护中' : loading ? '连接中' : caps?.deployment === 'native' ? '原生' : caps ? '容器' : '等待连接'} /></a>;
 }
 
 function RefreshControls() {
@@ -205,6 +207,13 @@ function Shell({ theme, setTheme, onLogout, onPassword, actionError }: { theme: 
     }
   }, [canonical, hash]);
 
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem('lovestdns-sidebar-collapsed') === 'true'; } catch { return false; }
+  });
+  function toggleSidebar() {
+    setCollapsed(!collapsed);
+    try { localStorage.setItem('lovestdns-sidebar-collapsed', String(!collapsed)); } catch { /* Storage may be unavailable. */ }
+  }
   const [mobileOpen, setMobileOpen] = useState(false);
   const narrow = useMediaQuery('(max-width:900px)');
   if (!narrow && mobileOpen) setMobileOpen(false);
@@ -248,21 +257,49 @@ function Shell({ theme, setTheme, onLogout, onPassword, actionError }: { theme: 
     window.addEventListener('hashchange', sync);
     return () => window.removeEventListener('hashchange', sync);
   }, []);
-  return <div className="suite-app">
+  return <div className={`suite-app${collapsed && !narrow ? ' is-collapsed' : ''}`}>
     <div className={`suite-sidebar-backdrop ${mobileOpen ? 'is-open' : ''}`} onClick={() => setMobileOpen(false)} />
-    <aside inert={narrow && !mobileOpen} ref={sidebar} id="suite-navigation" aria-label="主导航" className={`suite-sidebar ${mobileOpen ? 'is-open' : ''}`}>
-      <a href="#/" className="suite-brand"><img className="suite-brand-mark" src="/lovestdns-icon.svg" alt="" /><div><strong>LovestDNS</strong><span>DNS 管理面板</span></div></a>
-      <button className="suite-mobile-close" onClick={() => setMobileOpen(false)} aria-label="关闭导航"><X size={18} /></button>
-      <InstanceLink />
-      <nav className="suite-nav" onClick={(event) => {
+    <aside inert={narrow && !mobileOpen} ref={sidebar} id="suite-navigation" aria-label="主导航" className={`suite-sidebar ${mobileOpen ? 'is-open' : ''}`}
+      onClick={(event) => {
         if (!mobileOpen || !(event.target instanceof Element && event.target.closest('a')) || event.defaultPrevented) return;
         focusHeading.current = true;
         window.scrollTo(0, 0);
         setMobileOpen(false);
-      }}>{NAV.map((group) => <div className="suite-nav-group" key={group.title}>{group.items.map((item) => { if (item.key === 'lists' && caps && !caps.permissions.configure) return null; if (item.key === 'filter' && !(caps?.features.dns_filter && caps.permissions.configure)) return null; const Icon = item.icon; return <a key={item.key} href={item.key === 'deploy' ? caps?.permissions.configure ? '#/settings?tab=runtime' : '#/settings?tab=service' : `#${PATHS[item.key]}`} aria-current={primaryPage === item.key ? 'page' : undefined} className={primaryPage === item.key ? 'is-active' : ''}><Icon size={17} /><span>{TITLES[item.key]}</span>{item.key === 'filter' && <FilterDraftBadge />}{primaryPage === item.key && <ChevronRight size={14} />}</a>; })}</div>)}</nav>
-      <div className="suite-sidebar-footer"><span>本地配置与诊断</span><small>{caps?.deployment === 'native' ? '原生服务' : caps ? '容器服务' : 'LovestDNS'} · {caps?.version?.replace('0.1.0-dev.lovestdns-native.', '') ?? '准备中'}</small></div>
+      }}>
+      <a href="#/" aria-label="LovestDNS 概览" className="suite-brand"><img className="suite-brand-mark" src="/lovestdns-icon.svg" alt="" /><div><strong>LovestDNS</strong><span>{caps?.deployment === 'native' ? '原生 DNS 控制台' : caps ? '容器 DNS 控制台' : 'DNS 控制台'}</span></div></a>
+      <button className="suite-mobile-close" onClick={() => setMobileOpen(false)} aria-label="关闭导航"><X size={18} /></button>
+      <InstanceLink />
+      <nav className="suite-nav">
+        {NAV.map(group => <div className="suite-nav-group" key={group.title}>
+          <h2>{group.title}</h2>
+          {group.items.map(({ key, icon: Icon }) => {
+            if (key === 'lists' && caps && !caps.permissions.configure) return null;
+            if (key === 'filter' && !(caps?.features.dns_filter && caps.permissions.configure)) return null;
+            const active = primaryPage === key;
+            const href = key === 'deploy'
+              ? caps?.permissions.configure ? '#/settings?tab=runtime' : '#/settings?tab=service'
+              : `#${PATHS[key]}`;
+            return <a key={key} href={href} title={TITLES[key]} aria-label={collapsed && !narrow ? TITLES[key] : undefined}
+              aria-current={active ? 'page' : undefined} className={active ? 'is-active' : ''}>
+              <Icon size={17} /><span>{TITLES[key]}</span>
+              {key === 'filter' && <FilterDraftBadge />}
+              {active && <ChevronRight size={14} />}
+            </a>;
+          })}
+        </div>)}
+      </nav>
+      <div className="suite-sidebar-footer"><small>{caps?.deployment === 'native' ? '原生服务' : caps ? '容器服务' : 'LovestDNS'} · {caps?.version?.replace('0.1.0-dev.lovestdns-native.', '') ?? '准备中'}</small>
+        <Segmented label="外观模式" value={theme} onChange={setTheme} options={(Object.keys(THEMES) as Theme[]).map(value => {
+          const { icon: Icon, label } = THEMES[value];
+          return { value, title: label, label: <><Icon size={14} /><span>{label}</span></> };
+        })} />
+        <button type="button" className="suite-collapse" aria-controls="suite-navigation" aria-expanded={!collapsed}
+          title={collapsed ? '展开侧栏' : '收起侧栏'} aria-label={collapsed ? '展开侧栏' : '收起侧栏'} onClick={toggleSidebar}>
+          {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}<span>收起侧栏</span>
+        </button>
+      </div>
     </aside>
-    <main className="suite-main" inert={mobileOpen}>
+    <main className="suite-main" data-width={['env', 'config', 'deploy'].includes(page) ? 'form' : 'wide'} inert={mobileOpen}>
       <header className="suite-topbar">
         <button ref={menuButton} aria-controls="suite-navigation" aria-expanded={mobileOpen} className="suite-mobile-menu"
           onClick={() => { if (account.current) account.current.open = false; setMobileOpen(true); }} aria-label="打开导航">
@@ -287,7 +324,8 @@ function Shell({ theme, setTheme, onLogout, onPassword, actionError }: { theme: 
           </details>
         </div>
       </header>
-      <section className="suite-content"><div className="suite-page-heading"><h1 ref={heading} tabIndex={-1}>{title}</h1></div>
+      <section className="suite-content"><div className="suite-content-inner">
+        <PageHeader headingRef={heading} title={title} />
         {(error || actionError) && <div className="suite-global-error"><HeartPulse size={16} /><div><strong>{error ? '连接暂时中断，草稿已保留' : '操作未完成'}</strong><p>{error || actionError}</p></div><button className="btn btn-secondary btn-sm" onClick={() => void refresh()}>重试</button></div>}
         {page !== 'dashboard' && <RuntimeWarning />}
         {paused && <div className="suite-refresh-paused" role="status"><div><strong>自动刷新已暂停</strong><p>页面保留上次结果。进行中的维护任务会继续跟踪，DNS 查询记录沿用当前开关。</p></div></div>}
@@ -304,6 +342,7 @@ function Shell({ theme, setTheme, onLogout, onPassword, actionError }: { theme: 
         <PageBoundary key={`${page}-${pageAttempt}`} onRetry={() => { retryPage(page); setPageAttempt((value) => value + 1); }}><Suspense fallback={<p role="status">正在加载页面…</p>}>
         {['env', 'lists', 'ttl', 'advanced', 'filter'].includes(page) ? caps ? <Permission allowed={caps.permissions.configure && (page !== 'filter' || !!caps.features.dns_filter)}><Active key={`${page}-${caps.instance_id}-${caps.access_role}`} /></Permission> : <Offline /> : <Active key={`${caps?.instance_id}-${caps?.access_role}`} />}
         </Suspense></PageBoundary>
+        </div>
       </section>
     </main>
   </div>;

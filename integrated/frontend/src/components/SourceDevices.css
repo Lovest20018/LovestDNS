@@ -1,3 +1,4 @@
+@layer pages {
 .source-address { overflow-wrap: anywhere; }
 .source-address > code { white-space: normal; }
 .source-device-editor { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; margin: .7rem 0; }
@@ -39,4 +40,5 @@
   .source-address .source-address-name { font-weight: 650; color: var(--suite-ink); }
   .source-address > code { color: var(--suite-muted); }
   .source-address-separator { display: none; }
+}
 }

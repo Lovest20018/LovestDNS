@@ -1,3 +1,4 @@
+@layer pages {
 .query-analytics-actions, .query-analytics-key, .query-analytics-chart-heading {
   display: flex;
   align-items: center;
@@ -103,4 +104,5 @@
 @media (max-width: 700px) {
   .query-analytics-kpis { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .query-analytics-ranks { grid-template-columns: minmax(0,1fr); }
+}
 }

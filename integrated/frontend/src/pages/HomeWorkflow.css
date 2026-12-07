@@ -1,3 +1,4 @@
+@layer pages {
 .suite-home-summary { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
 
 .suite-home .suite-home-health {
@@ -100,3 +101,4 @@
   .suite-inline-query form>label { width:100%; }
 }
 @media(pointer:coarse) { .suite-home summary,.suite-config-workflow>summary { min-height:44px; } }
+}

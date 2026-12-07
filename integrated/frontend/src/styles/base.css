@@ -1,0 +1,16 @@
+@layer reset {
+  *, ::before, ::after { box-sizing: border-box; }
+  * { margin: 0; padding: 0; }
+  html, body, #root { min-height: 100%; }
+}
+@layer base {
+  body { background: var(--ui-bg); color: var(--ui-ink); font-family: var(--ui-sans); font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
+  button, input, select, textarea { font: inherit; }
+  a { color: var(--ui-accent); }
+  code, pre, kbd, samp { font-family: var(--ui-mono); }
+  :focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 3px; }
+  * { scrollbar-width: thin; scrollbar-color: var(--ui-border-input) transparent; }
+  @media (prefers-reduced-motion: reduce) {
+    *, ::before, ::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  }
+}
