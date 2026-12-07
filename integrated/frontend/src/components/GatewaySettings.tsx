@@ -34,7 +34,7 @@ export function GatewayOptIn() {
       : config?.enabled ? `已连接 ${config.name ?? 'LovestGateway'}`
         : loading && !config ? '正在读取联动配置…'
           : settingsVisible ? '在「网关联动」填写地址和只读 Token，保存后开始观测。'
-            : '勾选后显示「网关联动」页签。'}</p>
+            : '开启后将在左侧菜单显示「网关联动」。'}</p>
     {(error || disconnectError) && <Notice tone="error">{disconnectError || error} <button className="btn btn-secondary btn-sm"
       disabled={loading || disconnecting} onClick={() => { setDisconnectError(''); void reload(); }}>重新读取配置</button></Notice>}
   </Section>;

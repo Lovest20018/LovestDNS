@@ -282,7 +282,7 @@ export default function SourceDevices() {
   const pagination = pageWindow(matches.length, page);
   if (pagination.page !== page) setPage(pagination.page);
   if (!allowed) return <Notice tone="warning">管理来源设备需要配置权限。</Notice>;
-  return <Section title="来源设备" icon={Network}>
+  return <Section title="设备备注与地址绑定" icon={Network}>
     <p className="suite-note">将 DNS 入口观察到的 IPv4 和 IPv6 地址关联到设备。路由器代转时，查询可能共用一个来源地址。</p>
     {error && <Notice tone="error">{error} <button type="button" className="btn btn-secondary btn-sm" onClick={reload}>重试</button></Notice>}
     {caps?.features.query_recording && <>

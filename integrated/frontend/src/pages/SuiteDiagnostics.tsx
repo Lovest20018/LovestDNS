@@ -100,7 +100,7 @@ function QueryCompare({ caps, route, navigate, canRecord, observing }: { caps: C
   if (observing || route.tab === 'records') return tabs;
   return <>
     {tabs}
-    <Section title={mode === 'query' ? '主动查询' : '链路对照'} subtitle="查询从当前 DNS 实例发起；链路可用性取决于运行模式" icon={HeartPulse}
+    <Section title={mode === 'query' ? '查询目标' : '对照目标'} subtitle="查询从当前 DNS 实例发起；链路可用性取决于运行模式" icon={HeartPulse}
       actions={<div className="suite-button-row"><button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => input.current?.click()}><Upload size={14} />导入报告</button><button className="btn btn-secondary btn-sm" disabled={!report || busy} onClick={() => report && downloadJson(report, `paopaodns-dns-${new Date(report.started_utc).getTime()}.json`)}><Download size={14} />导出报告</button><input ref={input} hidden aria-label="导入 DNS 报告" type="file" accept="application/json,.json" onChange={(e) => { const file = e.target.files?.[0]; if (file) void importReport(file); e.target.value = ''; }} /></div>}>
       <form onSubmit={(e) => { e.preventDefault(); void run(); }}>
         <fieldset className="suite-diagnostic-fields" disabled={busy}>

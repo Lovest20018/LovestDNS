@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ListFilter, Plus, RefreshCw, Shield } from 'lucide-react';
-import { checkFilter, filterLabels, filterPreviewHref } from '../filterApi';
+import { checkFilter, filterLabels } from '../filterApi';
 import type { FilterAction, FilterCheck, FilterSource, FilterSourceType, FilterState } from '../filterApi';
 import { errorText, when } from '../suiteApi';
 import { Empty, Notice, Section, Status } from '../components/SuiteUI';
@@ -86,6 +86,7 @@ export default function SuiteFiltering() {
           <Status value={live ? 'good' : 'neutral'} label={(readError ? '上次读取 · ' : '') + filterStatus(state)} />
           {state.live_revision && <span className="dns-filter-count"><strong>{state.rules.toLocaleString()}</strong> 条匹配规则</span>}
           {state.live_revision && <small>活动版本 <code>{state.live_revision.slice(0, 12)}</code></small>}
+          {tab === 'records' && !readError && state.available && state.mode !== 'recursive' && state.live_revision === state.revision && !state.live_enabled && <a className="btn btn-secondary btn-sm" href="#/filter?tab=rules">前往开启并配置规则</a>}
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => void refresh()}
             disabled={busy}><RefreshCw size={14} />刷新过滤状态</button>
         </div>
@@ -94,7 +95,6 @@ export default function SuiteFiltering() {
           {state.available && state.live_revision !== state.revision && <Notice tone="warning">解析核心与已保存的过滤版本不同，服务正在核对。</Notice>}
         </div>
         {draft && showPreview && <div className="dns-filter-review">
-          <p>订阅待复核 · <a href={filterPreviewHref(draft, tab)}>查看{draft.name}的预览</a></p>
           <Preview key={draft.id} draft={draft} focus={preview === draft.id} disabledBy={disabledBy} apply={perform} />
         </div>}
         {preview && (!draft || preview !== draft.id) && <Notice tone="warning">该订阅预览已失效或已处理。</Notice>}
@@ -306,7 +306,7 @@ function NewSubscription({ type, initiallyOpen, disabledBy, apply }: {
     onClick={() => {
       if (!open && type) setSubscriptionDraft({ ...draft, type });
       setOpen(!open);
-    }}><Plus size={14} />{open ? '收起添加表单' : type === 'allow' ? '添加白名单订阅' : '添加订阅'}</button>
+    }}>{!open && <Plus size={14} />}{open ? '收起添加表单' : type === 'allow' ? '添加白名单订阅' : '添加订阅'}</button>
     <form hidden={!open} className="dns-filter-inline dns-filter-new" onSubmit={async e => {
     e.preventDefault();
     if (!disabled && !incomplete && await apply({ action: 'preview', name: name.trim(), url: url.trim(), interval, type: draft.type })) setOpen(false);

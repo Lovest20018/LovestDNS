@@ -59,13 +59,13 @@ export default function TtlRulesPage() {
 
       {runningEnv && !cnAutoEnabled && (
         <Notice tone="warning">
-            CNAUTO 未开启，TTL 规则功能不会工作。请在基础设置中开启智能分流 并重启 DNS 服务。
+            CNAUTO 未开启，TTL 规则功能不会工作。请在<a href="#/settings?tab=runtime">运行参数</a>中开启智能分流 并重启 DNS 服务。
           </Notice>
       )}
 
       {!rulesEnabled && cnAutoEnabled && (
         <Notice tone="warning">
-            RULES_TTL 当前为 0，TTL 规则不会生效。请在基础设置中将 RULES_TTL 设为大于 0 的值并重启 DNS 核心。
+            RULES_TTL 当前为 0，TTL 规则不会生效。请在<a href="#/settings?tab=runtime&group=forward&setting=RULES_TTL">运行参数</a>中将 RULES_TTL 设为大于 0 的值并重启 DNS 核心。
           </Notice>
       )}
 
@@ -78,6 +78,14 @@ export default function TtlRulesPage() {
           <div className="tab-bar">
           <button
             type="button"
+            aria-pressed={editMode === 'text'}
+            className={`tab-item ${editMode === 'text' ? 'active' : ''}`}
+            onClick={() => switchEditMode('text')}
+          >
+            文本编辑
+          </button>
+          <button
+            type="button"
             aria-pressed={editMode === 'visual'}
             className={`tab-item ${editMode === 'visual' ? 'active' : ''}`}
             onClick={() => switchEditMode('visual')}
@@ -85,14 +93,6 @@ export default function TtlRulesPage() {
             title={!visualSafe ? '当前文件含有可视化编辑无法保留的注释或语法' : undefined}
           >
             可视化编辑
-          </button>
-          <button
-            type="button"
-            aria-pressed={editMode === 'text'}
-            className={`tab-item ${editMode === 'text' ? 'active' : ''}`}
-            onClick={() => switchEditMode('text')}
-          >
-            文本编辑
           </button>
         </div>
         </div>

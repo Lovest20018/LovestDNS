@@ -212,7 +212,7 @@ export default function AdvancedConfigPage() {
             custom_env.ini — 运行时变量覆盖
           </div>
           <div className="card-desc">
-            变量格式为 `key="value"`。保存后可在本页重启 DNS，加载已保存的初始化设置。
+            变量格式为 <code>key="value"</code>。保存后可在本页重启 DNS，加载已保存的初始化设置。
           </div></div>
           <div className="tab-bar">
             <button type="button" aria-pressed={customEnvEditMode === 'text'} className={`tab-item ${customEnvEditMode === 'text' ? 'active' : ''}`} onClick={() => switchCustomEnvEditMode('text')}>文本编辑</button>
@@ -251,10 +251,10 @@ export default function AdvancedConfigPage() {
             <textarea disabled={!envEditor.loaded} aria-label="custom_env.ini 文件内容" className="textarea-code" value={customEnvContent} onChange={(e) => updateCustomEnvText(e.target.value)} rows={15} />
           )}
 
-          <div className="editor-preview">
+          {customEnvEditMode === 'visual' && <div className="editor-preview">
             <div className="editor-preview-title">生成预览</div>
             <div className="preview-shell command-box"><div className="code-content">{getCustomEnvOutput()}</div></div>
-          </div>
+          </div>}
         </div>
       )}
 
@@ -308,8 +308,8 @@ export default function AdvancedConfigPage() {
             <div className="card-title">Hosts — 域名直接映射</div>
             {customModHosts.map((host, i) => (
               <div className="domain-entry" key={i}>
-                <input className="form-input" aria-label={`映射 ${i + 1} 环境变量`} type="text" value={host.env_key} placeholder="env_key" onChange={(e) => updateHost(i, { ...host, env_key: e.target.value })} />
-                <input className="form-input" aria-label={`映射 ${i + 1} 域名`} type="text" value={host.zone} placeholder="a.com domain:b.com" onChange={(e) => updateHost(i, { ...host, zone: e.target.value })} />
+                <label className="host-field">环境变量名<input className="form-input" aria-label={`映射 ${i + 1} 环境变量`} type="text" value={host.env_key} placeholder="env_key" onChange={(e) => updateHost(i, { ...host, env_key: e.target.value })} /></label>
+                <label className="host-field">域名<input className="form-input" aria-label={`映射 ${i + 1} 域名`} type="text" value={host.zone} placeholder="a.com domain:b.com" onChange={(e) => updateHost(i, { ...host, zone: e.target.value })} /></label>
                 <button type="button" className="domain-remove-btn" aria-label={`删除映射 ${i + 1}`} onClick={() => removeHost(i)}><X size={16} /></button>
               </div>
             ))}

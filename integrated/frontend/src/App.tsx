@@ -142,7 +142,7 @@ function RefreshControls() {
   const { paused, setPaused, refreshing, refresh } = useSuite();
   return <div className="suite-instance-refresh" role="group" aria-label="实例状态刷新">
     <button className="suite-refresh" onClick={() => void refresh()} disabled={refreshing} aria-busy={refreshing}
-      aria-label="刷新状态" title="刷新状态">
+      aria-label="刷新状态" title="刷新服务运行状态采样">
       <RefreshCw size={16} className={refreshing ? 'spin' : ''} aria-hidden="true" /><span>状态刷新</span>
     </button>
     <button className="suite-refresh suite-refresh-toggle" onClick={() => setPaused(!paused)}
@@ -309,7 +309,7 @@ function Shell({ theme, setTheme, onLogout, onPassword, actionError }: { theme: 
         </button>
       </div>
     </aside>
-    <main className="suite-main" data-width={['env', 'config', 'deploy'].includes(page) ? 'form' : 'wide'} inert={mobileOpen}>
+    <main className="suite-main" data-width={primaryPage === 'deploy' ? 'form' : 'wide'} inert={mobileOpen}>
       <header className="suite-topbar">
         <button ref={menuButton} aria-controls="suite-navigation" aria-expanded={mobileOpen} className="suite-mobile-menu"
           onClick={() => { if (account.current) account.current.open = false; setMobileOpen(true); }} aria-label="打开导航">
@@ -320,10 +320,10 @@ function Shell({ theme, setTheme, onLogout, onPassword, actionError }: { theme: 
           <strong>{breadcrumbTitle}</strong>
         </div>
         <div className="suite-top-actions">
-          <button className="suite-icon-button" onClick={() => setTheme(nextTheme)}
+          {(narrow || collapsed) && <button className="suite-icon-button" onClick={() => setTheme(nextTheme)}
             aria-label={`主题：${themeLabel}，点击切换`} title={`主题：${themeLabel}`}>
             <ThemeIcon size={17} aria-hidden="true" />
-          </button>
+          </button>}
           <RefreshControls />
           <details className="suite-account" ref={account}>
             <summary><KeyRound size={16} />账户</summary>

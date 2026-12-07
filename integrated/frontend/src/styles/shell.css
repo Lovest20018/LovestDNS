@@ -340,7 +340,10 @@ body { min-width: 0; }
 }
 
 .suite-main { --content-width: 1480px; }
-.suite-main[data-width=form] { --content-width: 1240px; }
+@media (min-width: 1024px) {
+  html:has(.suite-main[data-width=form]) { scrollbar-gutter: stable; }
+}
+.suite-main[data-width=form] { --content-width: 1360px; }
 .suite-content-inner { max-width: var(--content-width); margin-inline: auto; }
 @media (min-width: 901px) {
   .suite-topbar { padding-inline: max(34px, calc((100% - var(--content-width)) / 2)); }

@@ -422,8 +422,6 @@
 .suite-diff span { padding-inline: 8px; font-family: var(--ui-mono); }
 .suite-runtime-status .suite-home-components { gap: 8px; align-items: start; }
 .suite-runtime-status .suite-home-component { padding: 12px; border: 1px solid var(--ui-border); border-radius: 10px; background: var(--ui-surface-soft); }
-.suite-runtime-status .suite-home-component > summary::after { content: '›'; color: var(--ui-muted); font-size: 18px; transition: transform .15s; }
-.suite-runtime-status .suite-home-component[open] > summary::after { transform: rotate(90deg); }
 .suite-home-component > summary::before { content: ''; width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--ui-muted); }
 .suite-home-component:has(.is-good) > summary::before { background: var(--ui-good); }
 .suite-home-component:has(.is-warning) > summary::before { background: var(--ui-warning); }
@@ -438,9 +436,8 @@
 .suite-settings-shell .suite-config-version { align-items: center; }
 .suite-settings-shell .suite-settings-find { padding: 12px; border-radius: 10px; background: var(--ui-surface); }
 .suite-runtime-status .suite-home-components .suite-local-links a { background: var(--ui-surface); border: 1px solid var(--ui-border); text-decoration: none; }
-@media (max-width: 700px) { .suite-settings-shell .suite-settings-find nav a { min-height: 44px; } }
 
-.suite-settings-shell .suite-settings-grid { grid-template-columns: repeat(auto-fit,minmax(min(245px,100%),1fr)); gap: 8px; }
+.suite-settings-shell .suite-settings-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
 .suite-settings-shell .suite-setting { padding: 12px; }
 .setting-heading { display: flex; align-items: start; justify-content: space-between; gap: 6px; }
 .setting-heading .suite-setting-title { display: grid; gap: 3px; }
@@ -454,5 +451,31 @@
 .suite-software-versions > div, .suite-api-setting { padding: 12px; border: 1px solid var(--ui-border); }
 .suite-software-versions strong { font: 600 18px var(--ui-mono); }
 @media (max-width: 900px) { .suite-history { grid-template-columns: minmax(0,1fr); } }
+
+
+.cache-layers { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }
+.cache-layers > *, .host-field { min-width: 0; }
+.cache-layers .suite-kpi-list > :only-child { grid-column: 1 / -1; }
+.cache-layers dt small { display: block; overflow-wrap: anywhere; }
+.redis-memory { margin-top: 16px; }
+.redis-memory > div:first-child { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; font-size: 13px; }
+.suite-maintenance-tasks .card-title button, .suite-config-state .card-title button { margin-inline-start: auto; }
+.suite-runtime-status .suite-home-components { align-items: stretch; }
+.suite-runtime-status div.suite-home-component { display: flex; align-items: center; justify-content: space-between; }
+.suite-home-auxiliary, .env-workspace #config-next-step { padding: 10px 14px; border: 1px solid var(--ui-border); border-radius: 10px; background: var(--ui-surface); }
+.suite-page.env-workspace { row-gap: 0; }
+.env-workspace > :not(.suite-file-toolbar-wrap) + * { margin-top: 12px; }
+.env-workspace .suite-file-toolbar { margin-bottom: 0; border-radius: 10px 10px 0 0; }
+.env-workspace #config-next-step { margin: 0; padding-block: 0; border-top: 0; border-radius: 0 0 10px 10px; }
+.env-workspace .suite-settings-find { margin-top: 8px; }
+.env-workspace .suite-settings-find p { margin: 0; }
+.suite-maintenance-links { border-top: 1px solid var(--ui-border); padding-top: 12px; }
+.suite-maintenance-links a { padding: 6px 10px; border-radius: 6px; background: var(--ui-surface-soft); }
+.suite-section:has(.suite-gateway-toggle) .suite-gateway-toggle { display: flex; padding: 8px 12px; border: 1px solid var(--ui-border); border-radius: 8px; background: var(--ui-surface-soft); }
+@media (min-width: 1700px) { .env-workspace .suite-settings-grid { grid-template-columns: repeat(3,minmax(0,1fr)); } }
+@media (max-width: 759px) {
+  .suite-settings-shell .suite-settings-find nav a { min-height: 44px; }
+  .cache-layers, .suite-settings-shell .suite-settings-grid { grid-template-columns: minmax(0,1fr); }
+}
 
 }

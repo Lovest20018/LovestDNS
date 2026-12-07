@@ -66,7 +66,7 @@
 .dns-filter-preview > button { justify-self: start; }
 .dns-filter-allow { margin: 10px 0 0; padding: 0; list-style: none; }
 .dns-filter-allow li, .dns-filter-allow-search { display:flex; flex-wrap:wrap; gap:8px 14px; }
-.dns-filter-allow li { align-items:center; justify-content:space-between; padding:10px 0; border-top:1px solid var(--suite-line); overflow-wrap:anywhere; }
+.dns-filter-allow li { align-items:center; justify-content:space-between; padding:5px 0; border-top:1px solid var(--suite-line); overflow-wrap:anywhere; }
 .dns-filter-allow li > div:first-child { min-width:0; }
 .dns-filter-allow li small { display:block; margin-top:4px; color:var(--suite-muted); font-size:12px; }
 .dns-filter-allow-search { align-items:end; margin-top:12px; }

@@ -64,3 +64,4 @@
   .domain-row-actions .btn,.domain-remove-btn,.suite-local-links a:not(.btn),.editor-frame summary { min-height:44px; min-width:44px; }
   .editor-frame .suite-file-toolbar-actions a { font-size:13px; }
 }
+.host-field { display: grid; gap: 4px; flex: 1 1 160px; color: var(--ui-muted); font-size: 12px; }

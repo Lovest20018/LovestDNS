@@ -27,7 +27,8 @@ export default function EnvConfigPage() {
   useEffect(() => {
     const sync = () => {
       const params = new URLSearchParams(location.hash.split('?')[1]);
-      const group = params.get('group');
+      const requestedGroup = params.get('group');
+      const group = requestedGroup === 'forward' ? 'custom_forward' : requestedGroup;
       if (!group || !(group in GROUP_LABELS)) return;
       setSearch('');
       const setting = params.get('setting');
@@ -63,8 +64,8 @@ export default function EnvConfigPage() {
       await editor.save();
     } catch (e) { setError(errorText(e)); }
   };
-  return <div className="suite-page">
-    <Notice>启用“覆盖”时使用此处设置，关闭后使用服务启动设置。高级配置文件共用此处的草稿。<a href="#/advanced?file=custom_env.ini">编辑源文件</a></Notice>
+  return <div className="suite-page env-workspace">
+
     {caps?.features.dns_filter && (values.CNAUTO ?? running.CNAUTO) === 'no'
       && <Notice tone="warning">纯递归模式生效后会停用 DNS 过滤。订阅与规则可在恢复 MosDNS 分流时继续使用。</Notice>}
     <EditorToolbar file="custom_env.ini" dirty={dirty} busy={busy} loaded={loaded} readError={editor.error}
@@ -74,7 +75,7 @@ export default function EnvConfigPage() {
     <div className="suite-settings-find"><label htmlFor="settings-search">查找设置<input id="settings-search" className="form-input" type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="搜索名称、变量或说明" /></label>{search && <button className="btn btn-secondary btn-sm" onClick={() => setSearch('')}>清除搜索</button>}<nav aria-label="设置分组">{Object.entries(GROUP_LABELS).map(([group, info]) => <a key={group} href={`#settings-${group}`} onClick={(e) => { e.preventDefault(); setSearch(''); setTimeout(() => {
       const target = document.getElementById(`settings-${group}`);
       if (target) showSetting(target, 'smooth');
-    }, 0); }}>{info.label}</a>)}</nav></div>
+    }, 0); }}>{info.label}</a>)}</nav><p className="suite-note">关闭覆盖后使用服务启动设置。<a href="#/advanced?file=custom_env.ini">编辑源文件</a></p></div>
     {statusError && <Notice tone="warning">运行值读取失败，当前不展示旧值：{statusError}</Notice>}
     {!variables.some((v) => `${v.label} ${v.key} ${v.description}`.toLowerCase().includes(search.trim().toLowerCase())) && <Notice>没有匹配设置。<button className="btn btn-secondary btn-sm" onClick={() => setSearch('')}>显示全部设置</button></Notice>}
     {Object.entries(GROUP_LABELS).filter(([group]) => variables.some((v) => v.group === group && `${v.label} ${v.key} ${v.description}`.toLowerCase().includes(search.trim().toLowerCase()))).map(([group, info]) => <div id={`settings-${group}`} tabIndex={-1} key={group} className="suite-settings-group"><Section title={info.label} icon={Settings2}>
@@ -93,7 +94,7 @@ export default function EnvConfigPage() {
           {itemDirty ? <Badge tone="warning">未保存</Badge> : enabled && runtime !== undefined && value !== runtime && <Badge tone="info">待应用确认</Badge>}
           {v.type === 'select' ? <select id={`setting-${v.key}`} className="form-select" value={value} disabled={!enabled || busy} onChange={(e) => { setContent(editOverride(content, v.key, e.target.value)); }}>{!v.options?.some((o) => o.value === value) && <option value={value}>{value || '未设置'}</option>}{v.options?.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
             : <input id={`setting-${v.key}`} className="form-input" type={v.type === 'number' ? 'number' : 'text'} min={v.min} max={v.max} value={value} placeholder={v.placeholder} disabled={!enabled || busy} onChange={(e) => { setContent(editOverride(content, v.key, e.target.value)); }} />}
-          <small>运行值：{runtime ?? '未采集'}{itemDirty ? (enabled ? ' · 草稿：覆盖值未保存' : ' · 草稿：改用服务启动设置，未保存') : enabled && runtime !== undefined && value !== runtime ? ' · 已保存目标与运行值不同，待应用确认' : ''}{cnOnly ? ' · 当前目标模式未开启智能分流' : ''}</small>
+          {(enabled || itemDirty || runtime === undefined || cnOnly) && <small>运行值：{runtime ?? '未采集'}{itemDirty ? (enabled ? ' · 草稿：覆盖值未保存' : ' · 草稿：改用服务启动设置，未保存') : enabled && runtime !== undefined && value !== runtime ? ' · 已保存目标与运行值不同，待应用确认' : ''}{cnOnly ? ' · 当前目标模式未开启智能分流' : ''}</small>}
         </div>;
       })}</div>
     </Section></div>)}

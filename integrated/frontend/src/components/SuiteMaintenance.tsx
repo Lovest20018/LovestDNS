@@ -142,7 +142,7 @@ export default function SuiteMaintenance({ caps, runtime = null, mode = 'system'
         <div className="suite-action-status" tabIndex={-1} ref={applyResult} role="status">{feedback('apply_custom_mod')}</div>
       </div>}
       {mode === 'cache' && <div className="card"><div className="card-title"><Database size={17} />Redis 持久化维护</div>
-        <dl className="suite-counters"><div><dt>默认 RDB 文件</dt><dd>{bytes(runtime?.persistence?.rdb_bytes)}</dd></div>
+        <dl className="suite-kpi-list"><div><dt>默认 RDB 文件</dt><dd>{bytes(runtime?.persistence?.rdb_bytes)}</dd></div>
           <div><dt>数据盘可用空间</dt><dd>{bytes(runtime?.persistence?.disk_free_bytes)}</dd></div>
           <div><dt>最近后台保存</dt><dd>{runtime?.persistence?.last_save_status ?? '未采集'}</dd></div>
           <div><dt>自上次保存后的修改数</dt><dd>{runtime?.persistence?.changes_since_save ?? '未采集'}</dd></div></dl>

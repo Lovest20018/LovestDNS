@@ -121,7 +121,7 @@ function AnalyticsContent({ data, owners, matchesCatalog, expanded, toggle }: { 
   const sourceRanks = (matchesCatalog && data.device_sources) || data.sources;
   const blockRanks = (matchesCatalog && data.blocked_device_sources) || data.blocked_sources;
   const hasCoverage = data.buckets.some(bucket => bucket.coverage !== 'unknown');
-  if (!data.status.enabled && !data.total) return <Notice>查询记录已关闭。<a href="#/diagnostics?tab=records&manage=1">管理采集</a></Notice>;
+  if (!data.status.enabled && !data.total) return <Empty title="查询记录已关闭">开启采集后，可查看查询趋势、热门域名和拦截统计。<br /><a className="btn btn-primary" href="#/diagnostics?tab=records&manage=1">管理采集</a></Empty>;
   return <>
     {!data.status.enabled && <Notice>查询记录已关闭。<a href="#/diagnostics?tab=records&manage=1">管理采集</a></Notice>}
     {data.status.enabled && !data.status.active && <Notice>正在等待入口采集恢复。{!hasCoverage && '当前时段覆盖未知。'}</Notice>}
@@ -154,17 +154,30 @@ function QueryVolume({ buckets, link }: {
 }) {
   const [hovered, setHovered] = useState<number | null>(null);
   const [focused, setFocused] = useState<number | null>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = scroll.current;
+    if (!el) return;
+    const latest = () => {
+      if (!el.contains(document.activeElement)) el.scrollLeft = el.scrollWidth;
+    };
+    latest();
+    const observer = new ResizeObserver(latest);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [buckets]);
   const current = buckets.find(bucket => bucket.start === (hovered ?? focused));
   const peak = Math.max(0, ...buckets.map(bucket => bucket.count));
+  const midpoint = Math.floor(peak / 2);
   return <section className="card query-analytics-chart-wrap" aria-label="查询量趋势">
     <header className="query-analytics-chart-heading"><h3>查询量趋势</h3>
       <a className="analytics-log-link" href={link()} data-query-focus="analytics-records">查询记录<ArrowUpRight size={14} /></a>
     </header>
-    <div className="analytics-plot" onPointerLeave={() => setHovered(null)} onBlur={event => {
+    <div className="analytics-plot" data-midpoint={midpoint > 0} style={{ '--midpoint-top': `${peak ? 100 * (1 - midpoint / peak) : 50}%` } as CSSProperties} onPointerLeave={() => setHovered(null)} onBlur={event => {
       if (!event.currentTarget.contains(event.relatedTarget)) setFocused(null);
     }} onKeyDown={event => { if (event.key === 'Escape') { setHovered(null); setFocused(null); } }}>
-      <div className="analytics-axis" aria-hidden="true"><span>{peak || ''}</span><span>{peak ? peak / 2 : ''}</span><span>0</span></div>
-      <div className="analytics-scroll"><div className="query-analytics-chart" style={{ '--bucket-count': buckets.length } as CSSProperties}>
+      <div className="analytics-axis" aria-hidden="true"><span>{peak || ''}</span><span>{midpoint || ''}</span><span>0</span></div>
+      <div ref={scroll} className="analytics-scroll"><div className="query-analytics-chart" style={{ '--bucket-count': buckets.length } as CSSProperties}>
         {buckets.map((bucket, index) => {
           const label = `${fullTime(bucket.start)} – ${fullTime(bucket.end)}，${bucket.count} 条，${coverageLabel[bucket.coverage]}`;
           return <a key={bucket.start} href={link({ start: bucket.start, end: bucket.end })} aria-label={label}
@@ -172,7 +185,7 @@ function QueryVolume({ buckets, link }: {
             data-query-focus={`bucket:${bucket.start}`} className={`query-analytics-bucket ${bucket.coverage}`}>
             <span className="query-analytics-bar" data-count={bucket.count}
               style={{ height: `${peak ? 100 * bucket.count / peak : 0}%` }} />
-            {index % Math.ceil(buckets.length / 6) === 0 && <small>{localTime(bucket.start)}</small>}
+            {(buckets.length - 1 - index) % Math.ceil(buckets.length / 6) === 0 && <small>{localTime(bucket.start)}</small>}
           </a>;
         })}
       </div></div>

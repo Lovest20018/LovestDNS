@@ -82,22 +82,11 @@
 .suite-editor-result { margin: 0 0 14px; font-size: 12px; line-height: 1.6; color: var(--suite-muted); overflow-wrap: anywhere; }
 .suite-editor-result.is-error { color: var(--suite-red); }
 .suite-editor-actions > .btn-primary { display: none; }
-.suite-editor-help > summary::before { transition: transform .15s ease; }
 .suite-editor-help { min-width: 0; }
 .suite-editor-help > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 14px; font-weight: 600; }
 .suite-editor-help > summary::-webkit-details-marker { display: none; }
-.suite-editor-help > summary::before {
-  content: '';
-  flex: none;
-  width: .45em;
-  height: .45em;
-  border-right: 2px solid currentColor;
-  border-bottom: 2px solid currentColor;
-  transform: rotate(-45deg);
-}
 .suite-editor-help > summary:hover { color: var(--suite-link); }
 .suite-editor-help[open] > summary { margin-bottom: 16px; }
-.suite-editor-help[open] > summary::before { transform: rotate(45deg); }
 .suite-editor-help .info-table,.suite-table-scroll { display: block; max-width: 100%; overflow-x: auto; }
 .suite-file-tabs .tab-item { min-height: 44px; }
 .suite-query-endpoint { grid-template-columns: minmax(0,2fr) minmax(80px,1fr) minmax(90px,1fr); }

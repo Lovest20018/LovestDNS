@@ -66,7 +66,7 @@ export default function SoftwareUpdate({ loadedVersion }: { loadedVersion: strin
       void refresh();
     } finally { setSubmitting(false); }
   };
-  return <Section title="软件更新" subtitle="官方 GitHub 发行版 · Debian amd64" icon={Download}
+  return <Section title="版本与更新状态" subtitle="官方 GitHub 发行版 · Debian amd64" icon={Download}
     actions={<button className="btn btn-secondary" disabled={active || submitting || networkBlocked || status?.supported !== true}
       onClick={() => void submit('check')}><RefreshCw size={14} />{active && status?.action === 'check' ? '正在检查…' : '检查更新'}</button>}>
     {!status && !error && <p className="suite-muted">正在读取更新状态…</p>}

@@ -58,7 +58,12 @@ try {
   await send('Page.bringToFront');
   const themeButton = '.suite-top-actions [aria-label^="主题"]';
   const accountSummary = '.suite-account > summary';
-  const toggleTheme = () => evaluate(`document.querySelector(${JSON.stringify(themeButton)}).click()`);
+  const clickVisible = selector => evaluate(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    if (!el?.getClientRects().length) throw Error('Theme control is hidden');
+    el.click();
+  })()`);
+  const selectTheme = title => clickVisible('[aria-label="外观模式"] button[title="'+title+'"]');
   const openAccount = () => evaluate(`document.querySelector(${JSON.stringify(accountSummary)}).click()`);
   const key = async name => {
     const keyCode = { Tab: 9, Escape: 27 }[name];
@@ -66,7 +71,7 @@ try {
     await send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code: name, windowsVirtualKeyCode: keyCode });
   };
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
-  await wait("document.querySelector('button[aria-label^=主题] svg.lucide-monitor') && document.documentElement.dataset.theme==='dark'");
+  await wait("document.querySelector('[aria-label=外观模式] button[aria-pressed=true] svg.lucide-monitor') && document.documentElement.dataset.theme==='dark'");
   assert.deepEqual(await evaluate("['.suite-topbar','.suite-brand'].map(selector=>document.querySelector(selector).getBoundingClientRect().height)"), [58, 58]);
   await openAccount();
   await wait("document.querySelector('.suite-account').open");
@@ -115,16 +120,27 @@ try {
   })()`);
   const contrastResults = {};
   for (const [theme, icon] of [['light', 'sun'], ['dark', 'moon']]) {
-    await toggleTheme();
-    await wait(`document.documentElement.dataset.theme===${JSON.stringify(theme)} && !!document.querySelector('button[aria-label^=主题] svg.lucide-${icon}')`);
+    assert.equal(await evaluate(`!!document.querySelector(${JSON.stringify(themeButton)})`), false);
+    await selectTheme(theme === 'light' ? '明亮' : '深色');
+    await wait(`document.documentElement.dataset.theme===${JSON.stringify(theme)} && !!document.querySelector('[aria-label=外观模式] button[aria-pressed=true] svg.lucide-${icon}')`);
     contrastResults[theme] = Object.fromEntries(await contrast());
     for (const [selector, ratio] of Object.entries(contrastResults[theme])) {
       assert(ratio >= 4.5, `${theme} ${selector} contrast is ${ratio}`);
     }
     await screenshot('shell-' + theme + '.png');
   }
-  await toggleTheme();
-  await wait("document.querySelector('button[aria-label^=主题] svg.lucide-monitor') && document.documentElement.dataset.theme==='dark'");
+  await clickVisible('.suite-collapse');
+  await clickVisible(themeButton);
+  await wait("!!document.querySelector('button[aria-label^=主题] svg.lucide-monitor')");
+  await clickVisible('.suite-collapse');
+  await send('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:false });
+  await wait("!!document.querySelector('button[aria-label^=主题]')");
+  for (const icon of ['sun','moon','monitor']) {
+    await clickVisible(themeButton);
+    await wait(`!!document.querySelector('button[aria-label^=主题] svg.lucide-${icon}')`);
+  }
+  await send('Emulation.setDeviceMetricsOverride', { width:1280, height:960, deviceScaleFactor:1, mobile:false });
+  await wait("document.querySelector('[aria-label=外观模式] button[aria-pressed=true] svg.lucide-monitor') && document.documentElement.dataset.theme==='dark'");
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
   await wait("document.documentElement.dataset.theme==='light'");
   await change('textarea', baseline);

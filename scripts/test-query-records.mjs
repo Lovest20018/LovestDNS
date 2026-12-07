@@ -318,7 +318,12 @@ try {
   }
   const mobileRowCount = "document.querySelectorAll('.query-record-card').length";
   await click('管理采集');
-  assert(await evaluate("getComputedStyle(document.querySelector('.suite-editor-help > summary'), '::before').content === '\"\"'"));
+  await wait(`(() => {
+    const summary = [...document.querySelectorAll('.suite-editor-help > summary')].find(el => el.textContent.includes('采集管理'));
+    const arrow = getComputedStyle(summary, '::after');
+    return summary.parentElement.open && getComputedStyle(summary).listStyleType === 'none'
+      && arrow.content === '"›"' && arrow.transform === 'matrix(0, 1, -1, 0, 0, 0)';
+  })()`);
   await click('关闭记录'); await wait("document.body.textContent.includes('未开启查询记录')");
   assert.equal(await evaluate(mobileRowCount), 50);
   assert(await evaluate("[...document.querySelectorAll('button.btn-danger')].some(b=>b.textContent.trim()==='清空记录')"));

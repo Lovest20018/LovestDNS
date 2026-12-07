@@ -72,7 +72,7 @@ export default function SuiteSystem() {
   return <div className="suite-page">
     {tab === 'status' ? <RuntimeStatus tasks={allowed && <MaintenanceTasks caps={caps} />} /> : <Permission allowed={caps.permissions.maintain} kind="maintain">
     {tab === 'history' && <SuiteHistory />}
-    {tab === 'logs' && <div id="component-logs"><Section title="组件日志" subtitle="最近 200 行，后端会脱敏 Token 和敏感环境变量" icon={ScrollText}>
+    {tab === 'logs' && <div id="component-logs"><Section title="日志读取与筛选" subtitle="最近 200 行，后端会脱敏 Token 和敏感环境变量" icon={ScrollText}>
       <div className="log-controls"><label>组件<select aria-label="日志组件" className="form-select" disabled={busy} value={component} onChange={(e) => { window.location.hash = `#/system?component=${encodeURIComponent(e.target.value)}`; }}>{COMPONENTS.map((name) => <option key={name}>{name}</option>)}</select></label>
         <label>筛选日志<input type="search" className="form-input" value={keyword} placeholder="输入关键词" onChange={event => setKeyword(event.target.value)} /></label>
         {keyword && <button className="btn btn-ghost" onClick={() => setKeyword('')}>清除</button>}
@@ -81,7 +81,7 @@ export default function SuiteSystem() {
       {error && <Notice tone="error">{error}</Notice>}{matches && <><p className="suite-note" role="status">{keyword ? `命中 ${matches.length} / ${logs?.length} 行` : `${matches.length} 行日志`}</p>
         <pre className="suite-log">{matches.length ? matches.join('\n') : needle ? '没有匹配行' : '暂无日志'}</pre></>}{ToastComponent}
     </Section></div>}
-  </Permission>}<div className="suite-local-links"><a href="#/deploy">服务信息与主机命令</a>{caps.permissions.configure && <a href="#/config?tab=changes">查看配置差异</a>}</div></div>;
+  </Permission>}<div className="suite-local-links suite-maintenance-links"><a href="#/deploy">服务信息与主机命令</a>{caps.permissions.configure && <a href="#/config?tab=changes">查看配置差异</a>}</div></div>;
 }
 
 function MaintenanceTasks(props: Parameters<typeof SuiteMaintenance>[0]) {
