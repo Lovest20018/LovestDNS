@@ -88,15 +88,13 @@ export default function SuiteDeploy() {
     : tab === 'devices' ? <Permission allowed={!!canConfigure}><SourceDevices /></Permission> : <>
     <div className="suite-deploy-hero"><div><span className="suite-kicker">{native ? 'DEBIAN / SYSTEMD' : 'DOCKER / COMPOSE'}</span><h2>{caps.name || 'LovestDNS'}</h2><p><code>{caps.version}</code> · DNS 配置端口 <code>{caps.dns_defaults.port}</code></p></div><Server size={46} /></div>
     <Notice tone="info">{native ? <>监听端口变更由主机处理。<a href="#/settings?tab=service&section=commands">查看主机命令</a></> : '当前为 Docker 集成版。正式升级、端口切换和数据迁移由宿主机 Compose 执行。'}</Notice>
-    <div className="suite-dashboard-grid suite-settings-grid">
-      <Section title="当前实例" subtitle="实例身份与原生安装信息" icon={Network}><dl className="suite-kpi-list suite-detail-list">
-        <div><dt>实例名称</dt><dd>{caps.name || '未记录'}</dd></div><div><dt>持久实例 ID</dt><dd>{value(caps.instance_id)}</dd></div>
-        <div><dt>LovestDNS 版本</dt><dd>{caps.version}</dd></div><div><dt>服务管理</dt><dd>{native ? 'systemd' : 'Docker Compose'}</dd></div><div><dt>DNS 配置端口</dt><dd>{caps.dns_defaults.port} / UDP + TCP</dd></div>
-        {native ? <><div><dt>服务单元</dt><dd>{value(installed?.service_name)}</dd></div><div><dt>当前发布目录</dt><dd>{value(installed?.release_path)}</dd></div>
-          <div><dt>数据目录</dt><dd>{value(installed?.data_dir)}</dd></div><div><dt>状态目录</dt><dd>{value(installed?.state_dir)}</dd></div></>
-          : <><div><dt>数据卷</dt><dd><code>suite-dns-data → /data</code></dd></div><div><dt>状态卷</dt><dd><code>suite-state</code></dd></div></>}
-      </dl></Section>
-      </div>
+    <Section title="当前实例" subtitle="实例身份与原生安装信息" icon={Network}><dl className="suite-kpi-list suite-detail-list">
+      <div><dt>实例名称</dt><dd>{caps.name || '未记录'}</dd></div><div><dt>持久实例 ID</dt><dd>{value(caps.instance_id)}</dd></div>
+      <div><dt>LovestDNS 版本</dt><dd>{caps.version}</dd></div><div><dt>服务管理</dt><dd>{native ? 'systemd' : 'Docker Compose'}</dd></div><div><dt>DNS 配置端口</dt><dd>{caps.dns_defaults.port} / UDP + TCP</dd></div>
+      {native ? <><div><dt>服务单元</dt><dd>{value(installed?.service_name)}</dd></div><div><dt>当前发布目录</dt><dd>{value(installed?.release_path)}</dd></div>
+        <div><dt>数据目录</dt><dd>{value(installed?.data_dir)}</dd></div><div><dt>状态目录</dt><dd>{value(installed?.state_dir)}</dd></div></>
+        : <><div><dt>数据卷</dt><dd><code>suite-dns-data → /data</code></dd></div><div><dt>状态卷</dt><dd><code>suite-state</code></dd></div></>}
+    </dl></Section>
     <details className="suite-build-details"><summary>构建与安装详情</summary><Section title="应用与前端" subtitle="安装文件中记录的构建来源" icon={ShieldCheck}><dl className="suite-kpi-list suite-detail-list">
         <div><dt>LovestDNS 版本</dt><dd>{caps.version}</dd></div><div><dt>API 版本</dt><dd>v{caps.api_version}</dd></div>
         <div><dt>应用源码提交</dt><dd>{value(provenance?.application.source_commit)}</dd></div><div><dt>前端源码提交</dt><dd>{value(provenance?.frontend.source_commit)}</dd></div>
