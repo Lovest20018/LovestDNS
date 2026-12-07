@@ -1,0 +1,66 @@
+/* The frame owns the document chrome. Only its toolbar sticks during edits. */
+.editor-frame { min-width:0; border:1px solid var(--ui-border); border-radius:var(--ui-radius-lg); background:var(--ui-surface); box-shadow:var(--ui-card-highlight),var(--ui-shadow-md); }
+.editor-frame .suite-file-toolbar { margin:0; border:0; border-bottom:1px solid var(--ui-border); border-radius:14px 14px 0 0; background:var(--ui-surface-soft); }
+.editor-file, .editor-file code, .editor-frame .suite-file-toolbar-actions a { display:inline-flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.editor-file code { padding:5px 8px; border:1px solid var(--ui-border); border-radius:6px; background:var(--ui-surface); color:var(--ui-ink); overflow-wrap:anywhere; }
+.editor-file small { margin:0; }
+.editor-file [data-dirty=true] { color:var(--ui-warning); }
+.editor-frame .suite-file-toolbar-actions a { padding-inline:6px; text-decoration:none; }
+.editor-body { padding:18px; min-width:0; }
+.editor-frame .suite-config-workflow { margin:0; padding:0 16px; border-bottom:1px solid var(--ui-border); }
+.editor-frame .suite-editor-actions { margin:0; display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:9px 16px; border:0; border-top:1px solid var(--ui-border); border-radius:0 0 14px 14px; box-shadow:none; background:var(--ui-surface-soft); }
+.suite-editor-actions > :first-child { margin:0 auto 0 0; color:var(--ui-muted); font-size:12px; overflow-wrap:anywhere; }
+.editor-document, .editor-body .form-panel { min-width:0; display:flow-root; }
+.editor-document > .card-title, .editor-body .card-title { font-size:16px; }
+.editor-body .card-desc { margin:5px 0 12px; }
+.editor-body .tab-bar { margin:0 0 12px; }
+.editor-heading { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px 16px; margin-bottom:12px; }
+.editor-heading .card-desc, .editor-heading .tab-bar { margin:0; }
+.editor-body .textarea-code, .preview-shell { display:block; font:13px/1.75 var(--ui-mono); background:var(--ui-surface-soft); color:var(--ui-ink); }
+.editor-body .form-panel + .form-panel, .editor-preview { margin-top:16px; padding-top:16px; border-top:1px solid var(--ui-border); }
+.preview-shell { border:1px solid var(--ui-border); border-radius:8px; margin-top:6px; }
+.code-content { overflow:auto; white-space:pre; tab-size:2; padding:12px; }
+.editor-preview-title { font-weight:600; font-size:13px; }
+.editor-frame summary { cursor:pointer; min-height:36px; align-content:center; }
+.editor-frame .suite-notice, .suite-editor-fieldset > .suite-notice { margin-bottom:12px; }
+.suite-editor-fieldset > .suite-file-tabs { display:flex; flex-wrap:wrap; width:fit-content; padding:4px; margin-bottom:10px; }
+.suite-file-tabs [data-dirty=true]::after, .suite-draft-dot::before { content:''; display:inline-block; width:7px; height:7px; background:var(--ui-warning); border-radius:50%; }
+.suite-editor-fieldset .suite-local-links { margin-bottom:12px; }
+.suite-local-links a:not(.btn) { display:inline-flex; align-items:center; gap:4px; padding:4px 9px; border-radius:999px; text-decoration:none; background:var(--ui-accent-soft); color:var(--ui-accent); font-size:13px; }
+.suite-editor-fieldset > .suite-editor-help { padding:12px 16px; margin:14px 0 0; }
+.priority-flow, .inline-actions, .editor-inline, .stack-actions, .domain-editor-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.priority-item, .summary-chip, .domain-entry-type { padding:3px 8px; border-radius:6px; font-size:12px; }
+.priority-item, .domain-entry-type.rule { color:var(--ui-accent); background:var(--ui-accent-soft); }
+.summary-chip, .domain-entry-type.comment { color:var(--ui-ink-secondary); background:var(--ui-surface-soft); }
+.priority-arrow, .form-hint, .domain-entry-index { color:var(--ui-muted); font-size:12px; }
+.domain-entry-type.disabled { color:var(--ui-warning); background:var(--ui-warning-soft); }
+.domain-editor-toolbar { justify-content:space-between; margin:12px 0; }
+.domain-list-editor { border-block:1px solid var(--ui-border); }
+.domain-entry { display:flex; flex-wrap:wrap; align-items:center; gap:7px; min-width:0; padding:8px 0; }
+.domain-entry + .domain-entry { border-top:1px solid var(--ui-border); }
+.domain-entry-index { flex:0 0 3ch; text-align:right; font-family:var(--ui-mono); }
+.domain-entry-type { flex:none; text-align:center; }
+.domain-entry .form-input { flex:1 1 12ch; min-width:0; }
+.domain-prefix-select { width:9ch; min-width:80px; }
+.domain-entry .ui-checkbox { white-space:nowrap; font-size:12px; }
+.domain-row-actions { margin-inline-start:auto; display:flex; align-items:center; flex-wrap:wrap; gap:3px; }
+.domain-row-actions .btn, .domain-remove-btn { display:inline-grid; place-items:center; width:30px; height:30px; padding:0; background:transparent; color:var(--ui-ink-secondary); border:1px solid transparent; border-radius:6px; cursor:pointer; }
+.domain-row-actions .btn:hover, .domain-remove-btn:hover { background:var(--ui-surface-hover); }
+.domain-remove-btn:hover { color:var(--ui-error); }
+.inline-actions { margin-top:10px; }
+.editor-rule-card { padding:12px; margin-bottom:12px; border:1px solid var(--ui-border); border-radius:10px; background:var(--ui-surface-soft); }
+.editor-rule-end { display:flex; justify-content:flex-end; }
+.form-row { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.form-group { min-width:0; margin:0 0 12px; }
+.form-label { display:block; font-size:13px; font-weight:600; margin-bottom:5px; }
+.form-hint { margin-top:5px; line-height:1.5; }
+.editor-loading, .loading-card { padding:16px; color:var(--ui-muted); }
+.toast { position:fixed; z-index:30; bottom:18px; right:18px; max-width:calc(100% - 36px); border-radius:10px; padding:12px 16px; background:var(--ui-ink); color:var(--ui-surface); box-shadow:var(--ui-shadow-lg); }
+@media (max-width:700px) {
+  .editor-body { padding:12px; }
+  .suite-editor-fieldset > .suite-file-tabs { display:grid; width:100%; }
+  .domain-entry .form-input { flex-basis:55%; }
+  .domain-row-actions { flex-basis:100%; justify-content:flex-end; }
+  .domain-row-actions .btn,.domain-remove-btn,.suite-local-links a:not(.btn),.editor-frame summary { min-height:44px; min-width:44px; }
+  .editor-frame .suite-file-toolbar-actions a { font-size:13px; }
+}

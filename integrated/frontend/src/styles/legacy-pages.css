@@ -43,7 +43,7 @@
 }
 .suite-editor-actions {
   position: static;
-  padding: 14px!important;
+  padding: 14px;
   border: 1px solid var(--suite-line);
   border-radius: 12px;
   background: var(--suite-panel);

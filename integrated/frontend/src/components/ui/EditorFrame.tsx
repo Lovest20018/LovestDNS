@@ -1,25 +1,32 @@
 import type { ReactNode } from 'react';
+import { Copy, Download } from 'lucide-react';
+import { copyTextFromPage } from '../../copyText';
+import { downloadText } from '../../downloadText';
+import { useToast } from '../../useToast';
 
 interface Props {
-  title: string;
-  modes?: ReactNode;
-  onCopy: () => void;
-  onDownload: () => void;
-  onHistory: () => void;
-  onSave: () => void;
-  saveDisabled?: boolean;
+  file: string;
+  content: string;
+  loaded: boolean;
+  toolbar: ReactNode;
+  scope?: ReactNode;
   children: ReactNode;
 }
 
-export function EditorFrame({ title, modes, onCopy, onDownload, onHistory, onSave, saveDisabled, children }: Props) {
-  return <section aria-label={title} className="ui-editor">
-    <div className="ui-editor-toolbar" role="group" aria-label={title}>
-      {modes}
-      <button type="button" className="btn btn-secondary btn-sm" onClick={onCopy}>复制</button>
-      <button type="button" className="btn btn-secondary btn-sm" onClick={onDownload}>下载</button>
-      <button type="button" className="btn btn-secondary btn-sm" onClick={onHistory}>历史</button>
-      <button type="button" className="btn btn-primary btn-sm" onClick={onSave} disabled={saveDisabled}>保存</button>
-    </div>
-    {children}
+export function EditorFrame({ file, content, loaded, toolbar, scope, children }: Props) {
+  const { showToast, ToastComponent } = useToast();
+  async function copy() {
+    const copied = await copyTextFromPage(content);
+    showToast(copied ? '已复制到剪贴板' : '无法自动复制，请选择文本手动复制或下载文件。');
+  }
+  return <section className="editor-frame" aria-label={file}>
+    {toolbar}
+    <div className="editor-body">{children}</div>
+    <footer className="suite-editor-actions">
+      {scope ?? <code>{file}</code>}
+      <button type="button" className="btn btn-secondary btn-sm" disabled={!loaded} onClick={() => void copy()}><Copy size={14} />复制</button>
+      <button type="button" className="btn btn-secondary btn-sm" disabled={!loaded} onClick={() => { downloadText(content, file); showToast('文件已下载'); }}><Download size={14} />下载</button>
+    </footer>
+    {ToastComponent}
   </section>;
 }

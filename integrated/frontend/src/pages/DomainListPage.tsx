@@ -3,18 +3,16 @@ import type { DomainEntry } from '../domainEditor';
 import EditorToolbar from '../components/EditorToolbar';
 import { useSuiteConfig } from '../suiteContext';
 import { useUnsavedChanges } from '../unsaved';
-import { draftEpoch } from '../fileDrafts';
+import { dirtyFileNames, draftEpoch, subscribeFileDraft } from '../fileDrafts';
 import { useFileEditor } from '../useFileEditor';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { DOMAIN_LISTS, domainListForFile, domainListLabel } from '../domainLists';
 import type { DomainList } from '../domainLists';
-import { Plus, X, FileText, Download, Copy, ArrowUp, ArrowDown } from 'lucide-react';
-import { useToast } from '../useToast';
-import { copyTextFromPage } from '../copyText';
-import { downloadText } from '../downloadText';
+import { ArrowUpRight, ListPlus, MessageSquarePlus, Search, Plus, X, FileText, ArrowUp, ArrowDown } from 'lucide-react';
 import { LIST_PAGE_SIZE, pageWindow } from '../pagination';
 import ListPagination from '../components/ListPagination';
-import './legacy-editors.css';
+import { EditorFrame } from '../components/ui/EditorFrame';
+import { Notice } from '../components/SuiteUI';
 
 const PREFIXES = ['domain', 'full', 'regexp', 'keyword'];
 
@@ -41,6 +39,7 @@ const listPreferences = new Map<string, 'visual' | 'text'>();
 let preferenceScope = '';
 let lastList = DEFAULT_LIST;
 
+const subscribeDrafts = (listener: () => void) => subscribeFileDraft('*', listener);
 const listHash = () => location.hash;
 
 export default function DomainListPage() {
@@ -68,7 +67,7 @@ export default function DomainListPage() {
 }
 
 function DomainFileEditor({ activeList, scope }: { activeList: DomainList; scope: string }) {
-  const { showToast, ToastComponent } = useToast();
+  const dirtyFiles = useSyncExternalStore(subscribeDrafts, dirtyFileNames).split(',');
   const activeTab = activeList.key;
   const [page, setPage] = useState(1);
   const [editMode, setEditMode] = useState<'visual' | 'text'>(() => scope === preferenceScope ? listPreferences.get(activeTab) ?? 'text' : 'text');
@@ -92,7 +91,6 @@ function DomainFileEditor({ activeList, scope }: { activeList: DomainList; scope
   if (page !== pagination.page) setPage(pagination.page);
   const showEntry = (index: number) => setPage(Math.floor(index / LIST_PAGE_SIZE) + 1);
   const setEntries = (update: DomainEntry[] | ((old: DomainEntry[]) => DomainEntry[])) => setRawContent(serializeListContent(typeof update === 'function' ? update(entries) : update));
-  const getCurrentContent = () => rawContent;
   const hasUnsavedChanges = editor.dirty;
   useUnsavedChanges(hasUnsavedChanges);
   const switchEditMode = (mode: 'visual' | 'text') => { if (!isTrackerList || mode === 'text') { listPreferences.set(activeTab, mode); setEditMode(mode); } };
@@ -148,28 +146,16 @@ function DomainFileEditor({ activeList, scope }: { activeList: DomainList; scope
     showEntry(nextIndex);
   };
 
-  const handleCopy = async () => {
-    const content = getCurrentContent();
-    const copied = await copyTextFromPage(content);
-    showToast(copied ? '已复制到剪贴板' : '浏览器无法自动复制，请在文本编辑中选择内容手动复制，或下载文件。');
-  };
-
-  const handleDownload = () => downloadText(getCurrentContent(), activeList.filename);
-
   return (
     <div>
       <fieldset className="suite-editor-fieldset" disabled={saving} aria-busy={saving}>
-
-      <div className="page-header">
-        <h2>域名列表管理</h2>
-        <p>管理域名分流列表文件。保存后按当前运行参数判断监听条件，再使用查询测试验证。</p>
-      </div>
 
       <div className="tab-bar suite-file-tabs suite-list-tabs">
         {DOMAIN_LISTS.map((list) => (
           <button
             type="button"
             key={list.key}
+            data-dirty={dirtyFiles.includes(list.filename)}
             aria-pressed={activeTab === list.key}
             className={`tab-item ${activeTab === list.key ? 'active' : ''}`}
             onClick={() => { window.location.hash = `/lists?file=${encodeURIComponent(list.filename)}`; }}
@@ -180,19 +166,19 @@ function DomainFileEditor({ activeList, scope }: { activeList: DomainList; scope
       </div>
 
       <div className="suite-local-links">
-        <a href="#/settings?tab=runtime&group=cn_routing">分流模式与上游</a>
-        {activeTab === 'force_forward_list' && <a href="#/settings?tab=runtime&group=custom_forward">自定义转发</a>}
-        {isTrackerList && <a href="#/settings?tab=runtime&group=cn_routing&setting=CN_TRACKER">Tracker 运行开关</a>}
-        <a href="#/ttl">编辑 TTL 规则</a>
+        <a href="#/settings?tab=runtime&group=cn_routing"><ArrowUpRight size={13} />分流模式与上游</a>
+        {activeTab === 'force_forward_list' && <a href="#/settings?tab=runtime&group=custom_forward"><ArrowUpRight size={13} />自定义转发</a>}
+        {isTrackerList && <a href="#/settings?tab=runtime&group=cn_routing&setting=CN_TRACKER"><ArrowUpRight size={13} />Tracker 运行开关</a>}
+        <a href="#/ttl"><ArrowUpRight size={13} />编辑 TTL 规则</a>
       </div>
-      <EditorToolbar file={activeList.filename} dirty={hasUnsavedChanges} busy={saving} loaded={editor.loaded} readError={editor.error} message={saveResult?.msg} failed={saveResult?.success === false} result={saveResult?.result} change={saveResult?.change} onSave={() => void editor.save()} />
+      <EditorFrame file={activeList.filename} content={rawContent} loaded={editor.loaded} toolbar={<EditorToolbar file={activeList.filename} dirty={hasUnsavedChanges} busy={saving} loaded={editor.loaded} readError={editor.error} message={saveResult?.msg} failed={saveResult?.success === false} result={saveResult?.result} change={saveResult?.change} onSave={() => void editor.save()} />}>
       {editor.error && <p className="suite-editor-result is-error" role="alert">{editor.error}</p>}
 
-      <div className="card">
-        <div className="card-title">{activeList.title}</div>
-        <div className="card-desc">{activeList.description}</div>
-
-        <div className="tab-bar" style={{ marginBottom: 16 }}>
+      <div className="editor-document">
+        <div className="editor-heading">
+          <div><div className="card-title">{activeList.title}</div>
+        <div className="card-desc">{activeList.description}</div></div>
+          <div className="tab-bar">
           <button type="button" className={`tab-item ${editMode === 'text' ? 'active' : ''}`} aria-pressed={editMode === 'text'} onClick={() => switchEditMode('text')}>文本编辑</button>
           <button
             type="button"
@@ -205,15 +191,16 @@ function DomainFileEditor({ activeList, scope }: { activeList: DomainList; scope
             可视化编辑
           </button>
         </div>
+        </div>
 
         {isTrackerList && (
-          <div className="card-desc" style={{ marginBottom: 16, color: 'var(--accent-amber)' }}>
+          <Notice tone="warning">
             trackerslist.txt 每行是 Tracker URL，不是 domain/full/regexp 规则。此文件已禁用可视化编辑，避免保存时误加 domain: 前缀。
-          </div>
+          </Notice>
         )}
 
         {loading ? (
-          <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)' }}>加载中...</div>
+          <div className="editor-loading">加载中...</div>
         ) : editor.loaded && editMode === 'visual' && !isTrackerList ? (
           <>
             <div className="domain-editor-toolbar">
@@ -235,24 +222,24 @@ function DomainFileEditor({ activeList, scope }: { activeList: DomainList; scope
                     {entry.prefix === '__comment__' ? '注释' : entry.comment ? '禁用' : '规则'}
                   </span>
                   {entry.prefix === '__comment__' ? (
-                    <input className="form-input" type="text" aria-label={`第 ${index + 1} 行注释`} value={entry.value} placeholder="# 注释说明" onChange={(e) => updateEntry(entry.id, 'value', e.target.value)} style={{ flex: 1 }} />
+                    <input className="form-input" type="text" aria-label={`第 ${index + 1} 行注释`} value={entry.value} placeholder="# 注释说明" onChange={(e) => updateEntry(entry.id, 'value', e.target.value)} />
                   ) : (
                     <>
                       <select className="form-select domain-prefix-select" aria-label={`第 ${index + 1} 行匹配类型`} value={entry.prefix} onChange={(e) => updateEntry(entry.id, 'prefix', e.target.value)}>
                         {PREFIXES.map((p) => (<option key={p} value={p}>{p}:</option>))}
                       </select>
                       <input className="form-input" type="text" aria-label={`第 ${index + 1} 行域名规则`} value={entry.value} placeholder="example.com" onChange={(e) => updateEntry(entry.id, 'value', e.target.value)} />
-                      <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap', cursor: 'pointer' }}>
+                      <label className="ui-checkbox">
                         <input type="checkbox" checked={entry.comment} onChange={(e) => updateEntry(entry.id, 'comment', e.target.checked)} />注释
                       </label>
                     </>
                   )}
                   <div className="domain-row-actions">
-                    {!entry.comment && ['domain', 'full'].includes(entry.prefix) && /^[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(entry.value.trim()) && <a className="btn btn-secondary btn-sm" href={`#/diagnostics?domain=${encodeURIComponent(entry.value.trim())}`} title="查询当前实例；未保存规则需先保存并按提示应用">查询</a>}
+                    {!entry.comment && ['domain', 'full'].includes(entry.prefix) && /^[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(entry.value.trim()) && <a className="btn btn-secondary btn-sm" href={`#/diagnostics?domain=${encodeURIComponent(entry.value.trim())}`} title="查询当前实例；未保存规则需先保存并按提示应用" aria-label={`查询 ${entry.value}`}><Search size={14} /></a>}
                     <button type="button" className="btn btn-secondary btn-sm" onClick={() => moveEntry(entry.id, -1)} disabled={index === 0} title="上移此行" aria-label={`上移第 ${index + 1} 行`}><ArrowUp size={14} /></button>
                     <button type="button" className="btn btn-secondary btn-sm" onClick={() => moveEntry(entry.id, 1)} disabled={index === entries.length - 1} title="下移此行" aria-label={`下移第 ${index + 1} 行`}><ArrowDown size={14} /></button>
-                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => insertDomainAfter(entry.id)} title="在此行后插入域名"><Plus size={14} /> 域名</button>
-                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => insertCommentAfter(entry.id)} title="在此行后插入注释"><Plus size={14} /> 注释</button>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => insertDomainAfter(entry.id)} title="在此行后插入域名"><ListPlus size={14} /></button>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => insertCommentAfter(entry.id)} title="在此行后插入注释"><MessageSquarePlus size={14} /></button>
                     <button type="button" className="domain-remove-btn" onClick={() => removeEntry(entry.id)} title="删除此行" aria-label={`删除第 ${index + 1} 行`}><X size={16} /></button>
                   </div>
                 </div>
@@ -269,45 +256,40 @@ function DomainFileEditor({ activeList, scope }: { activeList: DomainList; scope
           <textarea disabled={!editor.loaded} aria-label={activeList.filename + " 文件内容"} className="textarea-code" value={rawContent} onChange={(e) => setRawContent(e.target.value)} rows={15} />
         )}
 
-        <div className="suite-editor-actions" style={{ marginTop: 16, borderTop: '1px solid var(--border-color)', paddingTop: 16, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-          <button type="button" disabled={!editor.loaded} className="btn btn-secondary btn-sm" onClick={handleCopy}><Copy size={14} /> 复制</button>
-          <button type="button" disabled={!editor.loaded} className="btn btn-secondary btn-sm" onClick={handleDownload}><Download size={14} /> 下载</button>
-        </div>
       </div>
+      </EditorFrame>
 
-      <div className="card">
-        <div className="card-title">域名匹配语法</div>
+      <details className="card suite-editor-help"><summary>域名匹配语法</summary>
         <table className="info-table domain-syntax">
           <thead><tr><th>前缀</th><th>说明</th><th>示例</th></tr></thead>
           <tbody>
-            <tr><td><code style={{ color: 'var(--accent-cyan)' }}>domain:</code></td><td>匹配域名及子域名</td><td>domain:03k.org</td></tr>
-            <tr><td><code style={{ color: 'var(--accent-cyan)' }}>full:</code></td><td>精确匹配，优先级最高</td><td>full:03k.org</td></tr>
-            <tr><td><code style={{ color: 'var(--accent-cyan)' }}>regexp:</code></td><td>Go 标准正则</td><td>regexp:.+\.03k\.org$</td></tr>
-            <tr><td><code style={{ color: 'var(--accent-cyan)' }}>keyword:</code></td><td>关键字匹配</td><td>keyword:03k.org</td></tr>
+            <tr><td><code>domain:</code></td><td>匹配域名及子域名</td><td>domain:03k.org</td></tr>
+            <tr><td><code>full:</code></td><td>精确匹配，优先级最高</td><td>full:03k.org</td></tr>
+            <tr><td><code>regexp:</code></td><td>Go 标准正则</td><td>regexp:.+\.03k\.org$</td></tr>
+            <tr><td><code>keyword:</code></td><td>关键字匹配</td><td>keyword:03k.org</td></tr>
           </tbody>
         </table>
-      </div>
+      </details>
 
       <details className="card suite-editor-help"><summary><FileText size={16} /> 匹配优先级说明</summary>
         <div className="priority-flow">
-          <span className="priority-item" style={{ background: 'rgba(139,92,246,0.15)', color: '#8b5cf6' }}>custom_mod (top)</span>
+          <span className="priority-item">custom_mod (top)</span>
           <span className="priority-arrow">&gt;</span>
-          <span className="priority-item" style={{ background: 'rgba(59,130,246,0.15)', color: '#3b82f6' }}>force_forward_list</span>
+          <span className="priority-item">force_forward_list</span>
           <span className="priority-arrow">&gt;</span>
-          <span className="priority-item" style={{ background: 'rgba(16,185,129,0.15)', color: '#10b981' }}>force_dnscrypt_list</span>
+          <span className="priority-item">force_dnscrypt_list</span>
           <span className="priority-arrow">&gt;</span>
-          <span className="priority-item" style={{ background: 'rgba(245,158,11,0.15)', color: '#f59e0b' }}>force_recurse_list</span>
+          <span className="priority-item">force_recurse_list</span>
           <span className="priority-arrow">&gt;</span>
-          <span className="priority-item" style={{ background: 'rgba(6,182,212,0.15)', color: '#06b6d4' }}>force_ttl_rules</span>
+          <span className="priority-item">force_ttl_rules</span>
           <span className="priority-arrow">&gt;</span>
-          <span className="priority-item" style={{ background: 'rgba(139,92,246,0.15)', color: '#8b5cf6' }}>custom_mod (list)</span>
+          <span className="priority-item">custom_mod (list)</span>
           <span className="priority-arrow">&gt;</span>
-          <span className="priority-item" style={{ background: 'rgba(107,114,128,0.15)', color: '#6b7280' }}>自动分流</span>
+          <span className="priority-item">自动分流</span>
         </div>
       </details>
 
       {loadFailed && !loading && <p role="alert">配置尚未成功读取，保存已停用。<button type="button" className="btn btn-secondary btn-sm" onClick={() => void loadFile()}>重新读取</button></p>}
-      {ToastComponent}
       </fieldset>
     </div>
   );

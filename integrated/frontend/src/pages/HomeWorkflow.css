@@ -70,7 +70,7 @@
 .suite-home-auxiliary .suite-home-components { margin-top:6px; }
 .suite-config-workflow { display:flex; flex-direction:column; gap:12px; margin:16px 0; }
 .suite-config-workflow>summary { cursor:pointer; font-size:14px; padding:10px 0; }
-#config-next-step { scroll-margin-top:calc(var(--suite-anchor-offset) + 122px); }
+#config-next-step { scroll-margin-top:calc(var(--suite-anchor-offset) + var(--editor-toolbar-height, 122px)); }
 .suite-save-feedback { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; flex-basis:100%; margin:0; font-size:13px; color:var(--suite-muted); overflow-wrap:anywhere; }
 .suite-save-feedback.is-error { color:var(--suite-red); }
 .suite-save-next { border:0; background:none; padding:4px; color:var(--suite-blue); font:inherit; text-decoration:underline; cursor:pointer; }

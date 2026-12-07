@@ -4,7 +4,7 @@
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px;
   padding: 10px 14px; background: var(--suite-panel); border: 1px solid var(--suite-line); border-radius: 10px;
 }
-.dns-filter-statusbar > .suite-status { margin: 0; font-size: 13px; font-weight: 650; color: var(--suite-ink); }
+.dns-filter-statusbar > .suite-status { margin:0; font-weight:650; }
 .dns-filter-statusbar small, .dns-filter-count { font-size: 12px; color: var(--suite-muted); }
 .dns-filter-statusbar code { font-size: 12px; line-height: 1.5; }
 .dns-filter-count strong { color: var(--suite-ink); font-size: 15px; font-variant-numeric: tabular-nums; }
@@ -26,13 +26,7 @@
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 10px 12px; border-radius: 8px; background: var(--suite-panel-soft); font-size: 14px; cursor: pointer;
 }
-.dns-filter-switch input { width: 34px; height: 20px; flex: none; appearance: none; margin: 0;
-  border: 1px solid var(--suite-line-strong); border-radius: 20px; background: var(--suite-muted); cursor: pointer; }
-.dns-filter-switch input::before { content: ''; display: block; margin: 2px; width: 14px; height: 14px; border-radius: 50%; background: white; }
-.dns-filter-switch input:checked { background: var(--suite-teal); border-color: var(--suite-teal); }
-.dns-filter-switch input:checked::before { transform: translateX(14px); }
-.dns-filter-switch input:disabled { opacity: .55; cursor: default; }
-@media (forced-colors: active) { .dns-filter-switch input { appearance: auto; } .dns-filter-switch input::before { display: none; } }
+.dns-filter-switch input { order:1; }
 .dns-filter-page summary { cursor: pointer; font-size: 13px; color: var(--suite-link); }
 .dns-filter-help p, .dns-source-tools details > p { margin: 8px 0; line-height: 1.6; }
 .dns-filter-editor-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding-top: 12px; border-top: 1px solid var(--suite-line); }
@@ -94,4 +88,31 @@
   .dns-filter-new:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
   .dns-filter-new label:has(input[type=url]) { grid-row: auto; }
 }
+
+.dns-filter-statusbar.card { margin:0; padding:16px 18px; border-radius:var(--ui-radius-lg); }
+.dns-filter-emblem { box-sizing:content-box; padding:9px; background:var(--ui-accent-soft); color:var(--ui-accent); border-radius:10px; }
+.dns-filter-count strong { font:650 24px var(--ui-mono); }
+.dns-filter-statusbar code { padding:4px 7px; border-radius:6px; background:var(--ui-surface-soft); color:var(--ui-ink-secondary); }
+.dns-filter-review > p a { color:var(--ui-accent); text-underline-offset:3px; }
+.dns-filter-preview { padding:18px; border-inline-start:3px solid var(--ui-warning); background:var(--ui-warning-soft); }
+.dns-review-stats,.dns-source-host { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.dns-review-stats { color:var(--ui-muted); }
+.dns-filter-preview details,.dns-filter-help { padding:10px 12px; border:1px solid var(--ui-border); border-radius:8px; background:var(--ui-surface); }
+.dns-filter-preview details ul { list-style:none; padding:0; margin-top:8px; }
+.dns-filter-preview details li { padding:8px; background:var(--ui-surface-soft); border-radius:6px; }
+.dns-filter-preview .ui-checkbox { display:inline-flex; justify-self:start; }
+.dns-filter-editor textarea { background:var(--ui-surface-soft); }
+.dns-filter-rule-stats { --meter-start:var(--ui-accent-solid); --meter-end:var(--ui-accent); }
+.dns-filter-rule-stats[data-over-limit=true] { --meter-start:var(--ui-error); --meter-end:var(--ui-error-dot); }
+.dns-filter-rule-stats progress { appearance:none; border:0; border-radius:999px; overflow:hidden; background:var(--ui-surface-hover); }
+.dns-filter-rule-stats progress::-webkit-progress-bar { background:var(--ui-surface-hover); }
+.dns-filter-rule-stats progress::-webkit-progress-value { background:linear-gradient(90deg,var(--meter-start),var(--meter-end)); border-radius:999px; transition:width .15s; }
+.dns-filter-rule-stats progress::-moz-progress-bar { background:linear-gradient(90deg,var(--meter-start),var(--meter-end)); border-radius:999px; }
+.dns-filter-subscription { border:1px solid var(--ui-border); border-radius:12px; gap:12px; }
+.dns-source-stats { padding:8px 10px; background:var(--ui-surface); border-radius:8px; }
+.dns-filter-new { gap:10px; }
+.dns-filter-allow-search { padding-block:8px; }
+.dns-filter-allow li small { display:table; padding:2px 7px; border-radius:999px; color:var(--ui-warning); background:var(--ui-warning-soft); }
+.dns-filter-allow li small.is-permanent { color:var(--ui-good); background:var(--ui-good-soft); }
+.dns-filter-domain-tool { box-shadow:var(--ui-shadow-sm); }
 }

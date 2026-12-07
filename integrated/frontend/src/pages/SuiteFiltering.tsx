@@ -4,6 +4,7 @@ import { checkFilter, filterLabels, filterPreviewHref } from '../filterApi';
 import type { FilterAction, FilterCheck, FilterSource, FilterSourceType, FilterState } from '../filterApi';
 import { errorText, when } from '../suiteApi';
 import { Empty, Notice, Section, Status } from '../components/SuiteUI';
+import { Badge, Checkbox, Switch } from '../components/ui';
 import BlockedQueries from '../components/BlockedQueries';
 import ListPagination from '../components/ListPagination';
 import { pageWindow } from '../pagination';
@@ -80,10 +81,11 @@ export default function SuiteFiltering() {
     {busy && !task && <p aria-live="polite" className="suite-note">正在处理过滤任务…</p>}
     {!state ? <Empty title={readError ? 'DNS 过滤管理暂不可用' : '正在读取 DNS 过滤配置'} />
       : <>
-        <div className="dns-filter-status"><div className="dns-filter-statusbar">
-          <Status value={!readError && state.live_enabled && state.available && state.live_revision === state.revision ? 'good' : 'neutral'} label={(readError ? '上次读取 · ' : '') + filterStatus(state)} />
+        <div className="dns-filter-status"><div className="card dns-filter-statusbar">
+          <Shield className="dns-filter-emblem" size={22} aria-hidden="true" />
+          <Status value={live ? 'good' : 'neutral'} label={(readError ? '上次读取 · ' : '') + filterStatus(state)} />
           {state.live_revision && <span className="dns-filter-count"><strong>{state.rules.toLocaleString()}</strong> 条匹配规则</span>}
-          {state.live_revision && tab === 'rules' && <small>活动版本 <code>{state.live_revision.slice(0, 12)}</code></small>}
+          {state.live_revision && <small>活动版本 <code>{state.live_revision.slice(0, 12)}</code></small>}
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => void refresh()}
             disabled={busy}><RefreshCw size={14} />刷新过滤状态</button>
         </div>
@@ -180,7 +182,7 @@ function ManualAllow({ state, blockedReason, statusId, apply }: {
     </div>}
     {visible.length ? <ul className="dns-filter-allow">{visible.slice(pagination.start, pagination.end).map(([name, until]) =>
       <li key={name}>
-        <div><code>{name}</code><small>{until === null ? '永久' : '到期 ' + when(until)}</small></div>
+        <div><code>{name}</code><small className={until === null ? 'is-permanent' : undefined}>{until === null ? '永久' : '到期 ' + when(until)}</small></div>
         <div className="suite-button-row">
           {until !== null && <button type="button" className="btn btn-secondary btn-sm" disabled={disabled}
             aria-describedby={disabled ? statusId : undefined}
@@ -215,7 +217,7 @@ function FilterEditor({ state, blockedReason, statusId, apply }: {
       : { enabled: nextEnabled, local: nextLocal, revision });
   }
   return <form className="dns-filter-editor" onSubmit={e => { e.preventDefault(); if (!reason) void apply({ action: 'configure', enabled, local_rules: local }); }}>
-    <label className="dns-filter-switch">启用 DNS 去广告<input type="checkbox" checked={enabled} disabled={!!blockedReason} onChange={e => edit(e.target.checked, local)} /></label>
+    <Switch label="启用 DNS 去广告" className="dns-filter-switch" checked={enabled} disabled={!!blockedReason} onChange={e => edit(e.target.checked, local)} />
     <label>本地规则<textarea className="form-input" value={local} rows={5} maxLength={LOCAL_RULES_BYTES}
       spellCheck={false} disabled={!!blockedReason} onChange={e => edit(enabled, e.target.value)}
       placeholder={'ads.example.test\n||tracker.example.test^\n@@||safe.tracker.example.test^'} /></label>
@@ -337,16 +339,18 @@ function Preview({ draft, focus, disabledBy, apply }: {
   const status = useId();
   const needsAck = partial && !ack;
   return <div className="dns-filter-preview">
-    <div className="dns-source-heading"><h3 ref={heading} tabIndex={-1}>{draft.name}</h3><strong className="dns-review-label">待复核</strong></div>
+    <div className="dns-source-heading"><h3 ref={heading} tabIndex={-1}>{draft.name}</h3><Badge tone="warning">待复核</Badge></div>
     <small>{draft.type === 'allow' ? '白名单订阅' : '拦截订阅'} · {draft.host}</small>
     {draft.type === 'allow' && <p>精确域名 {counts.scopes?.allow_exact ?? 0} · 域名及子域 {counts.scopes?.allow_suffix ?? 0}</p>}
-    <p>有效 {counts.valid} · 重复 {counts.duplicates} · 注释或空行 {counts.ignored} · 无效 {counts.invalid} · 不支持 {counts.unsupported} · 阻止导入 {counts.protected}</p>
+    <div className="dns-review-stats">
+      <Badge tone="good">有效 {counts.valid}</Badge> · <Badge>重复 {counts.duplicates}</Badge> · <Badge>注释或空行 {counts.ignored}</Badge> · <Badge tone="warning">无效 {counts.invalid}</Badge> · <Badge tone="warning">不支持 {counts.unsupported}</Badge> · <Badge tone="error">阻止导入 {counts.protected}</Badge>
+    </div>
     {counts.issues.length > 0 && <details open><summary>查看规则行及原因（最多 100 条）</summary>
       <ul>{counts.issues.map(issue => <li key={issue.line}>第 {issue.line} 行 · {reasons[issue.reason] ?? issue.reason}
         <code>{issue.rule}{issue.truncated ? '…' : ''}</code></li>)}</ul>
     </details>}
     {blocked && <div id={status}><Notice tone="warning">该版本无法启用。请检查例外语义和有效规则数量。</Notice></div>}
-    {partial && !blocked && <label><input type="checkbox" checked={ack} onChange={e => setAck(e.target.checked)} /> 接受部分导入有效规则</label>}
+    {partial && !blocked && <Checkbox label="接受部分导入有效规则" checked={ack} onChange={e => setAck(e.target.checked)} />}
     {needsAck && !blocked && !disabledBy && <p id={status} className="suite-note">确认部分导入后可应用订阅。</p>}
     <button type="button" className="btn btn-primary" disabled={!!disabledBy || blocked || needsAck}
       aria-describedby={disabledBy ?? (blocked || needsAck ? status : undefined)}
@@ -374,7 +378,7 @@ function Subscription({ source, live, disabledBy, apply }: {
   return <div className="dns-filter-subscription">
     <div className="dns-source-heading"><h3>{source.name}</h3>
       <Status value={source.enabled && live ? 'good' : 'neutral'} label={!source.enabled ? '已停用' : live ? '已生效' : '已配置'} /></div>
-    <p className="dns-source-host">{source.type === 'allow' ? '白名单订阅' : '拦截订阅'} · {source.host}</p>
+    <p className="dns-source-host"><Badge tone={source.type === 'allow' ? 'good' : 'accent'}>{source.type === 'allow' ? '白名单订阅' : '拦截订阅'}</Badge> <code>{source.host}</code></p>
     <div className="dns-source-stats"><span><b>{source.parse.valid.toLocaleString()}</b> 条有效</span>
       <span><b>{(source.parse.invalid + source.parse.unsupported).toLocaleString()}</b> 条跳过</span>
       <span>{intervals.find(([value]) => value === source.interval)?.[1] ?? source.interval + ' 秒'}</span></div>

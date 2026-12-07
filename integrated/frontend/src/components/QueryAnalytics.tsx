@@ -170,7 +170,7 @@ function QueryVolume({ buckets, link }: {
           return <a key={bucket.start} href={link({ start: bucket.start, end: bucket.end })} aria-label={label}
             onPointerEnter={() => setHovered(bucket.start)} onFocus={() => { setHovered(null); setFocused(bucket.start); }}
             data-query-focus={`bucket:${bucket.start}`} className={`query-analytics-bucket ${bucket.coverage}`}>
-            <span className="query-analytics-bar" data-query-focus={`bucket:${bucket.start}`} data-count={bucket.count}
+            <span className="query-analytics-bar" data-count={bucket.count}
               style={{ height: `${peak ? 100 * bucket.count / peak : 0}%` }} />
             {index % Math.ceil(buckets.length / 6) === 0 && <small>{localTime(bucket.start)}</small>}
           </a>;

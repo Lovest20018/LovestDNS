@@ -6,8 +6,9 @@ import { useUnsavedChanges } from '../unsaved';
 import { useFileEditor } from '../useFileEditor';
 import { useMemo, useState } from 'react';
 import { useToast } from '../useToast';
-import { Plus, X, Clock, RefreshCw } from 'lucide-react';
-import './legacy-editors.css';
+import { Plus, X, Clock } from 'lucide-react';
+import { EditorFrame } from '../components/ui/EditorFrame';
+import { Notice } from '../components/SuiteUI';
 
 export default function TtlRulesPage() {
   const { runningEnv } = useSuiteConfig();
@@ -56,42 +57,25 @@ export default function TtlRulesPage() {
     <div>
       <fieldset className="suite-editor-fieldset" disabled={saving} aria-busy={saving}>
 
-      <div className="page-header">
-        <h2>TTL 规则配置</h2>
-        <p>
-          配置 force_ttl_rules.txt，将指定域名转发到指定 DNS 服务器并修改 TTL 值。
-          适用于 DDNS 域名实时更新、指定域名走特定权威 DNS 等场景。
-        </p>
-      </div>
-
       {runningEnv && !cnAutoEnabled && (
-        <div className="card" style={{ borderColor: 'var(--accent-amber)' }}>
-          <div className="card-desc" style={{ color: 'var(--accent-amber)' }}>
+        <Notice tone="warning">
             CNAUTO 未开启，TTL 规则功能不会工作。请在基础设置中开启智能分流 并重启 DNS 服务。
-          </div>
-        </div>
+          </Notice>
       )}
 
       {!rulesEnabled && cnAutoEnabled && (
-        <div className="card" style={{ borderColor: 'var(--accent-amber)' }}>
-          <div className="card-desc" style={{ color: 'var(--accent-amber)' }}>
+        <Notice tone="warning">
             RULES_TTL 当前为 0，TTL 规则不会生效。请在基础设置中将 RULES_TTL 设为大于 0 的值并重启 DNS 核心。
-          </div>
-        </div>
+          </Notice>
       )}
 
-      <EditorToolbar file="force_ttl_rules.txt" dirty={dirty} busy={saving} loaded={editor.loaded} readError={editor.error} message={saveResult?.msg} failed={saveResult?.success === false} result={saveResult?.result} change={saveResult?.change} onSave={() => void editor.save()} />
+      <EditorFrame file="force_ttl_rules.txt" content={rawContent} loaded={editor.loaded} toolbar={<EditorToolbar file="force_ttl_rules.txt" dirty={dirty} busy={saving} loaded={editor.loaded} readError={editor.error} message={saveResult?.msg} failed={saveResult?.success === false} result={saveResult?.result} change={saveResult?.change} onSave={() => void editor.save()} onReload={() => void loadFile()} />}>
       {editor.error && <p className="suite-editor-result is-error" role="alert">{editor.error}</p>}
 
-      <div className="card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div className="card-title">规则编辑</div>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void loadFile()} disabled={loading || saving}>
-            <RefreshCw size={14} /> 刷新
-          </button>
-        </div>
-
-        <div className="tab-bar" style={{ marginBottom: 16 }}>
+      <div className="editor-document">
+        <div className="editor-heading">
+          <div><div className="card-title">规则编辑</div></div>
+          <div className="tab-bar">
           <button
             type="button"
             aria-pressed={editMode === 'visual'}
@@ -111,27 +95,21 @@ export default function TtlRulesPage() {
             文本编辑
           </button>
         </div>
+        </div>
 
         {!visualSafe && (
-          <div className="card-desc" style={{ marginBottom: 16, color: 'var(--accent-amber)' }}>
+          <Notice tone="warning">
             当前 force_ttl_rules.txt 含有可视化编辑无法无损保留的注释或语法，已使用文本编辑以避免保存时重写原文件。
-          </div>
+          </Notice>
         )}
 
         {loading ? (
-          <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)' }}>加载中...</div>
+          <div className="editor-loading">加载中...</div>
         ) : editor.loaded && visualSafe && editMode === 'visual' ? (
           <>
             {entries.map((entry, index) => (
               <div
-                key={entry.id}
-                style={{
-                  marginBottom: 10,
-                  padding: 12,
-                  background: 'var(--bg-input)',
-                  borderRadius: 'var(--radius-md)',
-                  border: '1px solid var(--border-color)',
-                }}
+                key={entry.id} className="editor-rule-card"
               >
                 <div className="form-row">
                   <div className="form-group">
@@ -212,7 +190,7 @@ export default function TtlRulesPage() {
                     )}
                   </>
                 )}
-                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <div className="editor-rule-end">
                   <button type="button" className="btn btn-danger btn-sm" onClick={() => removeEntry(entry.id)}>
                     <X size={14} /> 删除规则
                   </button>
@@ -239,6 +217,8 @@ export default function TtlRulesPage() {
 
       </div>
 
+      </EditorFrame>
+
       <details className="card suite-editor-help"><summary><Clock size={16} /> TTL 语法和生效说明</summary>
         <div className="card-desc">
           RULES_TTL 值大于 0 时生效。规则仅对 A 记录和 AAAA 记录生效。
@@ -250,32 +230,32 @@ export default function TtlRulesPage() {
           </thead>
           <tbody>
             <tr>
-              <td><code style={{ color: 'var(--accent-cyan)' }}>domain@server</code></td>
+              <td><code>domain@server</code></td>
               <td>转发到指定 DNS 服务器（子域名匹配）</td>
               <td>cncheck.03k.org@129.211.176.224</td>
             </tr>
             <tr>
-              <td><code style={{ color: 'var(--accent-cyan)' }}>domain@server:port</code></td>
+              <td><code>domain@server:port</code></td>
               <td>转发到指定 DNS 服务器含端口</td>
               <td>cncheck.03k.org@129.211.176.224:53</td>
             </tr>
             <tr>
-              <td><code style={{ color: 'var(--accent-cyan)' }}>domain@s1,s2</code></td>
+              <td><code>domain@s1,s2</code></td>
               <td>多服务器轮询</td>
               <td>cncheck.03k.org@129.211.176.224,112.80.181.45</td>
             </tr>
             <tr>
-              <td><code style={{ color: 'var(--accent-cyan)' }}>domain@@IP</code></td>
+              <td><code>domain@@IP</code></td>
               <td>直接指定 A/AAAA 记录（子域名匹配）</td>
               <td>www.qq.com@@1.2.3.4</td>
             </tr>
             <tr>
-              <td><code style={{ color: 'var(--accent-cyan)' }}>domain@@@IP</code></td>
+              <td><code>domain@@@IP</code></td>
               <td>直接指定记录（精确匹配）</td>
               <td>www.qq.com@@@1.2.3.4</td>
             </tr>
             <tr>
-              <td><code style={{ color: 'var(--accent-cyan)' }}>domain@@CNAME</code></td>
+              <td><code>domain@@CNAME</code></td>
               <td>CNAME 到另一域名（子域名匹配）</td>
               <td>www.qq.com@@qq.03k.org</td>
             </tr>

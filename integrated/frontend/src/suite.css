@@ -4,3 +4,4 @@
 @import './styles/primitives.css' layer(primitives);
 @import './styles/shell.css' layer(shell);
 @import './styles/legacy-pages.css' layer(pages);
+@import './styles/editors.css' layer(pages);

@@ -8,21 +8,6 @@ const apiProxy = {
 
 export default defineConfig({
   plugins: [react()],
-  build: {
-    rolldownOptions: {
-      output: {
-        codeSplitting: {
-          groups: [{
-            name: 'route-shared',
-            // Keep shared editor helpers and icons together without grouping routes.
-            test: /\/(?:lucide-react\/dist\/esm\/icons\/(?:plus|download|copy|file-text)\.mjs|src\/(?:configDiff|copyText|dnsListeners|downloadText|pagination|useToast|components\/ListPagination)\.tsx?)$/,
-            minShareCount: 2,
-            includeDependenciesRecursively: false,
-          }],
-        },
-      },
-    },
-  },
   server: {
     proxy: {
       '/api': apiProxy,

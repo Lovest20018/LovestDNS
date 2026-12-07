@@ -11,7 +11,7 @@
 .blocked-query-summary { font-size:var(--suite-detail-size); overflow-wrap:anywhere; }
 .blocked-query-summary time,.blocked-query-summary > span { color:var(--suite-muted); }
 .blocked-queries .blocked-query-summary a { min-width:0; padding:0; }
-.blocked-query-summary .query-record-expand { color:var(--text-primary); }
+.blocked-query-summary .query-record-expand { display:inline-grid; grid-template-columns:auto minmax(0,1fr); align-items:baseline; align-content:center; color:var(--text-primary); }
 .blocked-query-summary .query-record-expand::before { content:'›'; display:inline-block; margin-right:.45rem; color:var(--suite-muted); }
 .blocked-query-summary .query-record-expand[aria-expanded=true]::before { transform:rotate(90deg); }
 .blocked-queries .query-record-detail { background:var(--suite-panel-soft); padding:1rem; border-radius:6px; }

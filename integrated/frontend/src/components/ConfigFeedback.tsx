@@ -11,10 +11,12 @@ export function ConfigNextStep({ message, failed = false }: { message?: string; 
   if (!message) return null;
   return <p className={`suite-save-feedback${failed ? ' is-error' : ''}`} role={failed ? 'alert' : 'status'}>
     <span>{message}</span>
-    {!failed && <button className="suite-save-next" type="button" onClick={() => {
+    {!failed && <button className="suite-save-next" type="button" onClick={(event) => {
       const panel = document.getElementById('config-next-step') as HTMLDetailsElement | null;
       if (!panel) return;
       panel.open = true;
+      const toolbar = event.currentTarget.closest('.suite-editor-toolbar');
+      if (toolbar) panel.style.setProperty('--editor-toolbar-height', String(toolbar.getBoundingClientRect().height) + 'px');
       panel.scrollIntoView({ block: 'start' });
       panel.querySelector('summary')?.focus({ preventScroll: true });
     }}>查看下一步</button>}
