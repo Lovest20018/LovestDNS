@@ -1,3 +1,4 @@
+import { Badge } from './ui';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { dirtyFileNames, subscribeFileDraft } from '../fileDrafts';
 import { RefreshCw } from 'lucide-react';
@@ -52,7 +53,7 @@ export default function ConfigState({ compact = false }: { compact?: boolean }) 
   }, [paused, read]);
   const draftNames = drafts.split(',');
   const rows = (items: Row[]) => items.map((row) => <div className="suite-config-version" key={row.filename}>
-    <strong title={row.filename}>{configFileLabel(row.filename)}</strong><span className={row.state === 'changed' ? 'is-warning' : ''}>{draftNames.includes(row.filename) ? '有未保存草稿' : LABELS[row.state]}</span>
+    <strong title={row.filename}>{configFileLabel(row.filename)}</strong><Badge tone={draftNames.includes(row.filename) || row.state === 'changed' ? 'warning' : row.state === 'recorded' ? 'good' : 'neutral'}>{draftNames.includes(row.filename) ? '有未保存草稿' : LABELS[row.state]}</Badge>
     <small>{row.state === 'changed' ? configFileAction(row.filename, caps?.deployment === 'native') : row.recorded_at ? `上次任务记录 ${new Date(row.recorded_at * 1000).toLocaleString('zh-CN')}` : '可查询目标域名进行验证'} · <a href={configFileLink(row.filename)}>查看配置</a></small>
   </div>);
   if (compact) {

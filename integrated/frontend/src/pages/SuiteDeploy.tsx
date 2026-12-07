@@ -86,7 +86,7 @@ export default function SuiteDeploy() {
       <div className="suite-local-links"><a href="#/settings?tab=service&section=commands">查看主机命令</a></div>
     </Permission> : <Empty title="通过宿主机更新容器">当前版本 {caps.version}。请使用宿主机 Compose 更新。 <a href="#/settings?tab=service&section=commands">查看主机命令</a></Empty>
     : tab === 'devices' ? <Permission allowed={!!canConfigure}><SourceDevices /></Permission> : <>
-    <div className="suite-deploy-hero"><div><span className="suite-kicker">{native ? 'DEBIAN / SYSTEMD' : 'DOCKER / COMPOSE'}</span><h2>LovestDNS</h2><p>管理本机 DNS 解析、缓存与规则，查看服务状态并排查问题。</p></div><Server size={46} /></div>
+    <div className="suite-deploy-hero"><div><span className="suite-kicker">{native ? 'DEBIAN / SYSTEMD' : 'DOCKER / COMPOSE'}</span><h2>{caps.name || 'LovestDNS'}</h2><p><code>{caps.version}</code> · DNS 配置端口 <code>{caps.dns_defaults.port}</code></p></div><Server size={46} /></div>
     <Notice tone="info">{native ? <>监听端口变更由主机处理。<a href="#/settings?tab=service&section=commands">查看主机命令</a></> : '当前为 Docker 集成版。正式升级、端口切换和数据迁移由宿主机 Compose 执行。'}</Notice>
     <div className="suite-dashboard-grid suite-settings-grid">
       <Section title="当前实例" subtitle="实例身份与原生安装信息" icon={Network}><dl className="suite-kpi-list suite-detail-list">

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { copyTextFromPage } from '../copyText';
+import { useToast } from '../useToast';
 import { ScrollText } from 'lucide-react';
 import { useSuite, useSuiteConfig } from '../suiteContext';
 import { suiteFetch, errorText } from '../suiteApi';
@@ -23,10 +25,16 @@ export default function SuiteSystem() {
   const { caps } = useSuiteConfig();
   const [tab, setTab] = useState(tabFromHash);
   const [component, setComponent] = useState(componentFromHash);
-  const [logs, setLogs] = useState(''); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
+  const [logs, setLogs] = useState<string[] | null>(null);
+  const [keyword, setKeyword] = useState('');
+  const { showToast, ToastComponent } = useToast();
+  const needle = keyword.trim().toLowerCase();
+  const matches = logs?.filter(line => line.toLowerCase().includes(needle));
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | null>(null);
   const changeComponent = useCallback((value: string) => {
-    request.current?.abort(); setComponent(value); setLogs(''); setError('');
+    request.current?.abort(); setComponent(value); setLogs(null); setKeyword(''); setError('');
   }, []);
   useEffect(() => {
     const sync = () => {
@@ -46,7 +54,8 @@ export default function SuiteSystem() {
     try {
       const result = await suiteFetch<{ lines: string[]; error?: string }>(`/api/v1/core-logs/${component}`, { signal });
       if (!signal.aborted) {
-        setLogs(result.error ?? (result.lines.join('\n') || '暂无日志'));
+        setError(result.error ?? '');
+        setLogs(result.error ? null : result.lines);
         if (new URLSearchParams(window.location.hash.split('?')[1]).has('component')) requestAnimationFrame(() => document.getElementById('component-logs')?.scrollIntoView({ block: 'start' }));
       }
     }
@@ -64,8 +73,13 @@ export default function SuiteSystem() {
     {tab === 'status' ? <RuntimeStatus tasks={allowed && <MaintenanceTasks caps={caps} />} /> : <Permission allowed={caps.permissions.maintain} kind="maintain">
     {tab === 'history' && <SuiteHistory />}
     {tab === 'logs' && <div id="component-logs"><Section title="组件日志" subtitle="最近 200 行，后端会脱敏 Token 和敏感环境变量" icon={ScrollText}>
-      <div className="suite-query-form"><label>组件<select aria-label="日志组件" className="form-select" disabled={busy} value={component} onChange={(e) => { window.location.hash = `#/system?component=${encodeURIComponent(e.target.value)}`; }}>{COMPONENTS.map((name) => <option key={name}>{name}</option>)}</select></label><button className="btn btn-secondary" disabled={busy} onClick={() => void loadLogs()}><ScrollText size={16} />{busy ? '读取中…' : '读取日志'}</button></div>
-      {error && <Notice tone="error">{error}</Notice>}{logs && <pre className="suite-log">{logs}</pre>}
+      <div className="log-controls"><label>组件<select aria-label="日志组件" className="form-select" disabled={busy} value={component} onChange={(e) => { window.location.hash = `#/system?component=${encodeURIComponent(e.target.value)}`; }}>{COMPONENTS.map((name) => <option key={name}>{name}</option>)}</select></label>
+        <label>筛选日志<input type="search" className="form-input" value={keyword} placeholder="输入关键词" onChange={event => setKeyword(event.target.value)} /></label>
+        {keyword && <button className="btn btn-ghost" onClick={() => setKeyword('')}>清除</button>}
+        <button className="btn btn-secondary" disabled={!matches?.length} onClick={async () => showToast(await copyTextFromPage((matches ?? []).join('\n')) ? '已复制当前显示的日志' : '请选中日志后手动复制')}>复制日志</button>
+        <button className="btn btn-secondary" disabled={busy} onClick={() => void loadLogs()}><ScrollText size={16} />{busy ? '读取中…' : '读取日志'}</button></div>
+      {error && <Notice tone="error">{error}</Notice>}{matches && <><p className="suite-note" role="status">{keyword ? `命中 ${matches.length} / ${logs?.length} 行` : `${matches.length} 行日志`}</p>
+        <pre className="suite-log">{matches.length ? matches.join('\n') : needle ? '没有匹配行' : '暂无日志'}</pre></>}{ToastComponent}
     </Section></div>}
   </Permission>}<div className="suite-local-links"><a href="#/deploy">服务信息与主机命令</a>{caps.permissions.configure && <a href="#/config?tab=changes">查看配置差异</a>}</div></div>;
 }

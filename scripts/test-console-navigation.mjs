@@ -190,13 +190,7 @@ try {
   const settingsNav = '[aria-label="系统设置分区"]';
   const gatewayToggle = '.suite-gateway-toggle input';
   const gatewayTab = `${settingsNav} a[href="#/settings?tab=gateway"]`;
-  const settingsLinks = () => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(settingsNav + ' > *')}), (link) => link.tagName === 'A' ? link.textContent : null)`);
-  const activeTabStyle = (scope) => evaluate(`(() => {
-    const style = getComputedStyle(document.querySelector(${JSON.stringify(scope + ' a[aria-current=page]')}));
-    const properties = ['fontSize', 'fontWeight', 'color', 'backgroundColor', 'borderBottomWidth',
-      'borderBottomColor', 'borderTopLeftRadius', 'paddingInlineStart', 'paddingBlockStart'];
-    return Object.fromEntries(properties.map(property => [property, style[property]]));
-  })()`);
+  const settingsLinks = () => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(settingsNav + ' a')}), (link) => link.textContent)`);
   const assertCompactDetails = async (selector) => {
     const measured = await evaluate(`(() => {
       const list = document.querySelector(${JSON.stringify(selector)});
@@ -337,6 +331,7 @@ try {
   assert.equal(externalFonts.helpWeight, '400');
   assert.equal(externalFonts.helpSize, '12px');
   assert.equal(externalFonts.noteSize, '13px');
+  assert.deepEqual(await settingsLinks(), ['运行参数', '配置状态与应用', 'TTL 规则', '高级配置文件', '软件更新', '服务信息', '外部接入', '网关联动', '来源设备']);
   await nav('网关联动', settingsNav);
   await selected(settingsNav, '网关联动');
   await wait(`document.querySelector('[aria-label="网关 API 地址"]')?.value`);
@@ -483,12 +478,11 @@ try {
     await screenshot(`wide-${file}.png`);
   }
 
-  for (const width of [1360, 390, 320]) {
+  for (const width of [1360, 1024, 1023, 390, 320]) {
     await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
     for (const theme of ['light', 'dark']) {
       await evaluate(`document.documentElement.dataset.theme=${JSON.stringify(theme)}`);
       await go('#/system?tab=status', '运行状态');
-      const sharedStyle = await activeTabStyle('[aria-label="维护分区"]');
       if (width < 900) {
         await evaluate("document.querySelector('[aria-label=打开导航]').click()");
         await wait("document.querySelector('.suite-sidebar.is-open')?.getBoundingClientRect().left === 0");
@@ -499,17 +493,40 @@ try {
       await wait("document.querySelector('#settings-search')");
       if (width < 900) await wait("document.activeElement.matches('.suite-page-heading h1') && document.querySelector('.suite-sidebar').getBoundingClientRect().right <= 0");
       await assertFits(`settings ${width} ${theme}`);
-      assert.deepEqual(await activeTabStyle(settingsNav), sharedStyle, `Settings and maintenance tabs should match at ${width}px in ${theme} mode`);
       assert.deepEqual(await settingsLinks(), ['运行参数', '配置状态与应用', 'TTL 规则', '高级配置文件', '软件更新', '服务信息', '外部接入', '来源设备']);
-      const tabs = await evaluate(`Array.from(document.querySelectorAll('${settingsNav} > a'), (link) => {
+      const tabs = await evaluate(`Array.from(document.querySelectorAll('${settingsNav} a'), (link) => {
         const {top, height} = link.getBoundingClientRect();
         const text = document.createRange();
         text.selectNodeContents(link);
         return {top, height, lines: new Set(Array.from(text.getClientRects(), (box) => box.top)).size};
       })`);
       assert(tabs.every(tab => tab.lines === 1), 'Settings tab labels should fit on one line');
-      if (width >= 900) assert(tabs.every(tab => tab.top === tabs[0].top), 'Desktop settings tabs should share one row');
-      else assert(tabs.every(tab => tab.height >= 44), 'Settings tabs should keep their mobile touch targets');
+      if (width >= 1024) {
+        assert.deepEqual(await evaluate("[...document.querySelectorAll('.settings-link-group > strong')].map(el => el.textContent)"), ['解析引擎配置', '实例与系统']);
+        assert(tabs.every((tab, i) => !i || tab.top >= tabs[i - 1].top + tabs[i - 1].height));
+        const layout = await evaluate(`(() => {
+          const nav = document.querySelector('.suite-settings-nav');
+          const content = document.querySelector('.suite-settings-shell .suite-page-body').getBoundingClientRect();
+          const bounds = nav.getBoundingClientRect();
+          return {
+            width: bounds.width,
+            separate: bounds.right <= content.left,
+            headingsVisible: [...nav.querySelectorAll('strong')].every(el => el.getBoundingClientRect().height > 0),
+          };
+        })()`);
+        assert.deepEqual(layout, { width: 204, separate: true, headingsVisible: true });
+      } else {
+        assert(tabs.every(tab => tab.top === tabs[0].top && tab.height >= 44));
+        const scroll = await evaluate(`(() => {
+          const nav = document.querySelector('.suite-settings-nav');
+          nav.scrollLeft = nav.scrollWidth;
+          const offset = nav.scrollLeft;
+          nav.scrollLeft = 0;
+          return { offset, overflow: getComputedStyle(nav).overflowX, fits: nav.scrollWidth === nav.clientWidth };
+        })()`);
+        assert.equal(scroll.overflow, 'auto');
+        assert(scroll.offset > 0 || (width > 390 && scroll.fits), 'Small-screen settings links must scroll within the nav');
+      }
       await screenshot(`settings-${width}-${theme}.png`);
     }
   }
@@ -538,13 +555,19 @@ try {
   await go('#/settings?tab=gateway', '网关联动');
   await wait("document.body?.textContent.includes('需要管理权限')");
 
+  await control({ role: 'observer', deployment: 'container' });
+  const previousObserverPage = await evaluate('performance.timeOrigin');
+  await send('Page.reload');
+  await wait(`performance.timeOrigin !== ${previousObserverPage} && document.querySelector('${settingsNav}')`);
+  assert.deepEqual(await settingsLinks(), ['服务信息']);
+
   await control({ role: 'admin', deployment: 'container' });
   await send('Page.reload');
   await wait(`document.querySelector('${settingsNav} a[href="#/settings?tab=runtime"]')`);
   await go('#/settings?tab=updates', '软件更新');
   await wait("document.body?.textContent.includes('通过宿主机更新容器')");
   assert.equal(errors.length, 0, JSON.stringify(errors));
-  console.log('PASS: aligned sidebar, list breadcrumbs, shared tabs, permissions, aliases, editor and task returns, optional gateway settings, release channel, full-width pages, mobile and themes');
+  console.log('PASS: aligned sidebar, list breadcrumbs, grouped settings navigation, permissions, aliases, editor and task returns, optional gateway settings, release channel, full-width pages, mobile and themes');
   console.log('Screenshots: ' + output);
 } catch (error) {
   if (evaluate) console.error(await evaluate('location.hash + "\\n" + document.body.innerText').catch(() => fixtureLog));

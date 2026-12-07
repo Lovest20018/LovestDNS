@@ -41,4 +41,9 @@
   .source-address > code { color: var(--suite-muted); }
   .source-address-separator { display: none; }
 }
+
+.source-device-list .source-device-group { padding: 12px; border: 1px solid var(--ui-border); border-radius: 10px; background: var(--ui-surface); }
+.source-device-addresses code { padding: 3px 7px; border-radius: 6px; color: var(--ui-accent); background: var(--ui-accent-soft); }
+.source-mac-hint { border-inline-start: 3px solid var(--ui-warning); background: var(--ui-warning-soft); }
+
 }

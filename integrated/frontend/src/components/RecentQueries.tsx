@@ -1,5 +1,5 @@
 import { Fragment, memo, useEffect, useRef, useState } from 'react';
-import { Database, RefreshCw } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { useSuiteConfig } from '../suiteContext';
 import { ApiError, suiteFetch, errorText } from '../suiteApi';
 import { recentQueries, recordingValid } from '../queryRecords';
@@ -7,7 +7,9 @@ import type { QueryEvent, QueryRecords, QueryRecording } from '../queryRecords';
 import { diagnosticHash, queryRecordParams } from '../diagnosticRoute';
 import type { DiagnosticRoute } from '../diagnosticRoute';
 import { RECORD_TYPES } from '../reports';
-import { Empty, Notice, Section } from './SuiteUI';
+import { ResponseBadge } from './ResponseBadge';
+import { Switch } from './ui';
+import { Empty, Notice } from './SuiteUI';
 import { dnsAddress } from '../dnsListeners';
 import { filterLabels } from '../filterApi';
 import { useFilterView } from '../filterContext';
@@ -165,11 +167,10 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
     if (discardWindow) results.current?.focus();
   };
   const missing = !!(data && expanded && !data.events.some(open)) || !!(data && route.before !== null && !data.events.length);
-  return <Section title="查询记录" subtitle="当前实例已记录的入口查询" icon={Database}
-    actions={<div className="suite-button-row">
+  return <section className="card suite-section query-console"><header><p>当前实例已记录的入口查询</p><div className="suite-button-row">
       <button type="button" className="btn btn-secondary btn-sm" onClick={showManagement}>管理采集</button>
       <button className="btn btn-secondary btn-sm" disabled={busy} onClick={reload}><RefreshCw size={14} />{busy ? '读取中…' : '刷新记录'}</button>
-    </div>}>
+    </div></header>
     {error && <Notice tone="error">{error}{data && '；下方保留上次结果。'}</Notice>}
     {error && bindingConflict && route.deviceId && <div className="suite-button-row">
       <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
@@ -186,7 +187,7 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
     {missing && <Notice tone="warning">原查询记录可能已按保留规则清理。
       <button type="button" className="btn btn-secondary btn-sm" data-query-focus="records-recent" onClick={() => recent(true)}>返回最近记录</button>
     </Notice>}
-    <QueryFilters route={route} busy={busy} groups={groups} onApply={patch => {
+    <div className="query-tools"><QueryFilters route={route} busy={busy} groups={groups} onApply={patch => {
       memory.dismissRestoration();
       const next = { ...route, ...patch, before: null };
       if (queryRecordParams(next).toString() === params) reload();
@@ -205,12 +206,16 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
         {route.end !== null && <option value="fixed">已选时间段</option>}
       </select></label>
       {route.start !== null && route.end !== null && <span>{date(route.start)} – {date(route.end)} · <a href="#/">解析概览</a></span>}
+      {(['source', 'deviceId', 'filterDomain', 'qtype', 'response'] as const).map(key => route[key] && <button type="button" className="btn btn-secondary btn-sm" key={key}
+        onClick={() => navigate({ [key]: key === 'deviceId' ? undefined : '', ...(key === 'deviceId' ? { deviceRevision: undefined } : {}), before: null })}>
+        {{source: '来源', deviceId: '设备', filterDomain: '域名', qtype: '类型', response: '响应'}[key]} {key === 'deviceId' ? groups.find(group => group.device_id === route.deviceId)?.name ?? route[key] : route[key]} ×
+      </button>)}
       {route.exactDomain && <button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate({ exactDomain: '', before: null })}>精确域名 {route.exactDomain} ×</button>}
       {route.decision && <button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate({ decision: '', before: null })}>过滤判定 {route.decision === 'block' ? '拦截' : route.decision === 'allow' ? '放行' : '继续解析'} ×</button>}
-      {route.end === null && <label><input type="checkbox" checked={route.automatic} onChange={e => navigate({ automatic: e.target.checked })} /> 每 5 秒刷新最近页{paused ? '（已暂停）' : ''}</label>}
+      {route.end === null && <Switch label={`每 5 秒刷新最近页${paused ? '（已暂停）' : ''}`} checked={route.automatic} onChange={e => navigate({ automatic: e.target.checked })} />}
       {status && losses > 0 && <span>{losses} 项丢弃或采集缺口</span>}
     </div>
-    <div ref={results} tabIndex={-1} aria-label="查询结果" onClickCapture={event => {
+    </div><div ref={results} tabIndex={-1} aria-label="查询结果" onClickCapture={event => {
       const position = navigationPosition(event);
       if (position) memory.write({ expanded, snapshot: data?.snapshot, deviceRevision: data?.device_revision },
         { ...position, focus: expanded ? `record:${expanded}` : position.focus });
@@ -221,9 +226,9 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
           <thead><tr><th>查询域名</th><th>设备来源 / 时间</th><th>响应</th><th>观测耗时</th></tr></thead>
           <tbody>{data.events.map(event => <Fragment key={event.id}>
             <tr><td><button type="button" className="query-record-expand" data-query-focus={`record:${event.id}`} aria-expanded={open(event)} onClick={() => toggle(event)}>{event.domain}</button>
-                <span>{event.record_type} · {event.transport.toUpperCase()}</span></td>
+                <span className="query-record-card-type"><code>{event.record_type}</code> · <code>{event.transport.toUpperCase()}</code></span></td>
               <td>{sourceLink(event)}<time>{date(event.observed_at)}</time></td>
-              <td><strong>{responseText(event)}{event.truncated ? ' · 报文截断' : ''}</strong>
+              <td><strong><ResponseBadge code={event.outcome === 'no_response_observed' ? event.outcome : event.rcode} label={responseText(event)} />{event.truncated ? ' · 报文截断' : ''}</strong>
                 {event.filter?.action === 'block' && <span className="query-record-blocked">DNS 过滤拦截</span>}</td>
               <td>{elapsedText(event)}</td></tr>
             {open(event) && <tr className="query-record-detail-row"><td colSpan={4}>{details(event)}</td></tr>}
@@ -231,9 +236,9 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
         </table>
       </div> : <ul className="query-record-cards" aria-label="查询记录">{data.events.map(event => <li key={event.id} className="query-record-card">
         <button type="button" className="query-record-expand" data-query-focus={`record:${event.id}`} aria-expanded={open(event)} onClick={() => toggle(event)}>{event.domain}</button>
-        <span className="query-record-card-type">{event.record_type} · {event.transport.toUpperCase()}</span>
+        <span className="query-record-card-type"><code>{event.record_type}</code> · <code>{event.transport.toUpperCase()}</code></span>
         <div className="query-record-card-source">{sourceLink(event)}<time>{date(event.observed_at)}</time></div>
-        <dl className="query-record-card-result"><div><dt>响应</dt><dd>{responseText(event)}{event.truncated ? ' · 报文截断' : ''}
+        <dl className="query-record-card-result"><div><dt>响应</dt><dd><ResponseBadge code={event.outcome === 'no_response_observed' ? event.outcome : event.rcode} label={responseText(event)} />{event.truncated ? ' · 报文截断' : ''}
           {event.filter?.action === 'block' && <span className="query-record-blocked">DNS 过滤拦截</span>}</dd></div><div><dt>观测耗时</dt><dd>{elapsedText(event)}</dd></div></dl>
         {open(event) && details(event)}
       </li>)}</ul>}
@@ -252,7 +257,7 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
       <p className="suite-note">最多保留 24 小时及 100,000 条，数据库上限 31 MiB，总存储预算 64 MiB。每条最多展示 4 个 A / AAAA 地址。</p>
       {status && <p className="suite-note">本次采集计数 {Object.entries(status.counters).map(([key, value]) => `${COUNTERS[key] ?? key} ${value}`).join(' · ') || '尚无事件'}</p>}
     </details>
-  </Section>;
+  </section>;
 }
 
 export default memo(RecentQueries);
@@ -348,7 +353,7 @@ function QueryFilters({ route, busy, groups, onApply }: { route: DiagnosticRoute
   const [qtype, setQtype] = useState(route.qtype);
   const [response, setResponse] = useState(route.response);
   const [shown, setShown] = useState(false);
-  const active = [route.source, route.deviceId, route.filterDomain, route.qtype, route.response].filter(Boolean).length;
+  const active = [route.source, route.deviceId, route.filterDomain, route.qtype, route.response, route.exactDomain, route.decision].filter(Boolean).length;
   const signature = JSON.stringify([route.source, route.deviceId, route.filterDomain, route.qtype, route.response]);
   const [previous, setPrevious] = useState(signature);
   if (signature !== previous) {
@@ -364,7 +369,7 @@ function QueryFilters({ route, busy, groups, onApply }: { route: DiagnosticRoute
     <div className="query-filter-mobile suite-button-row">
       <button type="button" className="btn btn-secondary btn-sm" aria-expanded={shown} aria-controls="query-record-filters"
         onClick={() => setShown(!shown)}>筛选{active > 0 && `（${active} 项）`}</button>
-      {(active > 0 || route.exactDomain || route.decision) && <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={clear}>清除筛选</button>}
+      {active > 0 && <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={clear}>清除筛选</button>}
     </div>
     <form id="query-record-filters" className="query-record-filters" data-mobile-open={shown}
       onSubmit={e => {

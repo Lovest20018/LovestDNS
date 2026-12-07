@@ -41,7 +41,7 @@
 .domain-entry-index { flex:0 0 3ch; text-align:right; font-family:var(--ui-mono); }
 .domain-entry-type { flex:none; text-align:center; }
 .domain-entry .form-input { flex:1 1 12ch; min-width:0; }
-.domain-prefix-select { width:9ch; min-width:80px; }
+.domain-entry .domain-prefix-select { width:118px; min-width:112px; max-width:100%; }
 .domain-entry .ui-checkbox { white-space:nowrap; font-size:12px; }
 .domain-row-actions { margin-inline-start:auto; display:flex; align-items:center; flex-wrap:wrap; gap:3px; }
 .domain-row-actions .btn, .domain-remove-btn { display:inline-grid; place-items:center; width:30px; height:30px; padding:0; background:transparent; color:var(--ui-ink-secondary); border:1px solid transparent; border-radius:6px; cursor:pointer; }

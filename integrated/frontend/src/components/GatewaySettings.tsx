@@ -1,3 +1,4 @@
+import { Switch } from './ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Cable, RefreshCw } from 'lucide-react';
 import { errorText, suiteFetch } from '../suiteApi';
@@ -26,11 +27,9 @@ export function GatewayOptIn() {
     finally { setDisconnecting(false); }
   };
   return <Section title="LovestGateway 联动" icon={Cable}>
-    <label className="suite-gateway-toggle">
-      <input type="checkbox" checked={settingsVisible} disabled={!config || disconnecting}
+    <Switch className="suite-gateway-toggle" label="启用网关联动" checked={settingsVisible} disabled={!config || disconnecting}
         aria-describedby="gateway-setup-status" onChange={(event) => void toggle(event.target.checked)} />
-      启用网关联动
-    </label>
+
     <p className="suite-note" id="gateway-setup-status" role="status">{disconnecting ? '正在断开网关连接…'
       : config?.enabled ? `已连接 ${config.name ?? 'LovestGateway'}`
         : loading && !config ? '正在读取联动配置…'

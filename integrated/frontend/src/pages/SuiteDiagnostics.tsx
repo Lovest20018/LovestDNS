@@ -1,3 +1,4 @@
+import { ResponseBadge } from '../components/ResponseBadge';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Download, HeartPulse, Plus, Search, Upload, X } from 'lucide-react';
 import { suiteFetch, errorText, downloadJson } from '../suiteApi';
@@ -155,9 +156,30 @@ function DeviceHelp({ caps, probeId, canRecord, open, onToggle }: { caps: Capabi
 function ReportSummary({ report }: { report: SuiteReport }) {
   const signatures = report.tests.map(({ result }) => JSON.stringify([result.rcode, result.status, result.answers.map((answer) => `${answer.name}|${answer.type}|${answer.value}`).sort()]));
   const agree = new Set(signatures).size === 1;
-  return <div className="suite-report-summary"><strong>{report.tests.length > 1 ? agree ? '各链路的记录与响应状态一致' : '链路结果存在差异，请检查下方记录' : report.tests[0]?.result.available ? '已取得目标记录' : '未取得目标记录，请检查响应状态'}</strong><div className="suite-table-scroll"><table className="info-table"><thead><tr><th>链路</th><th>响应</th><th>记录数</th><th>耗时</th></tr></thead><tbody>{report.tests.map(({ label, result }, i) => <tr key={i}><td>{label}</td><td>{result.rcode ?? result.status ?? '未知'}</td><td>{result.answers.length}</td><td>{result.elapsed_ms ?? '—'} ms</td></tr>)}</tbody></table></div><p className="suite-note">比较响应状态及记录类型、名称和值；TTL 和返回顺序可能因缓存不同。</p></div>;
+  return <div className="suite-report-summary"><strong>{report.tests.length > 1 ? agree ? '各链路的记录与响应状态一致' : '链路结果存在差异，请检查下方记录' : report.tests[0]?.result.available ? '已取得目标记录' : '未取得目标记录，请检查响应状态'}</strong><div className="suite-table-scroll"><table className="info-table"><thead><tr><th>链路</th><th>响应</th><th>记录数</th><th>耗时</th></tr></thead><tbody>{report.tests.map(({ label, result }, i) => <tr key={i}><td>{label}</td><td><ResponseBadge code={result.rcode} label={result.rcode ?? result.status ?? '未知'} /></td><td>{result.answers.length}</td><td>{result.elapsed_ms ?? '—'} ms</td></tr>)}</tbody></table></div><p className="suite-note">比较响应状态及记录类型、名称和值；TTL 和返回顺序可能因缓存不同。</p></div>;
 }
 
 function Result({ label, result }: { label: string; result: SuiteDnsResult }) {
-  return <div className="suite-result"><div className="suite-result-head"><div><span className="suite-kicker">{label} · {result.record_type}</span><h3>{result.domain}</h3></div><strong className={result.available ? 'suite-result-ok' : result.rcode === 'NOERROR' ? 'suite-result-neutral' : 'suite-result-fail'}>{result.rcode ?? result.status ?? '未知'}</strong></div><div className="suite-result-meta"><span>{dnsAddress(result.server, result.port)}</span><span>{result.available ? '已取得目标记录' : '未取得目标记录'}</span><span>{result.elapsed_ms ?? '—'} ms</span><span>{result.transport?.toUpperCase() ?? '—'}{result.tcp_fallback ? ' · UDP 截断后回退' : ''}</span></div>{result.error && <Notice tone="warning">{result.error}</Notice>}{result.answers.length ? <div className="suite-records">{result.answers.map((answer, index) => <div key={index}><code>{answer.type}</code><span><small>{answer.name}</small>{answer.value}</span><b>{answer.ttl}s</b></div>)}</div> : <p className="suite-muted">没有返回完整目标记录</p>}{!!result.debug?.length && <details className="suite-debug"><summary>核心诊断标记</summary>{result.debug.map((item, index) => <code key={index}>{item.value}</code>)}</details>}</div>;
+  return <div className="suite-result">
+    <div className="suite-result-head">
+      <div><span className="suite-kicker">{label} · {result.record_type}</span><h3>{result.domain}</h3></div>
+      <ResponseBadge code={result.rcode} label={result.rcode ?? result.status ?? '未知'} />
+    </div>
+    <div className="suite-result-meta">
+      <span>{dnsAddress(result.server, result.port)}</span>
+      <span>{result.available ? '已取得目标记录' : '未取得目标记录'}</span>
+      <span>{result.elapsed_ms ?? '—'} ms</span>
+      <span>{result.transport?.toUpperCase() ?? '—'}{result.tcp_fallback ? ' · UDP 截断后回退' : ''}</span>
+    </div>
+    {result.error && <Notice tone="warning">{result.error}</Notice>}
+    {result.answers.length ? <div className="suite-table-scroll"><table className="info-table answer-table">
+      <thead><tr><th>TYPE</th><th>NAME</th><th>VALUE</th><th>TTL</th></tr></thead>
+      <tbody>{result.answers.map((answer, index) => <tr key={index}>
+        <td>{answer.type}</td><td>{answer.name}</td><td>{answer.value}</td><td>{answer.ttl}s</td>
+      </tr>)}</tbody>
+    </table></div> : <p className="suite-muted">没有返回完整目标记录</p>}
+    {!!result.debug?.length && <details className="suite-debug">
+      <summary>核心诊断标记</summary>{result.debug.map((item, index) => <code key={index}>{item.value}</code>)}
+    </details>}
+  </div>;
 }

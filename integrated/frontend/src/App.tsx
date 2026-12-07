@@ -178,6 +178,16 @@ function Shell({ theme, setTheme, onLogout, onPassword, actionError }: { theme: 
   const breadcrumbTitle = domainList ? domainListLabel(domainList) : title;
   const { icon: ThemeIcon, label: themeLabel, next: nextTheme } = THEMES[theme];
   const heading = useRef<HTMLHeadingElement>(null);
+  const settingsNav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = settingsNav.current;
+    const current = nav?.querySelector('[aria-current="page"]');
+    if (!nav || !current || nav.scrollWidth <= nav.clientWidth) return;
+    const bounds = nav.getBoundingClientRect();
+    const link = current.getBoundingClientRect();
+    if (link.left < bounds.left) nav.scrollLeft += link.left - bounds.left;
+    else if (link.right > bounds.right) nav.scrollLeft += link.right - bounds.right;
+  }, [page, tab, caps?.access_role]);
   const focusHeading = useRef(false);
   const account = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
@@ -329,19 +339,20 @@ function Shell({ theme, setTheme, onLogout, onPassword, actionError }: { theme: 
         {(error || actionError) && <div className="suite-global-error"><HeartPulse size={16} /><div><strong>{error ? '连接暂时中断，草稿已保留' : '操作未完成'}</strong><p>{error || actionError}</p></div><button className="btn btn-secondary btn-sm" onClick={() => void refresh()}>重试</button></div>}
         {page !== 'dashboard' && <RuntimeWarning />}
         {paused && <div className="suite-refresh-paused" role="status"><div><strong>自动刷新已暂停</strong><p>页面保留上次结果。进行中的维护任务会继续跟踪，DNS 查询记录沿用当前开关。</p></div></div>}
-        {primaryPage === 'deploy' && caps && <nav className="suite-page-tabs" aria-label="系统设置分区">
-          {caps.permissions.configure && DNS_SETTINGS.map((item) => <a key={item.page} href={item.href} aria-current={page === item.page ? 'page' : undefined}>{item.label}</a>)}
-          {INSTANCE_SETTINGS.filter((item) => (!item.maintain || caps.permissions.maintain || caps.deployment === 'container')
-            && (!item.configure || caps.permissions.configure))
-            .map((item) => item.tab === 'gateway' ? <GatewaySettingsLink key={item.tab} current={page === 'deploy' && tab === item.tab} />
-              : <a key={item.tab} href={`#/settings?tab=${item.tab}`} aria-current={page === 'deploy' && tab === item.tab ? 'page' : undefined}>{item.label}</a>)}
-        </nav>}
         {primaryPage === 'system' && caps && <nav className="suite-page-tabs" aria-label="维护分区">
           {[['status', '运行状态'], ...(caps.permissions.maintain ? [['logs', '组件日志']] : []), ['cache', '缓存与快照'], ...(caps.permissions.maintain ? [['history', '配置历史']] : [])].map(([key, label]) => <a key={key} href={`#/system?tab=${key}`} aria-current={(page === 'cache' ? 'cache' : ['logs', 'history'].includes(tab) ? tab : 'status') === key ? 'page' : undefined}>{label}</a>)}
         </nav>}
-        <PageBoundary key={`${page}-${pageAttempt}`} onRetry={() => { retryPage(page); setPageAttempt((value) => value + 1); }}><Suspense fallback={<p role="status">正在加载页面…</p>}>
+        <div className={primaryPage === 'deploy' && caps ? 'suite-settings-shell' : undefined}>
+        {primaryPage === 'deploy' && caps && <nav ref={settingsNav} className="suite-settings-nav" aria-label="系统设置分区">
+          {caps.permissions.configure && <div className="settings-link-group"><strong>解析引擎配置</strong>{DNS_SETTINGS.map((item) => <a key={item.page} href={item.href} aria-current={page === item.page ? 'page' : undefined}>{item.label}</a>)}</div>}
+          <div className="settings-link-group"><strong>实例与系统</strong>{INSTANCE_SETTINGS.filter((item) => (!item.maintain || caps.permissions.maintain || (caps.deployment === 'container' && caps.access_role !== 'observer'))
+            && (!item.configure || caps.permissions.configure))
+            .map((item) => item.tab === 'gateway' ? <GatewaySettingsLink key={item.tab} current={page === 'deploy' && tab === item.tab} />
+              : <a key={item.tab} href={`#/settings?tab=${item.tab}`} aria-current={page === 'deploy' && tab === item.tab ? 'page' : undefined}>{item.label}</a>)}</div>
+        </nav>}
+        <div className="suite-page-body"><PageBoundary key={`${page}-${pageAttempt}`} onRetry={() => { retryPage(page); setPageAttempt((value) => value + 1); }}><Suspense fallback={<p role="status">正在加载页面…</p>}>
         {['env', 'lists', 'ttl', 'advanced', 'filter'].includes(page) ? caps ? <Permission allowed={caps.permissions.configure && (page !== 'filter' || !!caps.features.dns_filter)}><Active key={`${page}-${caps.instance_id}-${caps.access_role}`} /></Permission> : <Offline /> : <Active key={`${caps?.instance_id}-${caps?.access_role}`} />}
-        </Suspense></PageBoundary>
+        </Suspense></PageBoundary></div></div>
         </div>
       </section>
     </main>
