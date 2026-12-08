@@ -1,38 +1,26 @@
 # LovestDNS API v1 提供方基线
 
-当前提供方基线对应 `0.2.4`，API 主版本为 `1`。通过能力接口可发现 `deployment=native/container`、当前 DNS 默认地址和端口，以及配置条件保存与应用记录能力。外部 Token 接入默认关闭。网页登录后的软件更新走 `/auth/software-update`。[API 说明](../../integration-api.md) · [正式版发行说明](../../releases/v0.2.4.md)
+当前提供方基线对应正式版 `0.2.7`，API 主版本为 `1`。外部 Token 接入默认关闭；浏览器管理会话使用独立认证，软件更新与网关联动接口仅开放给浏览器管理员会话。[集成 API 说明](../../integration-api.md) · [v0.2.7 发行说明](../../releases/v0.2.7.md)
 
-## 文件与身份
+## 基线文件说明
 
-- `openapi.json`：真实 `/api/v1/openapi.json` 处理函数导出的 OpenAPI 3.1 文档，直接返回文档，不包 `data/meta`。
-- `samples.json` 保存确定性的请求与响应，包括路径、方法、状态、追踪头、角色和场景。样本涵盖管理员日志统计、过滤状态、命中、来源设备备注的保存和读取，以及只读凭据的权限拒绝。
-- `manifest.json` 记录 API 与软件版本、源码和导出文件的 SHA-256，以及历史运行验收的提交与范围。
+- `openapi.json`：由真实 `/api/v1/openapi.json` 处理函数导出的 OpenAPI 3.1 规范。
+- `samples.json`：由真实 Flask 测试客户端生成的确定性脱敏请求/响应样例，覆盖管理员与只读角色权限边界、指标新鲜度、条件保存冲突、DNS 诊断、查询记录、来源设备、DNS 过滤与网关联动边界。
+- `manifest.json`：记录软件与 API 版本、确定性源码哈希摘要（`source.sha256`）及导出产物摘要。
 
-在本仓库根目录执行以下命令取得包含该基线的本地提交：
+查询最近更新该基线的 Git 提交：
 
 ```sh
 git log -1 --format=%H -- docs/contracts/v1/manifest.json
 ```
 
-提交自身的哈希不能写入同一次提交的文件而仍保持相同哈希，因此清单用确定性源码摘要绑定内容，用上述 Git 命令定位提交。`source.files` 覆盖集成代码/测试、冻结 WebUI、打包与脚本及列明的根配置，包括 JavaScript、浏览器回归脚本、依赖文本和 PNG 资源；不涵盖所有文档，也不是整棵 Git tree 的替代标识。`source.sha256` 是该路径到摘要映射的规范 JSON 摘要。文本按 LF 计算，二进制资源按原始字节计算，以便 Windows/Linux 核对；契约 JSON 使用 UTF-8、键排序、两空格缩进、末尾 LF。
+## 样例来源与确定性保证
 
-`instance.version` 和 `capabilities.version` 是 LovestDNS 软件版本。`capabilities.core.source_commit` 是锁定的上游 DNS 核心提交。API 主版本单独记录。
+所有样例均经由真实 Flask 路由、鉴权、参数校验、业务处理函数与响应封装产生（`provenance.response=real_flask_handler`、`scenario=synthetic_test`），不包含任何真实主机数据或凭据。导出过程仅替换 I/O 与时钟边界（临时目录、固定公开 UUID、固定 Unix UTC 时间 `1792972800` 与合成采集/DNS 报文），不联网且不读取宿主机状态，重复导出逐字一致。
 
-## 样例来源与确定性
+## 校验与重新导出
 
-所有响应均由真实 Flask 测试客户端经过路由、Bearer 或浏览器会话鉴权、权限边界、处理函数、封装与追踪头产生。没有手写响应，也没有从真实家庭环境抓取数据。每例的 `provenance.response=real_flask_handler` 与 `scenario=synthetic_test` 同时成立：**真实处理逻辑，人工测试输入**。
-
-可选网关联动接口仅接受浏览器管理员会话（`browser_admin`），不向外部管理或只读 Token 开放。新增样例覆盖默认关闭、停用时拒绝观测和外部 Token 拒绝访问；不调用真实网关。
-
-导出仅替换 I/O/时钟边界：临时状态目录与公开的固定实例 UUID、固定 Unix UTC 时间 `1792972800`（2026-10-26 00:00:00 UTC）、显式 `contract-...` request ID、合成采集器/维护服务输入、锁文件内公开核心元信息、DNS wire 回复。DNS 成功/NXDOMAIN 经真实查询构造、wire 解析和结果判断；指标零值和不可比较窗口经过真实 `observer.rate` 与指标处理函数。固定单调时钟使 DNS `elapsed_ms=0`，它是测试值，不是性能测量。导出不会连接网络、内部 socket、真实配置或真实核心，不代表现场验收。
-
-样例覆盖：observer 实例/能力（采集正常及不可用）、正常/部分组件异常/过期/不可用 runtime、分层 metrics 的 QPS 真零值与空命中率、重启/首次采样不可比较、组件不可用、metrics 的 503、无凭据 401、observer 配置读取 403、管理员条件创建文件、版本与 ETag 读取、过期条件写入 412、配置记录待确认、DNS 成功、NXDOMAIN、混合结果的 UDP/TCP 两链路对照、样本健康检查。每组响应头与 `meta.request_id` 一致，错误没有 `data`。
-
-清单不写导出当前时间、随机实例 ID、当前 HEAD 或真实路径；同一源码重复导出逐字一致。源码摘要变化表示提供方实现或校验代码变化；单独比较 `artifacts` 可识别实际契约/响应是否变化，避免把源码改动误当成 API 字段变化。所有重新生成的差异仍需代码审阅，不应在客户端 CI 中自动更新期望值。
-
-## 可重复执行的命令
-
-使用有 Flask、PyYAML、pytest 和 jsonschema 的 Python 3.12+ 虚拟环境。从 DNS 仓库根目录运行，后端两套测试必须分进程（它们分别导入独立版和集成覆盖层）：
+使用已安装 `Flask`、`PyYAML`、`pytest` 与 `jsonschema` 的 Python 3.11+ 环境，在仓库根目录执行：
 
 ```sh
 python -m pip install -r web/backend/requirements.txt -r integrated/tests/requirements.txt
@@ -43,41 +31,18 @@ python scripts/freeze-standalone.py
 node --experimental-strip-types --test integrated/frontend/tests/*.test.ts web/tests/*.test.ts
 ```
 
-`--check` 重新调用真实提供方并按 OpenAPI 校验请求、响应、头及 request ID，再核对已提交文件和源码摘要；漂移时退出非零且不覆盖文件。API 客户端可固定上述 Git 提交和 `manifest.json`，直接消费 `samples.json.cases`，按 `request.role` 选择测试身份；它不是凭据值。
-
-有意调整提供方后，审阅差异并重新导出：
+有意调整 API 或受源码摘要覆盖的文件后，审阅差异并同步导出：
 
 ```sh
 python scripts/export-api-contract.py --write
 python scripts/export-api-contract.py --check
-# 可导出到临时目录供比较，不覆盖仓库内快照：
-python scripts/export-api-contract.py --write --output .build/api-contract-review
 ```
 
-本开发机的 jsonschema 已位于被忽略的 `.build/test-deps`，本次未安装依赖；PowerShell 可先执行 `$env:PYTHONPATH = (Join-Path $PWD '.build/test-deps')`。这是本机现有依赖位置，不是必须采用的配置。
+## 核心兼容语义
 
-## 必须保持的兼容语义
-
-1. 只读 API 客户端使用 `SUITE_READ_TOKEN`，先接 instance/capabilities/runtime/metrics，再接 dns-test/dns-compare/health-check。诊断请求可省略地址和端口，或使用 `capabilities.dns_defaults` 公布的目标。observer 指定其他诊断目标会收到 403。配置、日志、历史和维护需要管理权限，配置操作深链到 DNS 面板 `#/config` 等入口。访问 `/api/configs` 返回 404。observer 访问 `/api/v1/file/...` 返回 403。客户端应直接处理鉴权或采集错误。
-2. 采集目标周期 5 秒，新鲜度上限 25 秒，恰好 25 秒有效；超过 25 秒、未来或无效采样时间返回 HTTP 503 / `STALE_DATA`。采集不可连接返回 503 / `UNAVAILABLE`。客户端可保留最后证据，但必须显示过期/失败。
-3. `sampled_at` 等数值时间为 Unix UTC **秒**，可含小数；`checked_at`/`started_utc` 是带时区文本。快照新鲜不等于核心健康，HTTP 200 也不证明 DNS 解析或客户端业务正常。
-4. 指标保留 source/layer/unit/window_seconds/available/unavailable_reason；真实无查询的 QPS 可以为 0，命中率无分母为 null；首次采样、计数重置、进程变化或组件不可用用 null。两路 Unbound 不相加伪造 MosDNS 入口总量。
-5. `X-Request-ID` 合法格式是 8–64 个 ASCII 字母、数字、下划线或短横线，合法值透传，不合法值生成新值；响应头和业务 `meta` 一致，包括错误。它与维护任务正文的 32 位小写十六进制幂等编号不同。
-6. `permissions` 是访问边界；`features` 还取决于实际可用能力，不能只按版本/镜像推断。observer 的 config_history/config_apply/redis_snapshot 均为 false。
-7. 实例 ID 存在状态卷的 `instance.sqlite`，Web/worker/容器同卷重启保持身份，删除状态卷产生新身份，克隆状态卷复制身份。ID 不是 boot ID；组件重启靠比较窗口和 `comparison_reason` 处理。不能因 ID 未变继续使用旧指标窗口；客户端对换实例/重复克隆身份应确认关联。
-8. `dns_defaults.server=127.0.0.1` 指 DNS 集成容器自身；外部客户端主机可访问的 DNS 地址是另一个设置。DNS API 探测来自 DNS 服务端，不能表述成选定终端的探测。DNS HTTP 200 / NXDOMAIN 的 `available=false`、`status=dns_error`、`rcode=NXDOMAIN` 均须保留。健康检查只验证内置样本，链路对照最多四条。
-9. 维护 `expected_sha256` 保护预览后应用的输入；**不等于文件保存并发版本检查**。文件保存支持 `expected_revision` 或 `If-Match` 条件保存；冲突返回 HTTP 412。保存、应用、解析验证仍是不同阶段。
-10. 保存返回 `503 / SAVE_UNCONFIRMED` 时先重新读取文件及历史核对结果，不自动重放写入。`capabilities.maintenance.available/phase` 报告维护执行器状态；DNS 核心健康与管理任务健康分别判断。合并任务的请求编号至少保留七天，网络重试复用编号。
-10. 既有 v1 字段类型/含义保持；消费者忽略未知附加字段，破坏性变更需要新主版本。样例只覆盖首期联动情景，不枚举所有管理 API；其余管理路径继续由现有提供方契约测试覆盖。
-
-## 2026-10-26 本地结果与剩余验收
-
-- 集成/脚本：127 passed（新增 19 项提供方基线检查及 3 项冻结可移植性检查；此前为 105 项）。
-- 独立版后端：46 passed；两版前端：14 passed。
-- 集成版 TypeScript/Vite 构建、ESLint：通过；独立版源码冻结：39 文件和原 ZIP SHA-256 通过。
-- 两次导出一致性、对本机凭据/路径隔离、契约漂移非零退出、实例新进程/并发/克隆身份及新鲜度边界已测试。
-- Windows 开发机仍无 Docker CLI；后续通过 Xterminal 在 validation-host 完成了容器构建及隔离运行验收，包括核心监督、CNAUTO 双模式、配置应用/失败回退、RDB 保留、Web 重启和卷身份。明细及剩余范围见 [验收报告](../../verification.md)。本轮未重跑浏览器 UI 或外部客户端联调。
-
-独立检查点 `standalone-20261024` 的 39 文件、冻结清单和原始 ZIP 保留不变。忽略规则排除凭据、运行数据库、缓存、截图和构建目录；唯一纳入版本控制的 ZIP 是已审阅的独立源码检查点。
-
-原冻结清单的四个文本文件仍按原始 CRLF 字节记录摘要；为让 Linux/LF 检出也能验证，冻结脚本先校验原 ZIP 的精确 SHA-256，再仅允许当前源码与 ZIP 的 CRLF/LF 表示差异。源码内容变化或 ZIP 字节变化仍拒绝；没有重建或改写检查点。
+1. **角色与边界**：只读客户端使用 `SUITE_READ_TOKEN`，先读取 `instance` / `capabilities`，再按能力拉取 `runtime` / `metrics` 或执行诊断（只读诊断目标须符合 `capabilities.dns_defaults`，越权目标返回 `403`）。管理接口与配置深链归管理员权限。
+2. **新鲜度**：采样周期 5 秒，新鲜度上限 25 秒；超过 25 秒或时间异常返回 `503 / STALE_DATA`，采集器断开返回 `503 / UNAVAILABLE`。
+3. **时间与指标**：数值时间戳统一为 Unix UTC 秒；无查询窗口 QPS 可为 `0`、命中率为 `null`，不可比较窗口均返回 `null`；两路 Unbound 指标不相加冒充入口总流量。
+4. **追踪与幂等**：`X-Request-ID` 为 8–64 位合法字符（响应头与 `meta.request_id` 保持一致）；维护任务正文 `request_id` 为 32 位小写十六进制幂等编号，网络重试须复用。
+5. **条件保存与确认语义**：文件保存使用 `expected_revision` / `If-Match`（冲突返回 `412`），维护任务预览使用 `expected_sha256`，两者独立。保存返回 `503 / SAVE_UNCONFIRMED` 时须重读核对再决定操作。
+6. **兼容演进**：v1 既有字段类型与语义保持向后兼容，客户端应忽略未知新增字段；破坏性变更将启用新主版本。

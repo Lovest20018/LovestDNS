@@ -1,90 +1,61 @@
-# LovestDNS 集成版开发说明
+# LovestDNS 开发、构建与测试
 
-当前正式版本为 `0.2.7`。支持 [Debian 原生 systemd 部署](../docs/lovestdns-native-deployment.md)与源码构建的 Docker 集成版。软件更新默认使用正式版通道，可选择预览版及专用代理。[v1 提供方基线](../docs/contracts/v1/README.md)记录固定契约、样例、摘要和复核命令。[源码结构](../docs/project-layout.md) · [发行说明](../docs/releases/v0.2.7.md)
+当前正式版本为 `0.2.7`。支持 [Debian 原生 systemd 部署](../docs/lovestdns-native-deployment.md) 与源码构建的 [Docker 集成容器](../docs/lovestdns-pve-deployment.md)。[v1 API 提供方基线](../docs/contracts/v1/README.md) · [源码结构](../docs/project-layout.md) · [v0.2.7 发行说明](../docs/releases/v0.2.7.md)
 
-历史版本号、镜像和容器标识用于对应已有契约和验收证据。API `kind`、报告类型、数据文件名和内部运行路径沿用原值，保持兼容。
+## 架构摘要
 
-独立 WebUI 已固定为 `standalone-20261024` 源码检查点。集成版后端复用该检查点的 Flask 基础服务；集成前端在 `integrated/frontend/` 中维护完整源码、严格 TypeScript 配置和依赖，可独立构建。
+- **前端（`integrated/frontend/`）**：独立 React + 严格 TypeScript + Vite 项目，支持直接构建或通过 `scripts/build-integrated-ui.py` 生成带来源清单的可核验构建。
+- **后端（`integrated/backend/`）**：基于 Flask 按领域拆分的 Web 与 `/api/v1/` 服务，复用冻结在 `web/` 内的基础服务检查点（由 `scripts/freeze-standalone.py` 校验 39 个文件及原始归档摘要）。
+- **运行时（`integrated/runtime/`）**：独立采集器、受控维护任务执行器、共享配置模板生成、查询记录 SQLite（WAL 有界存储）、来源设备管理与 DNS 过滤状态管理。
+- **原生与容器封装**：`packaging/native/` 负责 Debian systemd 安装、升级、事务恢复与回退；`packaging/integrated/` 负责 Docker 镜像与容器进程监督。
 
-## 已实现
+## 本地开发与自动化校验
 
-- 固定上游镜像 digest，构建时校验关键脚本和配置模板，防止补丁应用到不匹配的核心。
-- 将核心组件交给进程管理器监督，WebUI 与 DNS 分别管理；有界启动等待、停止顺序和日志轮转。
-- 独立采集进程通过 Unix socket 提供只读快照；递归/转发 Unbound 使用不同控制 socket。
-- 组件状态、两路 Unbound 的查询增量与命中率、Redis 内存/DB/持久化信息。缺失数据明确显示不可用，组件重启后不跨计数周期计算增量。
-- 集成版 DNS 查询支持 A、AAAA、CNAME、NS、MX、TXT、SRV、PTR、SVCB、HTTPS，读取 PaoPaoDNS Additional TXT 诊断标记。SVCB/HTTPS 参数当前按编号和十六进制展示。
-- 保存配置时记录历史，保留最多 20 个版本/文件，并设置总内容容量上限。支持预览与单文件恢复，恢复仍执行内容校验。
-- 核心日志限量读取及 Token 脱敏；真实入口查询记录默认关闭，开启后按容量和时间保留，不保证全量。
-- Web 以管理员密码登录并可记住会话；首页展示核心进程、监听、缓存与通道统计，配置页提供原位应用和样本查询。初始密码及重置方式见原生部署说明。
-- `/api/v1/` 提供版本化集成接口，支持实例识别、能力发现、只读观测 Token、请求编号、OpenAPI 契约和外部 DNS 联调；接口说明见 [集成 API](../docs/integration-api.md)。
-- 首次接入保留已知用户输入的副本，不执行上游删除底层配置的初始化步骤；保持 `redis_dns_v2.rdb` 和逻辑 DB 0/1。
-- 缓存预算考虑 cgroup 内存上限并预留面板运行空间。
-- Debian 原生版可在网页检查并升级官方安装包；权限限于浏览器管理员与 CSRF，安装进程独立于 Web 服务，结果持久保存，下载不长期累积。Docker 仍使用主机 Compose。
-
-`config_apply` 与 `redis_snapshot` 按实际运行模式和维护服务就绪状态返回；配置中心可预览并应用 custom_mod，系统页可提交受控 Redis 后台快照。初始化环境变量和 Unbound 模板修改仍需按提示重启服务。保存、恢复和任务完成不声称已经验证每条规则生效。能力接口新增 `deployment=native/container` 和实际 DNS 查询端口，原生版 Web 使用同一套管理接口。
-
-本项目提供 DNS 专用管理面板与 API：配置中心提供历史/差异/恢复，诊断页提供最近入口查询、主动查询、最多四条链路对照及 JSON 报告导入导出。`cache_flush`、`client_policies` 仍未开放；被动查询记录不提供完整流量计数、缓存命中或分流路径推断。
-
-## 源码固定与验证
+从仓库根目录执行：
 
 ```sh
+pip install -r web/backend/requirements.txt -r integrated/tests/requirements.txt
+
+# 核心守卫检查
 python scripts/freeze-standalone.py
+python scripts/check-version-consistency.py
+python scripts/check-public-privacy.py
+python scripts/export-api-contract.py --check
+
+# 后端单元测试（独立版与集成版需分进程执行）
+python -m pytest web/backend/tests -q
+python -m pytest integrated/tests scripts/tests -q
+
+# 前端单元测试与完整构建（含依赖审计、tsc、vite build、eslint）
+node --experimental-strip-types --test integrated/frontend/tests/*.test.ts web/tests/*.test.ts
+python scripts/build-integrated-ui.py
 ```
 
-检查点清单位于 `packaging/standalone.freeze.json`，原始源码 ZIP 位于 `releases/standalone-20261024-source.zip`。清单对文本按 LF 计算哈希，允许 Windows/Linux 的换行差异；ZIP 另有原始字节 SHA-256。旧 WebUI 工作流原样归档到 `packaging/legacy/web-docker-ghcr.yml.disabled`，冻结校验仍使用原逻辑路径；新仓库不会执行或发布旧 WebUI 镜像。
+- 日常前端增量迭代可传 `python scripts/build-integrated-ui.py --reuse-dependencies` 复用 `.build/integrated-web/node_modules`，或直接在 `integrated/frontend/` 内运行 `npm ci` / `npm run build` / `npm run lint`。
+- 前端开发预览可在 `.build/integrated-web` 设置 `SUITE_DEV_API_URL=http://127.0.0.1:8081` 后运行 `npm run dev -- --host 127.0.0.1 --port 5174`。
+- 浏览器端到端测试（4 套 CDP 回归脚本）见 [脚本索引](../scripts/README.md#浏览器端到端测试)。
 
-## 构建与启动
+## Docker 集成版构建与隔离验收
 
-在具备 Docker 的 Linux 主机上，从仓库根目录执行：
+在具备 Docker 的 Linux 主机上从仓库根目录执行：
 
 ```sh
 cp .env.integrated.example .env
-# 生成随机 Token 并填入 .env 的 WEB_UI_TOKEN；按需修改端口和数据目录
-openssl rand -hex 32
+openssl rand -hex 32   # 填入 .env 的 WEB_UI_TOKEN，并按需调整端口与目录
 nano .env
+
 python3 scripts/build-components.py --output .build/components-bundle
 python3 packaging/components/mosdns_filter.py --output .build/mosdns-filter
 docker compose -f docker-compose.integrated.yaml build
 docker compose -f docker-compose.integrated.yaml up -d
 ```
 
-过滤扩展使用 Go 1.27.3，从冻结 MosDNS 二进制记录的源码提交构建。原生包构建可通过 `--mosdns-filter .build/mosdns-filter` 安装扩展及来源清单。容器候选镜像从同一目录校验并安装。使用 `python scripts/test-dns-filter.py --mosdns .build/mosdns-filter/mosdns-filter` 在 Linux 回环端口验证。
-
-访问 `http://127.0.0.1:8080`。默认新建独立 DNS 数据卷和面板状态卷，不自动接管已有 PaoPaoDNS 数据。DNS 使用宿主机 53/TCP、53/UDP；Web 默认仅绑定回环地址，均可通过 Compose 变量调整。`DNS_DATA_DIR` 和 `DNS_STATE_DIR` 可改为宿主机绝对路径；已有 Compose 的项目名和卷名保持不变，避免意外改用空卷。
-
-开发验证可先设置 `DNS_HOST_PORT=1053`、`WEB_HOST_PORT=18080`，避免占用现有端口。容器健康状态目前检查核心进程及采集结果，不能替代真实域名解析验证。
-
-上游基镜像已锁定。新增 Python 依赖版本已固定；安装 Alpine 系统依赖仍使用上游配置的 edge 软件源，因此当前构建尚不具备所有系统包的完全可复现性。候选发布需要记录实际组件版本，并完成运行验证后再稳定化系统基础层。
-
-## 历史数据接入
-
-先停止旧核心并完整备份原数据和镜像/环境变量，使用克隆的数据卷测试迁移。不要把仍在运行的旧核心和集成版挂到同一份可写数据。
-
-本版会在独立状态卷中保存一份已知配置输入的初始副本。它不是完整数据备份：不复制 Redis RDB、大型数据文件或任意引用目录。原有底层模板原样保留；仅在生成的运行配置中增加本地统计接口。
-
-RDB 文件保持原位；本版没有改动 Redis/Unbound 二进制，但依旧需要针对旧部署的实际版本验证读取与缓存命中。迁移兼容性必须按旧实例的实际版本单独验证。内存缓存无法完整迁移，过去未记录的查询历史也无法从 RDB 恢复。升级失败时使用原镜像和原始备份回退。
-
-## 本地开发与检查
-
-```sh
-pip install -r web/backend/requirements.txt -r integrated/tests/requirements.txt
-python -m pytest integrated/tests scripts/tests -q
-python -m pytest web/backend/tests -q
-node --experimental-strip-types --test integrated/frontend/tests/*.test.ts
-python scripts/build-integrated-ui.py --reuse-dependencies
-```
-
-无现成依赖时省略 `--reuse-dependencies`，脚本将在 `.build/integrated-web` 安装依赖。也可以进入 `integrated/frontend` 直接运行 `npm ci`、`npm run build` 和 `npm run lint`。后端本地开发需将 `web/backend`、`integrated/backend`、`integrated` 加入 `PYTHONPATH`，并设置 `DATA_DIR`、`SUITE_STATE_DIR`、`SUITE_RUN_DIR` 到测试目录。`SUITE_DIST_DIR` 可指向构建产物的绝对目录。使用 Flask 启动 `server:app`；没有容器采集器时运行信息显示不可用。
-
-有 Docker 时执行隔离验收：
+- MosDNS 过滤扩展使用 Go 1.27.3 构建；可通过 `python scripts/test-dns-filter.py --mosdns .build/mosdns-filter/mosdns-filter` 在 Linux 回环端口单独验证过滤扩展。
+- 容器隔离验收（使用随机临时容器与卷，不占用宿主机 53 端口）：
 
 ```sh
 docker build -f packaging/integrated/Dockerfile -t lovestdns:test .
 python scripts/test-integrated-container.py --image lovestdns:test
 ```
 
-测试只创建随机命名的临时容器/卷，不映射宿主机 DNS 端口；覆盖两种 CNAUTO 模式、v1 管理/只读权限、实例身份保留、采样新鲜度、UDP/TCP 链路对照、配置历史与恢复、幂等配置应用、停止并恢复 MosDNS、Redis RDB 重建容器后保留，以及 Web 进程重启。RDB 标记保留不等于证明所有历史 DNS 缓存跨版本可命中。
-
-`.github/workflows/integrated-check.yml` 提供相同构建和运行验收，只验证，不推送镜像。Windows 本地不具备完整 Linux 运行环境，最终交付还需固定制品的 Linux 安装/升级/回退与实际下载验证，范围见[验证说明](../docs/verification.md)。
-
-开发预览可在 `.build/integrated-web` 设置 `SUITE_DEV_API_URL=http://127.0.0.1:8081` 后运行 `npm run dev -- --host 127.0.0.1 --port 5174`。此变量只控制 Vite 开发代理，生产接口仍走同源 `/api/v1/`。
+CI 工作流 `.github/workflows/integrated-check.yml` 自动执行上述核心守卫、单元测试、浏览器端到端测试与容器隔离验收（仅验证，不推送公共镜像）。更多验证边界见 [验证范围](../docs/verification.md)。
