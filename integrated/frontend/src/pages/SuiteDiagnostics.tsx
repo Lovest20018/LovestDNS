@@ -1,6 +1,6 @@
 import PageTabs from '../components/PageTabs';
 import { ResponseBadge } from '../components/ResponseBadge';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Download, HeartPulse, Plus, Search, Upload, X } from 'lucide-react';
 import { suiteFetch, errorText, downloadJson } from '../suiteApi';
 import type { Capabilities, SuiteDnsResult, SuiteReport } from '../suiteApi';
@@ -36,11 +36,11 @@ export default function SuiteDiagnostics() {
   </div>;
 }
 
-function DiagnosticTabs({ route, canRecord, observing = false, busy = false }: { route: DiagnosticRoute; canRecord: boolean; observing?: boolean; busy?: boolean }) {
+function DiagnosticTabs({ route, canRecord, observing = false }: { route: DiagnosticRoute; canRecord: boolean; observing?: boolean }) {
   const { config: gateway } = useGateway();
   const tabs: DiagnosticTab[] = canRecord ? ['records', 'query', 'compare'] : ['query', 'compare'];
   return <PageTabs className="suite-diagnostic-tabs" label="查询与诊断分区">
-    {tabs.map(tab => <a key={tab} aria-current={!observing && route.tab === tab ? 'page' : undefined} aria-disabled={busy} href={diagnosticHash({ ...route, tab })} onClick={event => { if (busy) event.preventDefault(); }}>{({ records: '查询记录', query: '主动查询', compare: '链路对照' })[tab]}</a>)}
+    {tabs.map(tab => <a key={tab} aria-current={!observing && route.tab === tab ? 'page' : undefined} href={diagnosticHash({ ...route, tab })}>{({ records: '查询记录', query: '主动查询', compare: '链路对照' })[tab]}</a>)}
     {(gateway?.enabled || observing) && <a href="#/diagnostics?tab=gateway" aria-current={observing ? 'page' : undefined}>网关观测</a>}
   </PageTabs>;
 }
@@ -66,7 +66,16 @@ function QueryCompare({ caps, route, navigate, canRecord, observing }: { caps: C
   const [imported, setImported] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
+  const tab = observing ? 'gateway' : route.tab;
+  const [previousTab, setPreviousTab] = useState(tab);
+  const [reportMode, setReportMode] = useState(mode);
+  if (tab !== previousTab) {
+    setPreviousTab(tab); setBusy(false); setError('');
+    if ((tab === 'query' || tab === 'compare') && reportMode !== tab) {
+      setReportMode(tab); setReport(null); setImported(false);
+    }
+  }
+  useLayoutEffect(() => () => request.current?.abort(), [tab]);
   const defaultServer = caps?.dns_defaults.server ?? '127.0.0.1';
   const defaultPort = caps?.dns_defaults.port ?? 53;
   const [probeId] = useState(() => Array.from(crypto.getRandomValues(new Uint8Array(5)), n => n.toString(16).padStart(2, '0')).join(''));
@@ -97,7 +106,7 @@ function QueryCompare({ caps, route, navigate, canRecord, observing }: { caps: C
     try { if (file.size > REPORT_LIMIT) throw new Error('报告不能超过 2 MiB'); const value = parseSuiteReport(await file.text()); setReport(value); setImported(true); }
     catch (e) { setError(errorText(e)); }
   };
-  const tabs = <DiagnosticTabs route={route} canRecord={canRecord} busy={busy} observing={observing} />;
+  const tabs = <DiagnosticTabs route={route} canRecord={canRecord} observing={observing} />;
   if (observing || route.tab === 'records') return tabs;
   return <>
     {tabs}

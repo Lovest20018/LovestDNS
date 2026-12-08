@@ -49,11 +49,13 @@
 .analytics-rank-link > span:last-child { font-weight:650; }
 .analytics-rank-more { padding:8px 0; border:0; color:var(--ui-accent); background:none; font:inherit; cursor:pointer; }
 @media(max-width:1050px) { .query-analytics-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:900px), (pointer:coarse) {
+  .query-analytics-chart { min-width:calc(var(--bucket-count) * 46px); }
+}
 @media(max-width:700px) {
   .query-analytics-kpis { gap:8px; }
   .query-analytics-kpis .suite-stat { padding:12px; }
   .query-analytics-kpis .suite-stat svg { padding:3px; width:14px; height:14px; }
-  .query-analytics-chart { min-width:calc(var(--bucket-count) * 46px); }
   .analytics-log-link, .analytics-rank-link, .analytics-rank-more, .query-analytics-actions button { min-width:44px; min-height:44px; }
 }
 

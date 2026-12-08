@@ -134,7 +134,7 @@ function AnalyticsContent({ data, owners, matchesCatalog, expanded, toggle }: { 
         detail={`${data.latency_samples.toLocaleString()} 个响应样本${Object.keys(data.latency_scopes).length > 1 ? ' · 混合采集口径'
           : data.latency_scopes.mosdns_entry_processing ? ' · 核心处理' : data.latency_scopes.passive_entry_packet_interval ? ' · 入口报文间隔' : ''}`} />
     </div>
-    <QueryVolume key={data.end - data.start} buckets={data.buckets} link={link} />
+    <QueryVolume key={`volume-${data.end - data.start}`} buckets={data.buckets} link={link} />
     <div className="query-analytics-ranks">
       <Ranking title={matchesCatalog && data.device_sources ? '来源设备排行' : '来源 IP 排行'} items={sourceRanks}
         owners={owners} expanded={expanded} toggle={toggle} href={item => link(sourceTarget(item))} />
@@ -143,7 +143,7 @@ function AnalyticsContent({ data, owners, matchesCatalog, expanded, toggle }: { 
         owners={owners} expanded={expanded} toggle={toggle} href={item => link({ ...sourceTarget(item), decision: 'block' })} />
     </div>
     {data.device_sources && <p className="suite-note">{matchesCatalog ? '设备排行按当前 IP 绑定归并。' : '正在同步设备备注。'}</p>}
-    <BlockedQueries key={data.end - data.start} windowData={data} />
+    <BlockedQueries key={`blocked-${data.end - data.start}`} windowData={data} />
   </>;
 }
 

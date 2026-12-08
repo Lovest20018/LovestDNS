@@ -29,15 +29,8 @@ import { clearDiagnosticRoutes } from './useDiagnosticRoute';
 import { clearSourceDevices } from './sourceDevices';
 import { domainListForFile, domainListLabel } from './domainLists';
 
-type Page = 'cache' | 'dashboard' | 'diagnostics' | 'config' | 'env' | 'lists' | 'ttl' | 'advanced' | 'filter' | 'system' | 'deploy';
-const PATHS: Record<Page, string> = {
-  cache: '/cache', config: '/config', dashboard: '/', diagnostics: '/diagnostics',
-  env: '/env', lists: '/lists', ttl: '/ttl', advanced: '/advanced', filter: '/filter', system: '/system', deploy: '/deploy',
-};
-const TITLES: Record<Page, string> = {
-  cache: '缓存与快照', config: '配置状态与应用', dashboard: '概览', diagnostics: '查询与诊断',
-  env: '运行参数', lists: '域名分流', ttl: 'TTL 规则', advanced: '高级配置文件', filter: '广告过滤', system: '维护', deploy: '系统设置',
-};
+import { routeFromHash, sectionTitle, TITLES, PATHS, INSTANCE_SETTINGS } from './shellRoute';
+import type { Page } from './shellRoute';
 const LOADERS = {
   cache: () => import('./pages/SuiteCache'), dashboard: () => import('./pages/SuiteDashboard'), diagnostics: () => import('./pages/SuiteDiagnostics'),
   config: () => import('./pages/SuiteConfig'), system: () => import('./pages/SuiteSystem'), deploy: () => import('./pages/SuiteDeploy'),
@@ -65,56 +58,6 @@ const DNS_SETTINGS = [
   { page: 'ttl', href: '#/ttl', label: TITLES.ttl },
   { page: 'advanced', href: '#/advanced', label: TITLES.advanced },
 ];
-const INSTANCE_SETTINGS = [
-  { tab: 'service', label: '服务信息' },
-  { tab: 'updates', label: '软件更新', maintain: true },
-  { tab: 'external', label: '外部接入', configure: true },
-  { tab: 'gateway', label: '网关联动', configure: true },
-  { tab: 'devices', label: '来源设备', configure: true },
-];
-
-function routeFromHash(hash: string) {
-  const [path = '/', query] = hash.replace(/^#/, '').split('?');
-  const params = new URLSearchParams(query);
-  let page = (Object.entries(PATHS).find(([, value]) => value === (path || '/'))?.[0] as Page | undefined) ?? 'dashboard';
-  let tab = params.get('tab') ?? '';
-  let canonical = '';
-  if (path === '/settings' || path === '/deploy') {
-    page = path === '/settings' && tab === 'runtime' ? 'env' : 'deploy';
-    if (tab === 'external' && params.get('section') === 'gateway') {
-      tab = 'gateway';
-      params.set('tab', tab);
-      params.delete('section');
-      canonical = `#/settings?${params}`;
-    }
-    if (!INSTANCE_SETTINGS.some((item) => item.tab === tab) && page === 'deploy') tab = 'service';
-  }
-  if (path === '/gateway') {
-    page = 'diagnostics';
-    tab = 'gateway';
-    params.set('tab', 'gateway');
-    canonical = `#/diagnostics?${params}`;
-  }
-  if (path === '/system' && tab === 'updates' && !params.has('component')) {
-    page = 'deploy';
-    canonical = `#/settings?${params}`;
-  }
-  if (path === '/system' && tab === 'apply' && !params.has('component')) page = 'config';
-  if (['/system', '/status', '/monitoring', '/cache'].includes(path) && page !== 'deploy' && page !== 'config') {
-    tab = params.has('component') ? 'logs' : path === '/cache' ? 'cache' : tab;
-    page = tab === 'cache' ? 'cache' : 'system';
-  }
-  return { page, tab, file: params.get('file'), canonical };
-}
-
-function sectionTitle(page: Page, tab: string) {
-  if (page === 'deploy') return INSTANCE_SETTINGS.find((item) => item.tab === tab)?.label ?? '服务信息';
-  if (page === 'system') return tab === 'logs' ? '组件日志' : tab === 'history' ? '配置历史' : '运行状态';
-  if (page === 'diagnostics') return ({ gateway: '网关观测', records: '查询记录', compare: '链路对照' })[tab] ?? '主动查询';
-  if (page === 'filter') return ({ rules: '订阅与规则', allow: '放行列表' })[tab] ?? '拦截记录';
-  return TITLES[page];
-}
-
 function replaceHash(hash: string) {
   if (location.hash !== hash) history.replaceState(history.state, '', hash);
 }
@@ -324,7 +267,7 @@ function Shell({ theme, setTheme, onLogout, onPassword, actionError }: { theme: 
       </header>
       <section className="suite-content"><div className="suite-content-inner">
         <PageHeader headingRef={heading} title={title} />
-        {(error || actionError) && <div className="suite-global-error"><HeartPulse size={16} /><div><strong>{error ? '连接暂时中断，草稿已保留' : '操作未完成'}</strong><p>{error || actionError}</p></div><button className="btn btn-secondary btn-sm" onClick={() => void refresh()}>重试</button></div>}
+        {(error || actionError) && <div className="suite-global-error"><HeartPulse size={16} /><div><strong>{error ? '连接暂时中断，草稿已保留' : '操作未完成'}</strong><p>{error || actionError}</p></div><button className="btn btn-secondary btn-sm" onClick={() => error ? void refresh() : onLogout()}>重试</button></div>}
         {page !== 'dashboard' && <RuntimeWarning />}
         {paused && <div className="suite-refresh-paused" role="status"><div><strong>自动刷新已暂停</strong><p>页面保留上次结果。进行中的维护任务会继续跟踪，DNS 查询记录沿用当前开关。</p></div></div>}
         {primaryPage === 'system' && caps && <PageTabs label="维护分区">

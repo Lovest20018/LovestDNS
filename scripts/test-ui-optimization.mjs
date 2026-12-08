@@ -154,6 +154,13 @@ try {
   await evaluate("document.querySelector('[aria-label=暂停自动刷新]').click()");
   await evaluate("document.querySelector('[aria-label=刷新状态]').click()");
   await wait("document.querySelector('.suite-refresh-paused')?.textContent.includes('自动刷新已暂停')");
+  const reads = () => evaluate("performance.getEntriesByType('resource').filter(r => new URL(r.name).pathname === '/api/v1/config/state').length");
+  const beforeConfig = await reads();
+  await go('#/config', '配置状态与应用');
+  await wait(`performance.getEntriesByType('resource').filter(r => new URL(r.name).pathname === '/api/v1/config/state').length > ${beforeConfig}`);
+  const afterConfig = await reads();
+  await evaluate("document.querySelector('[aria-label=刷新配置版本]').click()");
+  await wait(`performance.getEntriesByType('resource').filter(r => new URL(r.name).pathname === '/api/v1/config/state').length > ${afterConfig}`);
   await control({ age: 0 });
   await evaluate("document.querySelector('[aria-label=恢复自动刷新]').click()");
   await wait("!document.querySelector('.suite-refresh-paused')");
@@ -167,6 +174,13 @@ try {
   await change('textarea', largeList);
   await click('可视化编辑');
   await wait("document.querySelectorAll('.domain-list-editor .domain-entry').length===50");
+  await evaluate("document.querySelector('[title=下移此行]').focus(); document.activeElement.click()");
+  await wait("document.activeElement.getAttribute('aria-label') === '下移第 2 行'");
+  await evaluate("document.activeElement.click()");
+  await wait("document.activeElement.getAttribute('aria-label') === '下移第 3 行'");
+  await evaluate("const up = document.activeElement.parentElement.querySelector('[title=上移此行]'); up.focus(); up.click()");
+  await wait("document.activeElement.getAttribute('aria-label') === '上移第 2 行'");
+  await evaluate("document.activeElement.click()");
   await click('下一页', '[aria-label="域名列表分页"]');
   await wait("document.querySelector('.domain-entry-index')?.textContent==='51'");
   await click('下一页', '[aria-label="域名列表分页"]');

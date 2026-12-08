@@ -1,10 +1,10 @@
-import { parseTtlRules, serializeTtlRules } from '../ttlEditor';
+import { parseTtlRules, serializeTtlRules, ttlValidationError } from '../ttlEditor';
 import type { TtlRuleEntry } from '../ttlEditor';
 import EditorToolbar from '../components/EditorToolbar';
 import { useSuiteConfig } from '../suiteContext';
 import { useUnsavedChanges } from '../unsaved';
 import { useFileEditor } from '../useFileEditor';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useToast } from '../useToast';
 import { Plus, X, Clock } from 'lucide-react';
 import { EditorFrame } from '../components/ui/EditorFrame';
@@ -21,18 +21,26 @@ export default function TtlRulesPage() {
   const loading = !editor.loaded && !editor.error;
   const loadFailed = !editor.loaded || !!editor.error;
   const loadFile = () => editor.load(true);
-  const parsed = useMemo(() => parseTtlRules(rawContent), [rawContent]);
-  const entries = parsed.entries;
+  const [visual, setVisual] = useState<{ base: string; content: string; entries: TtlRuleEntry[] } | null>(null);
+  const active = visual?.content === rawContent ? visual : null;
+  const base = active?.base ?? rawContent;
+  const parsed = useMemo(() => parseTtlRules(base), [base]);
+  const entries = active?.entries ?? parsed.entries;
   const visualSafe = parsed.visualSafe;
-  const setEntries = (update: (old: TtlRuleEntry[]) => TtlRuleEntry[]) =>
-    setRawContent(serializeTtlRules(update(entries), rawContent, parsed));
+  const nextId = useRef(-1);
+  const setEntries = (update: (old: TtlRuleEntry[]) => TtlRuleEntry[]) => {
+    const next = update(entries);
+    const content = serializeTtlRules(next, base, parsed);
+    setVisual({ base, content, entries: next });
+    setRawContent(content);
+  };
   const [editMode, setEditMode] = useState<'visual' | 'text'>('text');
   useUnsavedChanges(dirty);
 
   const addEntry = () => {
     setEntries((prev) => [
       ...prev,
-      { id: -1, domain: '', server: '', type: 'forward' },
+      { id: nextId.current--, domain: '', server: '', type: 'forward' },
     ]);
   };
 
@@ -46,6 +54,7 @@ export default function TtlRulesPage() {
   };
 
   const updateRawContent = (content: string) => {
+    setVisual(null);
     setRawContent(content);
   };
 
@@ -69,7 +78,11 @@ export default function TtlRulesPage() {
           </Notice>
       )}
 
-      <EditorFrame file="force_ttl_rules.txt" content={rawContent} loaded={editor.loaded} toolbar={<EditorToolbar file="force_ttl_rules.txt" dirty={dirty} busy={saving} loaded={editor.loaded} readError={editor.error} message={saveResult?.msg} failed={saveResult?.success === false} result={saveResult?.result} change={saveResult?.change} onSave={() => void editor.save()} onReload={() => void loadFile()} />}>
+      <EditorFrame file="force_ttl_rules.txt" content={rawContent} loaded={editor.loaded} toolbar={<EditorToolbar file="force_ttl_rules.txt" dirty={dirty} busy={saving} loaded={editor.loaded} readError={editor.error} message={saveResult?.msg} failed={saveResult?.success === false} result={saveResult?.result} change={saveResult?.change} onSave={() => {
+        const error = visualSafe && ttlValidationError(entries);
+        if (error) showToast(error);
+        else void editor.save();
+      }} onReload={() => void loadFile()} />}>
       {editor.error && <p className="suite-editor-result is-error" role="alert">{editor.error}</p>}
 
       <div className="editor-document">

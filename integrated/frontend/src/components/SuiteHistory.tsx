@@ -49,13 +49,14 @@ function FileHistory({ file }: { file: string }) {
     ]);
     if (!signal.aborted) { setRevisions(history.revisions); setCurrent(actual.content); setCurrentRevision(actual.revision); }
   }, [file]);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const abort = new AbortController(); controller.current = abort;
     const timer = setTimeout(() => { void load(abort.signal)
       .catch((e) => { if (!abort.signal.aborted) setError(errorText(e)); })
       .finally(() => { if (!abort.signal.aborted) setBusy(false); }); }, 0);
     return () => { clearTimeout(timer); abort.abort(); };
-  }, [load]);
+  }, [load, attempt]);
 
   const read = async (revision: number) => {
     const signal = controller.current!.signal;
@@ -80,7 +81,9 @@ function FileHistory({ file }: { file: string }) {
   };
   const diff = preview ? configDiff(current, preview.content) : null;
   return <div className="suite-history">
-    {error && <Notice tone="error">{error}</Notice>}{notice && <Notice>{notice} <a href={configFileLink(file)}>返回文件编辑与应用</a></Notice>}
+    {error && <Notice tone="error">{error} <button disabled={busy} onClick={() => {
+      setBusy(true); setError(''); setPreview(null); setConfirm(false); setAttempt(value => value + 1);
+    }}>重新读取</button></Notice>}{notice && <Notice>{notice} <a href={configFileLink(file)}>返回文件编辑与应用</a></Notice>}
     <aside className="history-timeline">
     <label className="suite-field">配置文件<select aria-label="历史配置文件" className="form-select" value={file} onChange={(e) => { location.hash = `#/system?tab=history&file=${encodeURIComponent(e.target.value)}`; }}>{FILES.map((name) => <option key={name}>{name}</option>)}</select></label>
     {revisions.length > 0 && <div className="suite-revision-list">{revisions.map((item) => <button aria-pressed={preview?.revision === item.id} className={preview?.revision === item.id ? 'is-selected' : ''} key={item.id} disabled={busy} onClick={() => void read(item.id)}><span><strong>{when(item.created_at)}</strong><small>{REASONS[item.reason] ?? '历史版本'} · {bytes(item.bytes)}</small></span><code>#{item.id} · {item.sha256.slice(0, 10)}</code></button>)}</div>}</aside>

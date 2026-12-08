@@ -8,7 +8,10 @@ export interface FilterTask {
   id?: string;
   message: string;
 }
+export interface SourceSettingsDraft { enabled: boolean; interval: number; revision: string }
 interface FilterDrafts {
+  sourceDrafts: ReadonlyMap<string, SourceSettingsDraft>;
+  editSource: (id: string, value: SourceSettingsDraft | null) => void;
   draft: FilterDraft | null;
   setDraft: (draft: FilterDraft | null) => void;
   subscriptionDraft: SubscriptionDraft | null;

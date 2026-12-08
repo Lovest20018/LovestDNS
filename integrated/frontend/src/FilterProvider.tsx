@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { filterState, readFilterTask, submitFilter } from './filterApi';
 import type { FilterAction, FilterState } from './filterApi';
 import { FilterContext, FilterDraftContext } from './filterContext';
-import type { FilterDraft, FilterTask, SubscriptionDraft } from './filterContext';
+import type { FilterDraft, FilterTask, SourceSettingsDraft, SubscriptionDraft } from './filterContext';
 import { useUnsavedChanges } from './unsaved';
 import { ApiError, errorText } from './suiteApi';
 import { useSuiteConfig } from './suiteContext';
@@ -17,8 +17,17 @@ export function FilterProvider({ children }: { children: ReactNode }) {
   const [draft, setDraft] = useState<FilterDraft | null>(null);
   const [subscriptionDraft, setSubscriptionDraft] = useState<SubscriptionDraft | null>(null);
   const [task, setTask] = useState<FilterTask | null>(null);
+  const [sourceDrafts, setSourceDrafts] = useState(new Map<string, SourceSettingsDraft>());
+  const editSource = useCallback((id: string, value: SourceSettingsDraft | null) => {
+    setSourceDrafts(previous => {
+      const next = new Map(previous);
+      if (value) next.set(id, value);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
   const taskPhase = task?.phase;
-  useUnsavedChanges(draft !== null || !!(subscriptionDraft?.name || subscriptionDraft?.url));
+  useUnsavedChanges(sourceDrafts.size > 0 || draft !== null || !!(subscriptionDraft?.name || subscriptionDraft?.url));
   const [error, setError] = useState('');
   const request = useRef<AbortController | null>(null);
   const operation = useRef<AbortController | null>(null);
@@ -61,6 +70,7 @@ export function FilterProvider({ children }: { children: ReactNode }) {
       setTask(result.job);
       if (result.job.phase === 'succeeded') {
         if (action.action === 'configure') setDraft(null);
+        if (action.action === 'subscription') editSource(action.id, null);
         if (action.action === 'preview') setSubscriptionDraft(null);
       }
       return result;
@@ -78,7 +88,7 @@ export function FilterProvider({ children }: { children: ReactNode }) {
     } finally {
       if (operation.current === controller) operation.current = null;
     }
-  }, [allowed, available, revision, taskPhase, publish, refresh]);
+  }, [allowed, available, revision, taskPhase, publish, refresh, editSource]);
   useEffect(() => {
     if (!allowed) return;
     const stop = pollWhileVisible(document, () => { if (!request.current) return refresh(); }, () => paused ? null : 30000);
@@ -95,7 +105,7 @@ export function FilterProvider({ children }: { children: ReactNode }) {
   }, [taskPhase, error, hasState, serviceBusy]);
   const value = useMemo(() => ({ state: allowed ? state : null, error, refresh, publish, task, acknowledgeTask, apply }),
     [allowed, state, error, refresh, publish, task, acknowledgeTask, apply]);
-  const drafts = useMemo(() => ({ draft, setDraft, subscriptionDraft, setSubscriptionDraft }), [draft, subscriptionDraft]);
+  const drafts = useMemo(() => ({ sourceDrafts, editSource, draft, setDraft, subscriptionDraft, setSubscriptionDraft }), [draft, subscriptionDraft, sourceDrafts, editSource]);
   return <FilterContext.Provider value={value}>
     <FilterDraftContext.Provider value={drafts}>{children}</FilterDraftContext.Provider>
   </FilterContext.Provider>;

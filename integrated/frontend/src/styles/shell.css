@@ -188,7 +188,7 @@ body { min-width: 0; }
 .suite-instance-refresh .suite-refresh:first-child { border-radius: 9px 0 0 9px; }
 .suite-instance-refresh .suite-refresh-toggle { border-left: 0; border-radius: 0 9px 9px 0; padding-inline: 8px; }
 .suite-mobile-close,.suite-mobile-menu,.suite-sidebar-backdrop { display: none; }
-#component-logs, #config-apply, #config-changes, .suite-settings-group, #host-commands, #gateway-integration { scroll-margin-top: var(--suite-anchor-offset); }
+#maintenance-tasks, #component-logs, #config-apply, #config-changes, .suite-settings-group, #host-commands, #gateway-integration { scroll-margin-top: var(--suite-anchor-offset); }
 
 /* Login */
 .suite-login {

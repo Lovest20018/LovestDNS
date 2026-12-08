@@ -220,7 +220,7 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
       if (position) memory.write({ expanded, snapshot: data?.snapshot, deviceRevision: data?.device_revision },
         { ...position, focus: expanded ? `record:${expanded}` : position.focus });
     }}>
-    {!data?.events.length ? <Empty title={busy ? '正在读取查询记录' : '暂无符合条件的记录'}>{status?.enabled ? '确认客户端请求已到达当前入口，或调整筛选条件。' : '开启记录后，新的入口请求会显示在这里。'}</Empty>
+    {!data ? (!error && <Empty title="正在读取查询记录" />) : !data.events.length ? <Empty title="暂无符合条件的记录">{status?.enabled ? '确认客户端请求已到达当前入口，或调整筛选条件。' : '开启记录后，新的入口请求会显示在这里。'}</Empty>
       : !compact ? <div className="suite-table-scroll query-record-desktop">
         <table className="info-table query-record-table">
           <thead><tr><th>查询域名</th><th>设备来源 / 时间</th><th>响应</th><th>观测耗时</th></tr></thead>

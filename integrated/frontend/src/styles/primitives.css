@@ -194,8 +194,6 @@
 .ui-kv-grid dd { margin-top: 4px; font-weight: 500; overflow-wrap: anywhere; }
 .ui-kv-grid.is-compact dt { font-size: 12px; }
 .ui-kv-grid.is-compact dd { font-size: 13px; }
-.ui-editor-toolbar { position: sticky; top: var(--suite-topbar-height); z-index: 2; display: flex; align-items: center; gap: 6px; padding: 8px; overflow-x: auto; background: var(--ui-surface); box-shadow: var(--ui-shadow-sm); }
-.ui-editor-toolbar > * { flex: none; }
 @media (max-width: 900px), (pointer: coarse) {
   .btn, .tab-item, .ui-segmented > *, .form-select, .form-input { min-height: 44px; min-width: 44px; }
 }

@@ -20,36 +20,35 @@ export default function ConfigState({ compact = false }: { compact?: boolean }) 
   const [value, setValue] = useState<State | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const inFlight = useRef(false);
-  const refreshQueued = useRef<(() => void) | null>(null);
-  const read = useCallback(async (signal?: AbortSignal) => {
-    if (inFlight.current) return;
-    inFlight.current = true; setBusy(true);
+  const inFlight = useRef<AbortController | null>(null);
+  const read = useCallback(async () => {
+    inFlight.current?.abort();
+    const request = new AbortController();
+    inFlight.current = request;
+    setBusy(true);
     try {
-      const data = await suiteFetch<State>('/api/v1/config/state', { signal });
-      if (!signal?.aborted) { setValue(data); setError(''); }
-    } catch (e) { if (!signal?.aborted) { setValue(null); setError(errorText(e)); } }
-    finally {
-      inFlight.current = false;
-      if (!signal?.aborted) {
-        setBusy(false);
-        const next = refreshQueued.current;
-        refreshQueued.current = null;
-        next?.();
-      }
+      const data = await suiteFetch<State>('/api/v1/config/state', { signal: request.signal });
+      if (!request.signal.aborted) { setValue(data); setError(''); }
+    } catch (e) {
+      if (!request.signal.aborted) { setValue(null); setError(errorText(e)); }
+    } finally {
+      if (inFlight.current === request) { inFlight.current = null; setBusy(false); }
     }
   }, []);
   useEffect(() => {
-    const abort = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => { if (!document.hidden) await read(abort.signal); if (!abort.signal.aborted) timer = setTimeout(poll, 30000); };
-    const invalidate = () => {
-      if (inFlight.current) refreshQueued.current = () => void read(abort.signal);
-      else void read(abort.signal);
+    const timer = window.setTimeout(() => void read(), 0);
+    window.addEventListener('lovestdns-config-changed', read);
+    return () => {
+      window.clearTimeout(timer);
+      inFlight.current?.abort();
+      inFlight.current = null;
+      window.removeEventListener('lovestdns-config-changed', read);
     };
-    window.addEventListener('lovestdns-config-changed', invalidate);
-    if (!paused) void poll();
-    return () => { abort.abort(); refreshQueued.current = null; clearTimeout(timer); window.removeEventListener('lovestdns-config-changed', invalidate); };
+  }, [read]);
+  useEffect(() => {
+    if (paused) return;
+    const timer = window.setInterval(() => { if (!document.hidden && !inFlight.current) void read(); }, 30000);
+    return () => window.clearInterval(timer);
   }, [paused, read]);
   const draftNames = drafts.split(',');
   const rows = (items: Row[]) => items.map((row) => <div className="suite-config-version" key={row.filename}>

@@ -268,6 +268,11 @@ try {
   await go('#/env', '运行参数');
   await go('#/ttl', 'TTL 规则');
   await wait("document.querySelector('textarea')?.value.includes('example.com@@')");
+  await click('可视化编辑');
+  await change('[aria-label="规则 1 记录值"]', '');
+  await click('保存配置');
+  await wait("document.body.textContent.includes('需要有效的 IP 地址或 CNAME')");
+  await change('[aria-label="规则 1 记录值"]', 'alias.example');
   await nav('查看此文件历史', '.suite-file-toolbar');
   await selected('[aria-label="维护分区"]', '配置历史');
   await wait("document.querySelector('[aria-label=历史配置文件]')?.value==='force_ttl_rules.txt'");
@@ -290,6 +295,7 @@ try {
   await selected('[aria-label="维护分区"]', '缓存与快照');
   await go('#/system?tab=tasks', '运行状态');
   await wait("document.activeElement.id==='maintenance-tasks'");
+  assert(await evaluate("parseFloat(getComputedStyle(document.activeElement).scrollMarginTop) >= document.querySelector('.suite-topbar').getBoundingClientRect().height"));
   await go('#/', '概览');
   await nav('updater', '.suite-notice');
   await selected('[aria-label="维护分区"]', '组件日志');
@@ -317,6 +323,21 @@ try {
   await selected('[aria-label="查询与诊断分区"]', '网关观测');
   await back(submittedQuery);
   await wait(`document.querySelector('.suite-report-heading') && document.querySelector('[aria-label="DNS 端口"]').value==='5300' && document.querySelector('[aria-label="DNS 传输"]').value==='tcp'`);
+  await evaluate(`window.__dnsFetch = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await window.__dnsFetch(...args);
+      if (args[0] === '/api/v1/dns-test') {
+        window.__dnsSignal = args[1].signal;
+        await new Promise(resolve => { window.__releaseDns = resolve; });
+      }
+      return response;
+    }`);
+  await click('开始查询');
+  await wait('!!window.__releaseDns');
+  await nav('链路对照', '[aria-label="查询与诊断分区"]');
+  await wait('window.__dnsSignal.aborted');
+  await evaluate("window.fetch = window.__dnsFetch; window.__releaseDns()");
+  assert.equal(await evaluate("document.querySelector('.suite-report-heading')"), null);
   await go('#/settings?tab=external', '外部接入');
   await wait(`document.querySelector('${gatewayToggle}')?.checked`);
   assert(!await evaluate("document.querySelector('#gateway-integration')"));
@@ -335,11 +356,29 @@ try {
   try {
     await nav('外部接入', settingsNav);
     await wait('!!window.__releaseApi');
-    await evaluate(`document.querySelector('${apiButton}').click()`);
-    await wait(`document.querySelector('${apiButton}').getAttribute('aria-pressed') !== '${oldApi}'`);
-    await evaluate('window.__releaseApi()');
-    await sleep(150);
-    assert.notEqual(await evaluate(`document.querySelector('${apiButton}').getAttribute('aria-pressed')`), oldApi);
+    assert(await evaluate("document.querySelector('.suite-api-setting button').disabled"));
+    await evaluate("window.fetch = window.__apiFetch; window.__releaseApi()");
+    await wait("document.querySelector('.suite-api-setting button:enabled')");
+    await nav('服务信息', settingsNav);
+    await evaluate("window.fetch = (...args) => args[0] === '/auth/external-api' ? Promise.reject(Error('合成读取失败')) : window.__apiFetch(...args)");
+    await nav('外部接入', settingsNav);
+    await wait("document.querySelector('.suite-api-setting button')?.textContent === '重新读取' && document.body.textContent.includes('合成读取失败')");
+    await evaluate("window.fetch = window.__apiFetch");
+    await click('重新读取', '.suite-api-setting');
+    await wait("document.querySelector('.suite-api-setting button:enabled') && !document.body.textContent.includes('合成读取失败')");
+    await evaluate("document.querySelector('.suite-api-setting button').click()");
+    await wait(`document.querySelector('${apiButton}:enabled')?.getAttribute('aria-pressed') === '${oldApi === 'true' ? 'false' : 'true'}'`);
+    await evaluate(`window.__verificationReads = 0;
+      window.fetch = (...args) => {
+        if (args[0] === '/auth/external-api') {
+          if (args[1]?.method === 'PUT') return Promise.reject(Error('合成写入失败'));
+          window.__verificationReads++;
+        }
+        return window.__apiFetch(...args);
+      }`);
+    await evaluate("document.querySelector('.suite-api-setting button').click()");
+    await wait("window.__verificationReads > 0 && document.querySelector('.suite-api-setting button:enabled') && document.body.textContent.includes('合成写入失败')");
+    assert.notEqual(await evaluate("document.querySelector('.suite-api-setting button').getAttribute('aria-pressed')"), oldApi);
   } finally {
     await evaluate('window.fetch = window.__apiFetch; window.__releaseApi?.()');
   }
@@ -452,11 +491,20 @@ try {
   await wait(`document.querySelector('${gatewayToken}')?.value === 'synthetic-gateway-observer-token-only'`);
   assert.equal(await evaluate(`document.querySelector('${gatewayUrl}').value`), 'https://192.0.2.100:18788/api/v1');
   assert(!await evaluate("JSON.stringify([localStorage,sessionStorage,location.href]).includes('synthetic-gateway-observer-token-only')"));
+  await evaluate('window.confirm = () => false');
+  await nav('外部接入', settingsNav);
+  await nav('网关联动', settingsNav);
+  await wait(`document.querySelector('${gatewayToken}')?.value === 'synthetic-gateway-observer-token-only'`);
   await click('保存并启用');
   await wait("document.body?.textContent.includes('联动已启用')");
   assert.equal((await gatewayConfig()).enabled, true);
   assert(await evaluate("[...document.querySelectorAll('button.btn-danger')].some(b=>b.textContent.trim()==='断开并清除凭据')"));
   await change(gatewayToken, 'discard-on-disconnect');
+  await evaluate("window.confirm = text => { window.__disconnectPrompt = text; return false; }");
+  await click('断开并清除凭据');
+  assert.match(await evaluate('window.__disconnectPrompt'), /断开连接并清除已保存的只读 Token/);
+  assert.equal((await gatewayConfig()).enabled, true);
+  await evaluate('window.confirm = () => true');
   await click('断开并清除凭据');
   await wait(`location.hash === '#/settings?tab=external' && !document.querySelector('${gatewayTab}')`);
   assert.equal((await gatewayConfig()).has_token, false);

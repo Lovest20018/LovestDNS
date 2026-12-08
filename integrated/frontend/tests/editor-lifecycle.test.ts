@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseListContent, serializeListContent } from '../src/domainEditor.ts';
-import { parseTtlRules, serializeTtlRules } from '../src/ttlEditor.ts';
+import { parseTtlRules, serializeTtlRules, ttlValidationError } from '../src/ttlEditor.ts';
 import { applyFileSave, clearFileDrafts, draftEpoch, dirtyFileDrafts, fileBaselineVersion, fileDraft, invalidateCleanDraft, reconcileFileDraft, rememberFileDraft, setDraftInstance, subscribeFileDraft } from '../src/fileDrafts.ts';
 import { parseCustomEnvDocument, serializeCustomEnvDocument, validateCustomEnvRows } from '../src/customEnvEditor.ts';
 
@@ -132,4 +132,17 @@ test('global draft subscriber tracks edits across files and logout for maintenan
   rememberFileDraft('first', { content: '', baseline: '', revision: 'a', loaded: true });
   clearFileDrafts(); stop();
   assert.deepEqual(observed, [true, true, false, false]);
+});
+
+test('visual TTL validation accepts finished IP, CNAME and DNS endpoints', () => {
+  const row = parseTtlRules('host.test@@192.0.2.1').entries[0];
+  for (const record of ['', '999.2.3.4', 'a..test', '1234:::']) assert.match(ttlValidationError([{ ...row, record }]), /规则 1/);
+  for (const record of ['2001:db8::1', 'alias.test']) assert.equal(ttlValidationError([{ ...row, record }]), '');
+  for (const server of ['', '192.0.2.1:0', 'bad']) assert.ok(ttlValidationError([{ ...row, type: 'forward', server }]));
+  assert.equal(ttlValidationError([{ ...row, type: 'forward', server: '[::1]:53,192.0.2.1' }]), '');
+});
+
+test('comments, keywords and regular expressions retain editable trailing spaces', () => {
+  const rows = parseListContent('# note  \nregexp:end  \n# keyword:some  ');
+  assert.deepEqual(rows.map(row => row.value), ['# note  ', 'end  ', 'some  ']);
 });

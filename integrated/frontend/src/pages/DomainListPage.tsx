@@ -1,12 +1,12 @@
 import PageTabs from '../components/PageTabs';
-import { parseListContent, serializeListContent } from '../domainEditor';
+import { newDomainRowId, parseListContent, serializeListContent } from '../domainEditor';
 import type { DomainEntry } from '../domainEditor';
 import EditorToolbar from '../components/EditorToolbar';
 import { useSuiteConfig } from '../suiteContext';
 import { useUnsavedChanges } from '../unsaved';
 import { dirtyFileNames, draftEpoch, subscribeFileDraft } from '../fileDrafts';
 import { useFileEditor } from '../useFileEditor';
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { DOMAIN_LISTS, domainListForFile, domainListLabel } from '../domainLists';
 import type { DomainList } from '../domainLists';
 import { ArrowUpRight, ListPlus, MessageSquarePlus, Search, Plus, X, FileText, ArrowUp, ArrowDown } from 'lucide-react';
@@ -15,17 +15,18 @@ import ListPagination from '../components/ListPagination';
 import { EditorFrame } from '../components/ui/EditorFrame';
 import { Notice } from '../components/SuiteUI';
 
+const entryMoveId = (id: number, direction: number) => id + ':' + direction;
 const PREFIXES = ['domain', 'full', 'regexp', 'keyword'];
 
 const createDomainEntry = (): DomainEntry => ({
-  id: -1,
+  id: newDomainRowId(),
   prefix: 'domain',
   value: '',
   comment: false,
 });
 
 const createCommentEntry = (): DomainEntry => ({
-  id: -1,
+  id: newDomainRowId(),
   prefix: '__comment__',
   value: '# ',
   comment: true,
@@ -78,8 +79,15 @@ function DomainFileEditor({ activeList, scope }: { activeList: DomainList; scope
   const loadFailed = !editor.loaded || !!editor.error;
   const loadFile = () => editor.load(true);
   const isTrackerList = activeTab === 'trackerslist';
+  const [visual, setVisual] = useState<{ content: string; entries: DomainEntry[] } | null>(null);
+  const moveFocus = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!moveFocus.current) return;
+    document.querySelector<HTMLButtonElement>(moveFocus.current)?.focus();
+    moveFocus.current = null;
+  }, [visual]);
   const { entries, ruleCount, commentCount, disabledRuleCount } = useMemo(() => {
-    const entries = editMode === 'visual' && !isTrackerList ? parseListContent(rawContent) : [];
+    const entries = editMode === 'visual' && !isTrackerList ? (visual?.content === rawContent ? visual.entries : parseListContent(rawContent)) : [];
     let ruleCount = 0, disabledRuleCount = 0;
     for (const entry of entries) {
       if (entry.prefix === '__comment__') continue;
@@ -87,11 +95,16 @@ function DomainFileEditor({ activeList, scope }: { activeList: DomainList; scope
       if (entry.comment) disabledRuleCount++;
     }
     return { entries, ruleCount, commentCount: entries.length - ruleCount, disabledRuleCount };
-  }, [editMode, isTrackerList, rawContent]);
+  }, [editMode, isTrackerList, rawContent, visual]);
   const pagination = pageWindow(entries.length, page);
   if (page !== pagination.page) setPage(pagination.page);
   const showEntry = (index: number) => setPage(Math.floor(index / LIST_PAGE_SIZE) + 1);
-  const setEntries = (update: DomainEntry[] | ((old: DomainEntry[]) => DomainEntry[])) => setRawContent(serializeListContent(typeof update === 'function' ? update(entries) : update));
+  const setEntries = (update: DomainEntry[] | ((old: DomainEntry[]) => DomainEntry[])) => {
+    const next = typeof update === 'function' ? update(entries) : update;
+    const content = serializeListContent(next);
+    setVisual({ content, entries: next });
+    setRawContent(content);
+  };
   const hasUnsavedChanges = editor.dirty;
   useUnsavedChanges(hasUnsavedChanges);
   const switchEditMode = (mode: 'visual' | 'text') => { if (!isTrackerList || mode === 'text') { listPreferences.set(activeTab, mode); setEditMode(mode); } };
@@ -144,6 +157,7 @@ function DomainFileEditor({ activeList, scope }: { activeList: DomainList; scope
     const next = [...entries];
     [next[index], next[nextIndex]] = [next[nextIndex], next[index]];
     setEntries(next);
+    moveFocus.current = '[data-move="' + entryMoveId(id, direction) + '"]';
     showEntry(nextIndex);
   };
 
@@ -236,8 +250,8 @@ function DomainFileEditor({ activeList, scope }: { activeList: DomainList; scope
                   )}
                   <div className="domain-row-actions">
                     {!entry.comment && ['domain', 'full'].includes(entry.prefix) && /^[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(entry.value.trim()) && <a className="btn btn-secondary btn-sm" href={`#/diagnostics?domain=${encodeURIComponent(entry.value.trim())}`} title="查询当前实例；未保存规则需先保存并按提示应用" aria-label={`查询 ${entry.value}`}><Search size={14} /></a>}
-                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => moveEntry(entry.id, -1)} disabled={index === 0} title="上移此行" aria-label={`上移第 ${index + 1} 行`}><ArrowUp size={14} /></button>
-                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => moveEntry(entry.id, 1)} disabled={index === entries.length - 1} title="下移此行" aria-label={`下移第 ${index + 1} 行`}><ArrowDown size={14} /></button>
+                    <button type="button" className="btn btn-secondary btn-sm" data-move={entryMoveId(entry.id, -1)} onClick={() => moveEntry(entry.id, -1)} aria-disabled={index === 0} title="上移此行" aria-label={`上移第 ${index + 1} 行`}><ArrowUp size={14} /></button>
+                    <button type="button" className="btn btn-secondary btn-sm" data-move={entryMoveId(entry.id, 1)} onClick={() => moveEntry(entry.id, 1)} aria-disabled={index === entries.length - 1} title="下移此行" aria-label={`下移第 ${index + 1} 行`}><ArrowDown size={14} /></button>
                     <button type="button" className="btn btn-secondary btn-sm" onClick={() => insertDomainAfter(entry.id)} title="在此行后插入域名"><ListPlus size={14} /></button>
                     <button type="button" className="btn btn-secondary btn-sm" onClick={() => insertCommentAfter(entry.id)} title="在此行后插入注释"><MessageSquarePlus size={14} /></button>
                     <button type="button" className="domain-remove-btn" onClick={() => removeEntry(entry.id)} title="删除此行" aria-label={`删除第 ${index + 1} 行`}><X size={16} /></button>

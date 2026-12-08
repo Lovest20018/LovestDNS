@@ -35,25 +35,31 @@ export default function SuiteDeploy() {
     return () => cancelAnimationFrame(frame);
   }, [route]);
   const [apiEnabled, setApiEnabled] = useState<boolean | null>(null);
-  const apiGeneration = useRef(0);
+  const [attempt, setAttempt] = useState(0);
+  const [readResult, setReadResult] = useState<{ route: URLSearchParams; attempt: number; ok: boolean } | null>(null);
   const writePending = useRef(false);
   const [savingApi, setSavingApi] = useState(false);
   const [apiError, setApiError] = useState('');
+  const currentRead = readResult?.route === route && readResult.attempt === attempt ? readResult : null;
   useEffect(() => {
-    if (tab !== 'external' || !canConfigure || writePending.current) return;
-    const generation = ++apiGeneration.current;
+    if (tab !== 'external' || !canConfigure || savingApi) return;
     let active = true;
-    externalApiSetting().then((value) => { if (active && generation === apiGeneration.current) setApiEnabled(value); })
-      .catch((error) => { if (active && generation === apiGeneration.current) setApiError(errorText(error)); });
+    externalApiSetting().then(value => {
+      if (!active) return;
+      setApiEnabled(value); setApiError(''); setReadResult({ route, attempt, ok: true });
+    }).catch(error => {
+      if (!active) return;
+      setApiError(errorText(error)); setReadResult({ route, attempt, ok: false });
+    });
     return () => { active = false; };
-  }, [canConfigure, tab]);
+  }, [attempt, canConfigure, route, savingApi, tab]);
+  const [writeError, setWriteError] = useState<{ route: URLSearchParams; message: string } | null>(null);
   const changeApi = async () => {
-    if (writePending.current) return;
+    if (writePending.current || !currentRead?.ok || apiEnabled === null) return;
     writePending.current = true;
-    ++apiGeneration.current;
-    setSavingApi(true); setApiError('');
-    try { setApiEnabled(await externalApiSetting(apiEnabled === null ? undefined : !apiEnabled)); }
-    catch (error) { setApiError(errorText(error)); }
+    setSavingApi(true); setWriteError(null); setReadResult(null);
+    try { await externalApiSetting(!apiEnabled); }
+    catch (error) { setWriteError({ route, message: errorText(error) }); }
     finally { writePending.current = false; setSavingApi(false); }
   };
   if (!caps) return <Empty title="等待 DNS 服务响应">连接后可查看服务版本和主机维护信息。</Empty>;
@@ -68,9 +74,10 @@ export default function SuiteDeploy() {
   return <div className="suite-page">
     {tab === 'external' ? <Permission allowed={!!canConfigure}>
     <Section title="开放本机 API" subtitle="供外部程序接入；网页登录使用独立的管理员密码" icon={KeyRound}>
-      <div className="suite-api-setting"><strong>外部 API：{apiEnabled === null ? apiError ? '读取失败' : '正在读取' : apiEnabled ? '已开启' : '已关闭'}</strong>
-        <button className="btn btn-secondary" aria-pressed={apiEnabled ?? false} disabled={(apiEnabled === null && !apiError) || savingApi} onClick={() => void changeApi()}>{savingApi ? '正在保存…' : apiEnabled === null ? '重新读取' : apiEnabled ? '关闭外部 API' : '开启外部 API'}</button></div>
-      {apiError && <Notice tone="error">{apiError}</Notice>}
+      <div className="suite-api-setting"><strong>外部 API：{!currentRead?.ok ? currentRead ? '读取失败' : '正在读取' : apiEnabled ? '已开启' : '已关闭'}</strong>
+        <button className="btn btn-secondary" aria-pressed={apiEnabled ?? false} disabled={!currentRead || savingApi} onClick={() => currentRead?.ok ? void changeApi() : setAttempt(n => n + 1)}>{savingApi ? '正在保存…' : !currentRead?.ok ? '重新读取' : apiEnabled ? '关闭外部 API' : '开启外部 API'}</button></div>
+      {currentRead && !currentRead.ok && <Notice tone="error">{apiError}</Notice>}
+      {writeError?.route === route && <Notice tone="error">{writeError.message}</Notice>}
       <p className="suite-note">默认关闭。关闭后拒绝外部 Token 调用，网页管理和 DNS 解析照常使用。设置立即生效并保留，服务重启后无需重新设置。</p>
       <dl className="suite-kpi-list suite-detail-list">
         <div><dt>API 地址</dt><dd><code>{apiBase}</code></dd></div>

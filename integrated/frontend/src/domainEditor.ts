@@ -7,27 +7,30 @@ export interface DomainEntry {
   signature?: string;
 }
 
+let nextId = 0;
+export const newDomainRowId = () => ++nextId;
+
 export function parseListContent(content: string): DomainEntry[] {
   const entries: DomainEntry[] = [];
-  let id = 0;
   for (const line of content.split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed) { entries.push({ id: id++, prefix: '__comment__', value: line, comment: true, source: line, signature: JSON.stringify(['__comment__', line, true]) }); continue; }
+    const raw = line.replace(/\r$/, '');
+    const trimmed = raw.trimStart();
+    if (!trimmed) { entries.push({ id: newDomainRowId(), prefix: '__comment__', value: line, comment: true, source: line, signature: JSON.stringify(['__comment__', line, true]) }); continue; }
     if (trimmed.startsWith('#')) {
       const uncommented = trimmed.replace(/^#+\s*/, '');
       const match = uncommented.match(/^(domain|full|regexp|keyword):(.*)$/);
       if (match) {
-        entries.push({ id: id++, prefix: match[1], value: match[2], comment: true });
+        entries.push({ id: newDomainRowId(), prefix: match[1], value: match[2], comment: true });
       } else {
-        entries.push({ id: id++, prefix: '__comment__', value: trimmed, comment: true });
+        entries.push({ id: newDomainRowId(), prefix: '__comment__', value: raw, comment: true });
       }
       continue;
     }
     const match = trimmed.match(/^(domain|full|regexp|keyword):(.*)$/);
     if (match) {
-      entries.push({ id: id++, prefix: match[1], value: match[2], comment: false });
+      entries.push({ id: newDomainRowId(), prefix: match[1], value: match[2], comment: false });
     } else {
-      entries.push({ id: id++, prefix: 'domain', value: trimmed, comment: false });
+      entries.push({ id: newDomainRowId(), prefix: 'domain', value: trimmed, comment: false });
     }
   }
   const lines = content.split('\n');

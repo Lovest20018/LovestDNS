@@ -362,16 +362,16 @@ function Preview({ draft, focus, disabledBy, apply }: {
 function Subscription({ source, live, disabledBy, apply }: {
   source: FilterSource; live: boolean; disabledBy?: string; apply: Apply;
 }) {
-  const [interval, setInterval] = useState(source.interval);
-  const [enabled, setEnabled] = useState(source.enabled);
+  const { state } = useFilterView();
+  const { sourceDrafts, editSource } = useFilterDrafts();
+  const draft = sourceDrafts.get(source.id);
+  const { enabled, interval } = draft ?? source;
+  const conflict = !!draft && draft.revision !== state?.revision;
+  const edit = (enabled: boolean, interval: number) => {
+    if (state) editSource(source.id, !conflict && enabled === source.enabled && interval === source.interval ? null
+      : { enabled, interval, revision: draft?.revision ?? state.revision });
+  };
   const [confirm, setConfirm] = useState(false);
-  const [savedSettings, setSavedSettings] = useState({ enabled: source.enabled, interval: source.interval });
-  if (source.interval !== savedSettings.interval || source.enabled !== savedSettings.enabled) {
-    setSavedSettings({ enabled: source.enabled, interval: source.interval });
-    setInterval(source.interval);
-    setEnabled(source.enabled);
-    setConfirm(false);
-  }
   const status = useId();
   const disabled = !!disabledBy;
   const unchanged = enabled === source.enabled && interval === source.interval;
@@ -386,12 +386,15 @@ function Subscription({ source, live, disabledBy, apply }: {
     <div className="dns-source-tools"><details><summary>订阅详情与设置</summary>
     <p className="suite-note">更新于 {when(source.updated)} · 无效 {source.parse.invalid} · 不支持 {source.parse.unsupported} · 重复 {source.parse.duplicates}</p>
     <div className="dns-filter-inline dns-source-settings">
-      <label><input type="checkbox" checked={enabled} disabled={disabled} onChange={e => setEnabled(e.target.checked)} /> 已启用</label>
-      <Interval value={interval} disabled={disabled} onChange={setInterval} />
-      <button type="button" className="btn btn-secondary btn-sm" disabled={disabled || unchanged} aria-describedby={disabledBy ?? (unchanged ? status : undefined)}
+      <label><input type="checkbox" checked={enabled} disabled={disabled} onChange={e => edit(e.target.checked, interval)} /> 已启用</label>
+      <Interval value={interval} disabled={disabled} onChange={value => edit(enabled, value)} />
+      <button type="button" className="btn btn-secondary btn-sm" disabled={disabled || unchanged || conflict} aria-describedby={disabledBy ?? (unchanged ? status : undefined)}
         onClick={() => save(false)}>保存订阅设置</button>
       <button type="button" className="btn btn-danger btn-sm" disabled={disabled} aria-describedby={disabledBy} onClick={() => setConfirm(!confirm)}>移除</button>
     </div>
+    {draft && <button type="button" disabled={disabled} onClick={() => editSource(source.id, null)}>还原订阅设置</button>}
+    {conflict && <Notice tone="warning">编辑期间服务端版本已变化，草稿已保留。当前设置为{source.enabled ? '启用' : '停用'}，刷新周期 {source.interval} 秒。
+      <button type="button" disabled={disabled} onClick={() => state && editSource(source.id, { ...draft, revision: state.revision })}>已核对，保留草稿</button></Notice>}
     {unchanged && !disabled && <p className="suite-note" id={status}>订阅设置暂无修改。</p>}
     {confirm && <Notice tone="warning">移除此订阅会重新计算域名规则。
       <button type="button" className="btn btn-danger btn-sm" disabled={disabled} aria-describedby={disabledBy} onClick={() => save(true)}>确认移除</button>

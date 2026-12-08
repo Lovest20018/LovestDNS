@@ -18,9 +18,14 @@ export default function BlockedQueries({ windowData }: { windowData?: Pick<Query
   const { caps, paused } = useSuiteConfig();
   const { owners } = useSourceDevices();
   const memory = useQueryHistory<{ pages: Pages | null; open: string; snapshot?: number; live?: boolean }>(
-    windowData ? 'homeBlocks' : 'filterBlocks', { pages: null, open: '' });
-  const { pages, open } = memory.value;
-  const range = memory.value.live ? undefined : pages?.window ?? windowData;
+    windowData ? 'homeBlocks-' + (windowData.end - windowData.start) : 'filterBlocks', { pages: null, open: '' });
+  const saved = memory.value;
+  const stale = windowData && saved.pages?.window && (saved.pages.window.start !== windowData.start
+    || saved.pages.window.end !== windowData.end || saved.pages.window.snapshot !== windowData.snapshot);
+  const pages = stale ? null : saved.pages;
+  const open = stale ? '' : saved.open;
+  const current = stale ? { pages: null, open: '' } : saved;
+  const range = windowData ?? (memory.value.live ? undefined : pages?.window);
   const route = { ...parseDiagnosticRoute('#/diagnostics?tab=records&decision=block'),
     start: range?.start ?? null, end: range?.end ?? null, snapshot: range?.snapshot ?? pages?.snapshot ?? memory.value.snapshot ?? null };
   const params = queryRecordParams(route);
@@ -74,13 +79,13 @@ export default function BlockedQueries({ windowData }: { windowData?: Pick<Query
   if (!allowed) return null;
   return <section className="card blocked-queries" aria-label="最近拦截" onClickCapture={event => {
     const position = navigationPosition(event);
-    if (position) memory.write({ ...memory.value, snapshot: data?.snapshot }, { ...position, focus: open ? `block:${open}` : position.focus });
+    if (position) memory.write({ ...current, snapshot: data?.snapshot }, { ...position, focus: open ? `block:${open}` : position.focus });
   }}>
     <header><h3>{pages ? '拦截记录' : '最近拦截'}</h3><div className="suite-button-row">
       <a className="btn btn-secondary btn-sm" href={diagnosticHash(route)}>筛选拦截记录</a>
       <button type="button" ref={expandButton} className="btn btn-secondary btn-sm" aria-expanded={!!pages} onClick={() => {
         if (pages) recent();
-        else memory.write({ ...memory.value, pages: { window: range, snapshot: data?.snapshot, cursors: [] }, open: '' });
+        else memory.write({ ...current, pages: { window: range, snapshot: data?.snapshot, cursors: [] }, open: '' });
       }}>{pages ? '收起记录' : '全部拦截记录'}</button></div></header>
     {error && <Notice tone="error">{error} <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRefresh(n => n + 1)}>重试</button></Notice>}
     {missing && <Notice tone="warning">原拦截记录可能已按保留规则清理。 <button type="button" className="btn btn-secondary btn-sm"
@@ -93,7 +98,7 @@ export default function BlockedQueries({ windowData }: { windowData?: Pick<Query
     <ul>{data?.events.map(event => <li key={event.id}>
       <div className="blocked-query-summary">
         <button type="button" className="query-record-expand" aria-expanded={open === event.id} data-query-focus={`block:${event.id}`}
-          onClick={() => memory.write({ ...memory.value, open: open === event.id ? '' : event.id })}>{event.domain}</button>
+          onClick={() => memory.write({ ...current, open: open === event.id ? '' : event.id })}>{event.domain}</button>
         <a href={diagnosticHash({ ...route, source: event.source_ip, decision: '' })} data-query-focus={`block-source:${event.id}`}>
           <SourceAddress ip={event.source_ip} name={owners[sourceAddressKey(event.source_ip)]?.name} /></a>
         <span className="blocked-source-tag">{event.filter?.source || '—'}</span><time>{when(event.observed_at)}</time></div>
@@ -102,10 +107,10 @@ export default function BlockedQueries({ windowData }: { windowData?: Pick<Query
     {pages && <footer className="blocked-query-pages">
       <span>第 {pages.cursors.length + 1} 页</span>
       <button type="button" className="btn btn-secondary btn-sm" disabled={!pages.cursors.length} onClick={() => {
-        memory.write({ ...memory.value, pages: { ...pages, cursors: pages.cursors.slice(0, -1) }, open: '' });
+        memory.write({ ...current, pages: { ...pages, cursors: pages.cursors.slice(0, -1) }, open: '' });
       }}>上一页</button>
       <button type="button" className="btn btn-secondary btn-sm" disabled={!data?.next_before} onClick={() => {
-        if (data?.next_before) memory.write({ ...memory.value, pages: { ...pages, cursors: [...pages.cursors, data.next_before] }, open: '' });
+        if (data?.next_before) memory.write({ ...current, pages: { ...pages, cursors: [...pages.cursors, data.next_before] }, open: '' });
       }}>下一页</button>
     </footer>}
   </section>;
