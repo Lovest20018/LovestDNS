@@ -18,7 +18,9 @@ state = {'gateway': True, 'gateway_revision': 1, 'role': 'admin', 'deployment': 
 @server.app.post('/fixture/navigation')
 def navigation_control():
     values = request.get_json()
-    for key in ('gateway', 'role', 'deployment'):
+    if values.get('advance_gateway'):
+        state['gateway_revision'] += 1
+    for key in ('gateway', 'role', 'deployment', 'gateway_conflict'):
         if key in values:
             state[key] = values[key]
     return jsonify({'ok': True})
@@ -38,6 +40,8 @@ def synthetic_gateway():
     now = time.time()
     summary = {'instance': {'id': 'gateway-synthetic', 'name': 'Synthetic Gateway'}, 'features': {'connection_history': True, 'fakeip_lookup': True},
                'mode': 'direct', 'runtime': {'status': 'ready'}, 'sampled_at': now, 'fetched_at': now, 'freshness': {'stale': False}}
+    if path == '/api/v1/gateway/test' and state.pop('gateway_conflict', False):
+        return jsonify({'error': {'code': 'CONFLICT', 'message': '网关观测状态已改变'}}), 409
     if path == '/api/v1/gateway/config':
         revision = f"synthetic-{state['gateway_revision']}"
         if request.method in ('PUT', 'DELETE'):

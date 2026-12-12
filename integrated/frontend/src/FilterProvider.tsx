@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { filterState, readFilterTask, submitFilter } from './filterApi';
+import { filterState, readFilterTask, retainSourceDrafts, submitFilter } from './filterApi';
 import type { FilterAction, FilterState } from './filterApi';
 import { FilterContext, FilterDraftContext } from './filterContext';
 import type { FilterDraft, FilterTask, SourceSettingsDraft, SubscriptionDraft } from './filterContext';
@@ -35,6 +35,7 @@ export function FilterProvider({ children }: { children: ReactNode }) {
   const publish = useCallback((value: FilterState) => {
     request.current?.abort();
     setState(current => reuseIfEqual(current, value));
+    setSourceDrafts(previous => retainSourceDrafts(previous, value));
     setError('');
   }, []);
   const refresh = useCallback(async () => {
@@ -44,13 +45,13 @@ export function FilterProvider({ children }: { children: ReactNode }) {
     request.current = controller;
     try {
       const value = await filterState(controller.signal);
-      if (!controller.signal.aborted) { setState(current => reuseIfEqual(current, value)); setError(''); }
+      if (!controller.signal.aborted) publish(value);
     } catch (e) {
       if (!controller.signal.aborted) setError(errorText(e));
     } finally {
       if (request.current === controller) request.current = null;
     }
-  }, [allowed]);
+  }, [allowed, publish]);
   const available = state?.available;
   const revision = state?.revision;
   const apply = useCallback(async (action: FilterAction, callerSignal?: AbortSignal) => {

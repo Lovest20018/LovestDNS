@@ -15,7 +15,8 @@ import urllib.request
 
 from runtime.locking import CONFIG_FILES, CORE_RELOAD, maintenance_locks
 from runtime.maintenance import CoreActions
-from runtime.atomic_io import atomic_file
+from runtime.atomic_io import atomic_file, fsync_dir
+from native import rule_journal
 from runtime.update_network import TunnelHandler
 from native.backup import create as runtime_backup
 
@@ -251,6 +252,40 @@ def reload_environment(core, env):
     return result
 
 
+def restart_previous(core, env):
+    from native.restart import control
+    for name in ("mosdns", "unbound-raw"):
+        if name == "mosdns" and env.get("CNAUTO") == "no":
+            continue
+        if core.states().get(name, {}).get("statename") in {"RUNNING", "STARTING", "BACKOFF"}:
+            control("stop", name)
+        control("start", name)
+        core.wait_running(name)
+    core.probe()
+
+
+def recover_pending(core):
+    if not rule_journal.pending(core):
+        return False
+    with maintenance_locks(core.state, CORE_RELOAD, CONFIG_FILES, timeout=90):
+        if not rule_journal.pending(core):
+            return False
+        env = core.environment()
+        files, backup = rule_journal.load(core)
+        if core.states().get("watcher", {}).get("statename") == "RUNNING":
+            core.control("stop", "watcher")
+        try:
+            rule_journal.restore_files(files)
+            if backup is not None:
+                backup.restore()
+            restart_previous(core, env)
+        finally:
+            core.control("start", "watcher")
+            core.wait_running("watcher")
+        rule_journal.finish(core)
+        return True
+
+
 def apply(core, home, env, values):
     """Publish under the normal maintenance guard, then rearm inode watches."""
     with maintenance_locks(core.state, CORE_RELOAD, CONFIG_FILES, timeout=90):
@@ -270,18 +305,23 @@ def apply(core, home, env, values):
             return [str(p) for p in changed]
         old_env = reload_environment(core, env)
         flag = core.temporary / "global_mark.flag"
-        previous_flag = read(flag, 64) if flag.is_file() else None
+        if core.data / "global_mark.dat" in active:
+            previous[flag] = read(flag, 64) if flag.is_file() else None
+            changed[flag] = b"ok\n"
         backup = runtime_backup(core)
         watcher_stopped = False
         published = False
+        recovery = None
         try:
+            rule_journal.begin(core, previous, changed, backup)
             core.control("stop", "watcher")
             watcher_stopped = True
+            # atomic_file can fail on directory fsync *after* the rename.
+            published = True
             for path, value in changed.items():
                 write(path, value)
-                published = True
-            if core.data / "global_mark.dat" in active:
-                write(flag, b"ok\n")
+                if path.parent == core.data / "rule-assets":
+                    fsync_dir(core.data)
             # The upstream raw reload ends with a BusyBox-style ps probe
             # which returns false on Debian despite a successful restart.
             # Reuse its rule generation only for MosDNS and control Unbound
@@ -302,33 +342,21 @@ def apply(core, home, env, values):
             core.control("start", "watcher")
             watcher_stopped = False
             core.wait_running("watcher")
+            rule_journal.finish(core)
             return [str(p) for p in changed]
         except Exception as error:
             recovery = {"attempted": published, "files_restored": False,
                         "runtime_restored": False, "service_responded": False}
             try:
-                if published:
-                    for path, value in previous.items():
-                        if value is None:
-                            path.unlink(missing_ok=True)
-                        else:
-                            write(path, value)
+                if published and rule_journal.pending(core):
+                    if not watcher_stopped and core.states().get("watcher", {}).get("statename") == "RUNNING":
+                        core.control("stop", "watcher")
+                        watcher_stopped = True
+                    rule_journal.restore_files({path: previous[path] for path in changed})
                     recovery["files_restored"] = True
                     backup.restore()
                     recovery["runtime_restored"] = True
-                    if previous_flag is None:
-                        flag.unlink(missing_ok=True)
-                    else:
-                        write(flag, previous_flag)
-                    from native.restart import control
-                    for name in ("mosdns", "unbound-raw"):
-                        if name == "mosdns" and env.get("CNAUTO") == "no":
-                            continue
-                        if core.states().get(name, {}).get("statename") in {"RUNNING", "STARTING", "BACKOFF"}:
-                            control("stop", name)
-                        control("start", name)
-                        core.wait_running(name)
-                    core.probe()
+                    restart_previous(core, env)
                     recovery["service_responded"] = True
             except Exception:
                 recovery["error"] = "Recovery incomplete; inspect component logs on the host"
@@ -337,8 +365,19 @@ def apply(core, home, env, values):
             if watcher_stopped:
                 try:
                     core.control("start", "watcher")
+                    core.wait_running("watcher")
+                    if recovery and recovery["service_responded"]:
+                        rule_journal.finish(core)
                 except Exception as error:
                     print(f"Rule watcher restart failed: {type(error).__name__}", file=sys.stderr, flush=True)
+
+
+def wait_ready(core):
+    ready_deadline = time.monotonic() + 45
+    while not (core.run / "ready").exists():
+        if time.monotonic() >= ready_deadline:
+            raise RuleUpdateFailed("Core initialization did not finish")
+        time.sleep(.5)
 
 
 def update(home, env, actions=None, downloader=fetch):
@@ -352,7 +391,14 @@ def update(home, env, actions=None, downloader=fetch):
               "consecutive_failures": int(previous.get("consecutive_failures", 0)),
               "assets": []}
     write(status_path, json.dumps(report).encode())
+    step = "recovery"
     try:
+        # A prior updater may have died with the watcher stopped. Restore
+        # before contacting any rule source, including when offline.
+        if rule_journal.pending(core):
+            wait_ready(core)
+            report["recovered_previous"] = recover_pending(core)
+        step = "download"
         deadline = time.monotonic() + CYCLE_SECONDS
         names = ["root_hints"]
         if env.get("CNAUTO") != "no":
@@ -371,12 +417,11 @@ def update(home, env, actions=None, downloader=fetch):
             values[name] = value
             report["assets"].append(receipt)
         # Bootstrap starts the updater just before setting ready.
-        ready_deadline = time.monotonic() + 45
-        while not (core.run / "ready").exists():
-            if time.monotonic() >= ready_deadline:
-                raise RuleUpdateFailed("Core initialization did not finish")
-            time.sleep(.5)
+        step = "ready"
+        wait_ready(core)
+        step = "apply"
         report["changed_files"] = apply(core, home, env, values)
+        step = "record"
         completed = time.time()
         report.update(phase="succeeded", completed_at=completed, last_success_at=completed,
                       consecutive_failures=0, next_attempt_at=completed + PERIODS.get(env.get("UPDATE"), 86400))
@@ -386,7 +431,7 @@ def update(home, env, actions=None, downloader=fetch):
     except Exception as error:
         failures = report["consecutive_failures"] + 1
         retry = min(3600, 60 * 2 ** min(failures - 1, 6))
-        report.update(phase="failed", completed_at=time.time(), consecutive_failures=failures,
+        report.update(phase="failed", failed_step=step, completed_at=time.time(), consecutive_failures=failures,
                       next_attempt_at=time.time() + retry,
                       error=type(error).__name__ + ": rule update failed; inspect updater log")
         if isinstance(error, RuleUpdateFailed) and error.recovery is not None:

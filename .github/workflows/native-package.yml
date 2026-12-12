@@ -13,6 +13,10 @@ on:
         description: Include the reviewed combined DNSCrypt variant
         type: boolean
         default: false
+      lifecycle:
+        description: Test upgrade from v0.2.7 and rollback in disposable Debian 12 and 13 guests (test package only)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -81,10 +85,14 @@ jobs:
         shell: bash
         env:
           REVIEWED_DNSCRYPT: ${{ inputs.reviewed_dnscrypt }}
+          LIFECYCLE: ${{ inputs.lifecycle }}
         run: |
           extra=()
           if [[ "$REVIEWED_DNSCRYPT" == true ]]; then
             extra=(--dnscrypt-source-candidate .build/dnscrypt-source/build/combined)
+          fi
+          if [[ "$LIFECYCLE" == true ]]; then
+            extra+=(--version "0.2.8-test.${GITHUB_RUN_ID}")
           fi
           .build/native-tools/bin/python scripts/build-native-package.py \
             --components-bundle .build/components-bundle --mosdns-filter .build/mosdns-filter \
@@ -97,6 +105,44 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'workflow_dispatch'
         with:
-          name: lovestdns-native-debian-amd64
+          name: ${{ inputs.lifecycle && 'lovestdns-lifecycle-test-only' || 'lovestdns-native-debian-amd64' }}
           path: .build/verified-native/*
           if-no-files-found: error
+
+  lifecycle:
+    if: github.event_name == 'workflow_dispatch' && inputs.lifecycle
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [bookworm, trixie]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: lovestdns-lifecycle-test-only
+          path: .build/lifecycle/candidate
+      - name: Prepare verified baseline and isolated systemd guest
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          set -euo pipefail
+          python3 install.py --version 0.2.7 --download-only .build/lifecycle/previous
+          cp install.py scripts/test-native-lifecycle.py .build/lifecycle/
+          sudo apt-get update
+          sudo apt-get install -y systemd-container debootstrap debian-archive-keyring
+          guest="$RUNNER_TEMP/debian-$SUITE"
+          sudo debootstrap --variant=minbase --include=systemd-sysv,dbus,python3,python3-venv,inotify-tools,iproute2,procps,xz-utils,ca-certificates,bash \
+            "$SUITE" "$guest" https://deb.debian.org/debian /usr/share/debootstrap/scripts/sid
+          sudo systemctl start systemd-machined
+          sudo systemd-nspawn --quiet --boot --private-network --machine=lovest-test --directory="$guest" \
+            --bind-ro="$PWD/.build/lifecycle:/test" --console=pipe >"$RUNNER_TEMP/nspawn.log" 2>&1 &
+          trap 'sudo machinectl terminate lovest-test || true' EXIT
+          for attempt in {1..90}; do
+            if sudo systemctl -M lovest-test is-active multi-user.target; then break; fi
+            sleep 1
+          done
+          sudo systemctl -M lovest-test is-active multi-user.target || { tail -50 "$RUNNER_TEMP/nspawn.log"; exit 1; }
+          sudo systemd-run --machine=lovest-test --wait --pipe --quiet /usr/bin/python3 /test/test-native-lifecycle.py

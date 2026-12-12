@@ -51,6 +51,10 @@ def test_session_csrf_default_off_capabilities_filters_and_disconnect(client, mo
     assert saved.status_code == 200 and TOKEN not in saved.get_data(as_text=True)
     revision = saved.get_json()['data']['revision']
     calls.clear()
+    stale = {**body, 'token': ''}
+    assert api.post('/api/v1/gateway/test', json=stale, headers=headers).status_code == 409
+    assert api.put('/api/v1/gateway/config', json=stale, headers=headers).status_code == 409
+    assert not calls
     result = api.get('/api/v1/gateway/connections?view=mihomo&domain=example.com&client=127.0.0.1')
     assert result.status_code == 200
     validate(result, 'gateway_connections')

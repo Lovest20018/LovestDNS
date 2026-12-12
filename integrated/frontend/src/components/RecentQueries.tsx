@@ -2,7 +2,7 @@ import { Fragment, memo, useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useSuiteConfig } from '../suiteContext';
 import { ApiError, suiteFetch, errorText } from '../suiteApi';
-import { recentQueries, recordingValid } from '../queryRecords';
+import { isCacheRoute, recentQueries, recordingValid, resolutionLabels } from '../queryRecords';
 import type { QueryEvent, QueryRecords, QueryRecording } from '../queryRecords';
 import { diagnosticHash, queryRecordParams } from '../diagnosticRoute';
 import type { DiagnosticRoute } from '../diagnosticRoute';
@@ -266,7 +266,7 @@ type DeviceEditor = { draft: string | null; setDraft: (name: string | null) => v
 
 export function QueryDetails({ event, route, deviceEditor }: { event: QueryEvent; route: DiagnosticRoute; deviceEditor?: DeviceEditor }) {
   const { caps } = useSuiteConfig();
-  const { apply, task } = useFilterView();
+  const { apply, task, state: filter, error: filterError } = useFilterView();
   const { owners, allowed } = useSourceDevices();
   const [localDraft, setLocalDraft] = useState<string | null>(null);
   const draft = deviceEditor ? deviceEditor.draft : localDraft;
@@ -274,6 +274,13 @@ export function QueryDetails({ event, route, deviceEditor }: { event: QueryEvent
   const device = owners[sourceAddressKey(event.source_ip)];
   const deviceName = device?.name;
   const verdict = event.filter;
+  const trace = event.resolution;
+  const blocked = verdict?.action === 'block';
+  const cache = trace && isCacheRoute(trace.route);
+  const path = blocked ? 'MosDNS → 本地过滤拦截' : trace ? 'MosDNS → ' + resolutionLabels[trace.route]
+    : event.component === 'unbound-raw' ? 'Unbound 递归入口 · 后续路径未知' : '后续路径未知';
+  const currentPolicy = !filter?.available || filterError || !filter.live_revision ? '当前活动版本未知'
+    : !filter.live_enabled ? '当前过滤已关闭' : filter.live_revision === verdict?.revision ? '与当前活动版本一致' : '活动版本已变化';
   const [notice, setNotice] = useState('');
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -334,12 +341,17 @@ export function QueryDetails({ event, route, deviceEditor }: { event: QueryEvent
     <div className="query-detail-columns">
       <dl><div><dt>查询类型</dt><dd>{event.record_type} · {event.transport.toUpperCase()}</dd></div>
         <div><dt>解析入口</dt><dd><code>{dnsAddress(event.entry_address, event.entry_port)}</code> · {event.component}</dd></div>
+        <div><dt>解析路径</dt><dd>{path}</dd></div>
+        <div><dt>缓存状态</dt><dd>{blocked ? '拦截后未进入缓存' : cache
+          ? trace.route === 'mosdns_stale' ? '命中过期缓存' : '命中 MosDNS 缓存'
+          : trace ? '下游缓存未知' : '未知'}</dd></div>
+        {trace?.upstream_ms !== undefined && <div><dt>转发耗时</dt><dd>{trace.upstream_ms} ms</dd></div>}
         {event.same_key_packets > 1 && <div><dt>同键请求</dt><dd>{event.same_key_packets} 次</dd></div>}
       </dl>
       <dl><div><dt>应答</dt><dd>{responseText(event)} · {addressText(event)}</dd></div>
         <div><dt>应答时间</dt><dd>{event.response_at === null ? '—' : date(event.response_at)}</dd></div>
         <div><dt>响应耗时</dt><dd>{elapsedText(event)} · {event.timing_scope === 'mosdns_entry_processing' ? 'MosDNS 核心处理' : '入口报文间隔'}</dd></div>
-        {verdict && <div><dt>判定版本</dt><dd><details className="query-detail-version"><summary aria-label="查看完整判定版本"><code>{verdict.revision.slice(0, 12)}</code></summary><code>{verdict.revision}</code></details></dd></div>}
+        {verdict && <div><dt>判定版本</dt><dd>{currentPolicy}<details className="query-detail-version"><summary aria-label="查看完整判定版本"><code>{verdict.revision.slice(0, 12)}</code></summary><code>{verdict.revision}</code></details></dd></div>}
       </dl>
     </div>
   </div>;

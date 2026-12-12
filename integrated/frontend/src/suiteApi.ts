@@ -194,6 +194,8 @@ export async function softwareUpdate(body?: { action: 'check' } | { action: 'app
 }
 
 export interface RuntimeSnapshot {
+  rule_update?: { phase: 'running' | 'succeeded' | 'failed' | 'interrupted'; recovery_pending: boolean;
+    failed_step?: 'recovery' | 'download' | 'ready' | 'apply' | 'record'; last_success_at?: number; next_attempt_at?: number };
   schema_version: 1; sampled_at: number; interval_seconds?: number; core_healthy: boolean; ready: boolean;
   error?: string;
   dns?: {

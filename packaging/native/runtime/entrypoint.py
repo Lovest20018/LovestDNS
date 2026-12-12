@@ -7,6 +7,8 @@ import sys
 from runtime.entrypoint import preserve_inputs
 from native.supervisor import configuration
 from native.rule_updates import read, root_hints
+from native.rule_journal import recover_boot
+from runtime.maintenance import CoreActions
 
 
 def main():
@@ -23,6 +25,7 @@ def main():
     data = Path("/data")
     if not data.is_dir() or os.environ.get("LOVESTDNS_SYSTEMD") != "1":
         raise SystemExit("Start this runtime through the installed systemd unit")
+    recover_boot(CoreActions(state, run))
     preserve_inputs(data, state)
     for name in ("ready", "core-env.json", "mosdns-env.json", "supervisor.sock", "observer.sock", "manager.sock",
                  "query-recorder.sock", "dns-filter.sock", "filter-events.sock"):

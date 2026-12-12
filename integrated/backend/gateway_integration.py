@@ -111,6 +111,8 @@ class Store:
         return {**project(value, ('revision', 'enabled', 'url', 'instance_id', 'name', 'version')), 'has_token': bool(value.get('token'))}
     def candidate(self, body, old):
         if not isinstance(body, dict) or set(body) - {'url', 'token', 'expected_revision'}: raise BadRequest('联动配置参数无效')
+        if 'expected_revision' in body and body['expected_revision'] != old.get('revision'):
+            raise Conflict('联动配置已改变，请重新读取')
         url = target(body.get('url'))
         token = body.get('token')
         if token == '' or token is None:
@@ -201,7 +203,7 @@ def register_routes(api, server, meta):
     @api.put('/gateway/config')
     def gateway_save():
         body = request.get_json(silent=True); old = store().read(); candidate = store().candidate(body, old)
-        if body.get('expected_revision') != old.get('revision'): raise Conflict('联动配置已改变，请重新读取')
+        if 'expected_revision' not in body: raise BadRequest('缺少配置版本')
         with capacity(): checked = summary(candidate)
         return response(store().save({**candidate, 'enabled': True, 'instance_id': checked['instance']['id'], 'name': checked['instance'].get('name'), 'version': checked['instance'].get('version')}, body['expected_revision']))
     @api.delete('/gateway/config')

@@ -1,10 +1,10 @@
 # LovestDNS 文档目录
 
-本目录仅保留当前正式版（`v0.2.7`）的使用、部署、接口与开发文档。
+本目录仅保留当前正式版（`v0.2.8`）的使用、部署、接口与开发文档。
 
 ## 安装与使用
 
-- [v0.2.7 发行说明](releases/v0.2.7.md)：当前版本更新内容与升级入口。
+- [v0.2.8 发行说明](releases/v0.2.8.md)：当前版本更新内容与升级入口。
 - [Debian 原生部署](lovestdns-native-deployment.md)：安装、命名实例、离线包、在线升级、更新代理、规则更新、备份与回退。
 - [Docker / PVE 兼容部署](lovestdns-pve-deployment.md)：PVE Debian CT 源码构建与独立数据副本接入。
 - [解析概览与 DNS 过滤](dns-filtering.md)：查询记录、趋势统计、拦截订阅、白名单订阅与放行追踪。

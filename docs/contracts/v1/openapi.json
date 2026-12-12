@@ -2825,6 +2825,50 @@
           "record_type": {
             "type": "string"
           },
+          "resolution": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "route": {
+                    "enum": [
+                      "mosdns_cache",
+                      "mosdns_stale"
+                    ]
+                  }
+                },
+                "required": [
+                  "route"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "route": {
+                    "enum": [
+                      "unbound_raw",
+                      "unbound_forward",
+                      "dnscrypt",
+                      "dnscrypt_socks",
+                      "other_upstream",
+                      "forward_failed"
+                    ]
+                  },
+                  "upstream_ms": {
+                    "maximum": 30000,
+                    "minimum": 0,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "route",
+                  "upstream_ms"
+                ],
+                "type": "object"
+              }
+            ]
+          },
           "response_at": {
             "minimum": 0,
             "type": [
@@ -3324,6 +3368,50 @@
               "null"
             ]
           },
+          "p99_ms": {
+            "minimum": 0,
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "resolution_paths": {
+            "items": {
+              "properties": {
+                "count": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "mean_upstream_ms": {
+                  "minimum": 0,
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "route": {
+                  "enum": [
+                    "mosdns_cache",
+                    "mosdns_stale",
+                    "unbound_raw",
+                    "unbound_forward",
+                    "dnscrypt",
+                    "dnscrypt_socks",
+                    "other_upstream",
+                    "forward_failed"
+                  ]
+                }
+              },
+              "required": [
+                "route",
+                "count",
+                "mean_upstream_ms"
+              ],
+              "type": "object"
+            },
+            "maxItems": 8,
+            "type": "array"
+          },
           "snapshot": {
             "minimum": 0,
             "type": "integer"
@@ -3601,6 +3689,43 @@
           },
           "redis": {
             "$ref": "#/components/schemas/Redis"
+          },
+          "rule_update": {
+            "properties": {
+              "failed_step": {
+                "enum": [
+                  "recovery",
+                  "download",
+                  "ready",
+                  "apply",
+                  "record"
+                ]
+              },
+              "last_success_at": {
+                "description": "Unix UTC 时间戳，单位秒，可含小数",
+                "type": "number"
+              },
+              "next_attempt_at": {
+                "description": "Unix UTC 时间戳，单位秒，可含小数",
+                "type": "number"
+              },
+              "phase": {
+                "enum": [
+                  "running",
+                  "succeeded",
+                  "failed",
+                  "interrupted"
+                ]
+              },
+              "recovery_pending": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "phase",
+              "recovery_pending"
+            ],
+            "type": "object"
           },
           "sampled_at": {
             "description": "Unix UTC 时间戳，单位秒，可含小数",
@@ -4615,7 +4740,7 @@
   "info": {
     "description": "DNS 专用接口。Unix 时间戳单位秒；interval_seconds 为目标采集周期，window_seconds 为实际比较窗口。过期数据返回 503。详见 docs/integration-api.md。",
     "title": "LovestDNS Integration API",
-    "version": "0.2.7"
+    "version": "0.2.8"
   },
   "openapi": "3.1.0",
   "paths": {

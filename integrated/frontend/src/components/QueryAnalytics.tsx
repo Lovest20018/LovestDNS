@@ -3,7 +3,7 @@ import type { CSSProperties } from 'react';
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { diagnosticHash, parseDiagnosticRoute } from '../diagnosticRoute';
 import type { DiagnosticRoute } from '../diagnosticRoute';
-import { querySummary } from '../queryRecords';
+import { querySummary, resolutionLabels, resolutionSummary } from '../queryRecords';
 import type { QueryDeviceRank, QuerySummary } from '../queryRecords';
 import { errorText } from '../suiteApi';
 import { navigationPosition, restoreQueryPosition, useQueryHistory } from '../queryHistory';
@@ -131,10 +131,11 @@ function AnalyticsContent({ data, owners, matchesCatalog, expanded, toggle }: { 
         detail={data.evaluated ? `占已判定 ${(100 * data.blocked / data.evaluated).toFixed(1)}% · ${data.evaluated.toLocaleString()} 条有过滤判定 · ${(data.total - data.evaluated).toLocaleString()} 条无判定` : '尚无过滤判定样本'} />
       <MetricCard label="活跃来源 IP" icon={<Network />} value={data.source_count.toLocaleString()} />
       <MetricCard label="P95 响应耗时" icon={<Clock3 />} value={data.p95_ms === null ? '—' : data.p95_ms.toFixed(2) + ' ms'}
-        detail={`${data.latency_samples.toLocaleString()} 个响应样本${Object.keys(data.latency_scopes).length > 1 ? ' · 混合采集口径'
+        detail={`${data.p99_ms == null ? '' : 'P99 ' + data.p99_ms.toFixed(2) + ' ms · '}${data.latency_samples.toLocaleString()} 个响应样本${Object.keys(data.latency_scopes).length > 1 ? ' · 混合采集口径'
           : data.latency_scopes.mosdns_entry_processing ? ' · 核心处理' : data.latency_scopes.passive_entry_packet_interval ? ' · 入口报文间隔' : ''}`} />
     </div>
     <QueryVolume key={`volume-${data.end - data.start}`} buckets={data.buckets} link={link} />
+    {!!data.resolution_paths?.length && <ResolutionPaths paths={data.resolution_paths} total={data.total} />}
     <div className="query-analytics-ranks">
       <Ranking title={matchesCatalog && data.device_sources ? '来源设备排行' : '来源 IP 排行'} items={sourceRanks}
         owners={owners} expanded={expanded} toggle={toggle} href={item => link(sourceTarget(item))} />
@@ -147,6 +148,22 @@ function AnalyticsContent({ data, owners, matchesCatalog, expanded, toggle }: { 
   </>;
 }
 
+function ResolutionPaths({ paths, total }: { paths: NonNullable<QuerySummary['resolution_paths']>; total: number }) {
+  const { hits, forwards, failed, success } = resolutionSummary(paths);
+  return <details className="analytics-paths">
+    <summary>解析路径 · MosDNS 缓存命中 {hits.toLocaleString()} 次
+      {success !== null && <> · 转发成功率 {success.toFixed(1)}%</>}
+      {failed > 0 && <strong> · 失败 {failed.toLocaleString()} 次</strong>}</summary>
+    <div className="suite-table-scroll"><table className="info-table">
+      <thead><tr><th>路径或结果</th><th>记录数</th><th>平均转发耗时</th></tr></thead>
+      <tbody>{paths.map(row => <tr key={row.route}><td>{resolutionLabels[row.route]}</td>
+        <td>{row.count.toLocaleString()}</td><td>{row.mean_upstream_ms === null ? '—' : row.mean_upstream_ms.toFixed(2) + ' ms'}</td></tr>)}</tbody>
+    </table></div>
+    <p className="suite-note">共 {total.toLocaleString()} 条入口记录，其中 {(hits + forwards + failed).toLocaleString()} 条有路径证据。
+      转发成功率只统计有转发结果的请求，成功表示 MosDNS 采用了上游应答。下游缓存状态未知。</p>
+  </details>;
+}
+
 const coverageLabel = { complete: '覆盖完整', partial: '部分覆盖', unknown: '覆盖未知' };
 
 function QueryVolume({ buckets, link }: {
@@ -155,11 +172,13 @@ function QueryVolume({ buckets, link }: {
   const [hovered, setHovered] = useState<number | null>(null);
   const [focused, setFocused] = useState<number | null>(null);
   const followLatest = useRef(true);
+  const scrollRange = useRef(0);
   const scroll = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = scroll.current;
     if (!el) return;
     const latest = () => {
+      scrollRange.current = el.scrollWidth - el.clientWidth;
       if (followLatest.current && !el.contains(document.activeElement)) el.scrollLeft = el.scrollWidth;
     };
     latest();
@@ -179,7 +198,10 @@ function QueryVolume({ buckets, link }: {
     }} onKeyDown={event => { if (event.key === 'Escape') { setHovered(null); setFocused(null); } }}>
       <div className="analytics-axis" aria-hidden="true"><span>{peak || ''}</span><span>{midpoint || ''}</span><span>0</span></div>
       <div ref={scroll} className="analytics-scroll" onScroll={({ currentTarget }) => {
-        followLatest.current = currentTarget.scrollWidth - currentTarget.clientWidth - currentTarget.scrollLeft <= 24;
+        // Resize can deliver a scroll event before ResizeObserver. Don't
+        // interpret the previous viewport's end position as a user scroll.
+        const range = currentTarget.scrollWidth - currentTarget.clientWidth;
+        if (range === scrollRange.current) followLatest.current = range - currentTarget.scrollLeft <= 24;
       }}><div className="query-analytics-chart" style={{ '--bucket-count': buckets.length } as CSSProperties}>
         {buckets.map((bucket, index) => {
           const label = `${fullTime(bucket.start)} – ${fullTime(bucket.end)}，${bucket.count} 条，${coverageLabel[bucket.coverage]}`;

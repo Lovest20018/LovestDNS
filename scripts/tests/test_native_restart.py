@@ -92,6 +92,18 @@ def test_restart_switches_modes_and_recovers_previous_runtime_without_stopping_w
     assert (core.data / 'custom_env.ini').read_text() == 'CNAUTO="no"\n'
 
 
+def test_restart_preserves_pending_rule_generation(tmp_path, monkeypatch, restart_module):
+    core = Core(tmp_path)
+    monkeypatch.setenv('LOVESTDNS_SYSTEMD', '1')
+    pending = core.state / 'rule-undo/pending.json'
+    pending.parent.mkdir()
+    pending.write_bytes(b'{}')
+    monkeypatch.setattr(restart_module, 'create_runtime_backup', lambda *_: pytest.fail('Rotated pending backup'))
+    with pytest.raises(ValueError, match='规则更新'):
+        core.execute({'action': 'restart_dns_core'})
+    assert pending.exists() and not core.events
+
+
 @pytest.mark.parametrize('failure', ['snapshot', 'reserved', 'container', 'initializing'])
 def test_restart_preflight_failure_never_stops_components(tmp_path, monkeypatch, restart_module, failure):
     core = Core(tmp_path)

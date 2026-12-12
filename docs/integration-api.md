@@ -4,6 +4,12 @@ LovestDNS 提供版本化 `/api/v1/` 集成接口（`meta.api_version=1`），�
 
 能力接口中的 `deployment` 字段区分 `native`（Debian 原生 systemd）与 `container`（Docker 集成容器），`dns_defaults` 返回当前部署的默认诊断地址与端口。
 
+## v0.2.8 新增的可选观测字段
+
+- `GET /api/v1/query-records` 的事件可附带 `resolution.route` 和转发耗时 `resolution.upstream_ms`。本地拦截使用已有的 `filter.action`。保留 v1 的 `branch`、`cache_hit` 空值约定。
+- `GET /api/v1/query-records/summary` 增加 `p99_ms` 与 `resolution_paths`，每项包含路径、计数和平均转发耗时。没有转发耗时的缓存记录对应 `mean_upstream_ms=null`。详见[查询记录与解析路径](dns-diagnostics.md#查询记录与解析路径)。
+- `GET /api/v1/runtime` 的原生实例可返回 `rule_update`。其中 `phase` 表示本轮或最近一次更新状态，`failed_step` 标识失败阶段，`recovery_pending` 表示仍有未完成的规则事务等待处理。没有可用记录时省略该对象。
+
 ## 认证与角色
 
 外部 Token 接入默认关闭。管理员可在网页 **系统设置 → 外部接入** 开启或关闭，或在 Debian 原生主机运行 `sudo lovestdnsctl api on | off | status`；设置持久保存并立即生效，无需重启 DNS。

@@ -131,6 +131,8 @@ def records(payload):
                 'addresses': (['2001:db8::8'] if index % 2 else ['192.0.2.8']) if index % 3 else [],
                 'addresses_complete': True, 'truncated': False, 'elapsed_ms': 1.25,
                 'outcome': 'response_observed', 'timing_scope': 'passive_entry_packet_interval', 'branch': None, 'cache_hit': None})
+        rows[129].update(timing_scope='mosdns_entry_processing', resolution={'route': 'mosdns_cache'})
+        rows[127].update(timing_scope='mosdns_entry_processing', resolution={'route': 'unbound_forward', 'upstream_ms': 1.1})
         for index in range(4, 129, 4):
             rows[index].update(rcode='REFUSED', rcode_value=5, answer_count=0, addresses=[], timing_scope='mosdns_entry_processing',
                                filter={'action': 'block', 'revision': filter_revision, 'id': 'a' * 24,
@@ -182,6 +184,8 @@ def query_control():
             filter_state['allow'][f'allow-{number}.example.test'] = None
     if 'filter_changed' in body:
         filter_state['revision'] = 'b' * 64 if body['filter_changed'] else filter_revision
+    if body.get('remove_first_source'):
+        filter_state['sources'].pop(0)
     if 'filter_available' in body:
         available = bool(body['filter_available'])
         filter_state.update(available=available, mode='mosdns' if available else 'recursive')

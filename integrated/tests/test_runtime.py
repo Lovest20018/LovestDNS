@@ -12,6 +12,23 @@ from runtime import observer, resources, entrypoint, component, dns_listeners
 from runtime.ipc_server import BoundedThreadingMixIn
 
 
+def test_rule_update_status_reports_interruption_without_exporting_private_data(tmp_path):
+    path = tmp_path / 'rule-update.json'
+    path.write_text(json.dumps({'schema_version': 1, 'phase': 'running', 'assets': ['ignored'],
+                                'last_success_at': 10, 'next_attempt_at': float('nan')}))
+    (tmp_path / 'rule-undo').mkdir()
+    (tmp_path / 'rule-undo/pending.json').touch()
+    assert observer.rule_update_status(tmp_path, True) == {
+        'phase': 'running', 'last_success_at': 10, 'recovery_pending': False}
+    assert observer.rule_update_status(tmp_path, False) == {
+        'phase': 'interrupted', 'last_success_at': 10, 'recovery_pending': True}
+    path.write_text(json.dumps({'schema_version': 1, 'phase': 'failed', 'failed_step': 'download', 'error': 'ignored'}))
+    assert observer.rule_update_status(tmp_path, False) == {
+        'phase': 'failed', 'failed_step': 'download', 'recovery_pending': True}
+    path.write_text('{')
+    assert observer.rule_update_status(tmp_path, False) is None
+
+
 @pytest.mark.parametrize('nonfinite', [False, True])
 def test_collector_publishes_serialized_snapshot(monkeypatch, nonfinite):
     sample = {'schema_version': 1, 'records': [float('nan') if nonfinite else 7], '_internal': 'private'}

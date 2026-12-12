@@ -28,6 +28,8 @@ TYPED_COLUMNS = {
     'elapsed_ms': 'REAL',
     'filter_action': 'TEXT',
     'timing_scope': 'TEXT',
+    'resolution_route': 'TEXT',
+    'upstream_ms': 'REAL',
 }
 RETENTION_SCHEMA = 'CREATE TABLE IF NOT EXISTS retention (singleton INTEGER PRIMARY KEY CHECK(singleton=1), lost_before REAL NOT NULL)'
 
@@ -250,8 +252,8 @@ class Store:
         with self._write_connection() as db:
             columns, placeholders = 'observed,source,domain,qtype,payload', '?,?,?,?,?'
             if self.has_typed_columns:
-                columns += ',schema_ver,outcome,rcode,elapsed_ms,filter_action,timing_scope'
-                placeholders += ',1,?,?,?,?,?'
+                columns += ',schema_ver,outcome,rcode,elapsed_ms,filter_action,timing_scope,resolution_route,upstream_ms'
+                placeholders += ',1,?,?,?,?,?,?,?'
             values = []
             for event in events[-self.max_rows:]:
                 row = (event['observed_at'], event['source_ip'], event['domain'], event['qtype'],
@@ -262,7 +264,9 @@ class Store:
                                and -float_info.max <= elapsed <= float_info.max else None)
                     verdict = event.get('filter')
                     action = verdict.get('action') if isinstance(verdict, dict) else None
-                    row += (event.get('outcome'), event.get('rcode'), elapsed, action, event.get('timing_scope'))
+                    trace = event.get('resolution') or {}
+                    row += (event.get('outcome'), event.get('rcode'), elapsed, action, event.get('timing_scope'),
+                            trace.get('route'), trace.get('upstream_ms'))
                 values.append(row)
 
             def insert():
@@ -386,17 +390,31 @@ class Store:
                 if first and bounds[0] <= first[0] < end:
                     table = 'events NOT INDEXED'
             action = 'filter_action' if has_block_index else self._event_column('filter_action', 'filter.action', has_typed)
-            block = f"{action} = 'block'"
-            counts = dict(db.execute(f'''SELECT CAST((observed-?)/? AS INTEGER), count(*)
-                    FROM {table} WHERE {window} GROUP BY 1''', (start, width, *bounds)))
-            domains = db.execute(f'''SELECT domain,count(*) FROM {table} WHERE {window}
-                GROUP BY domain ORDER BY count(*) DESC,domain LIMIT 10''', bounds).fetchall()
-            source_count, evaluated, blocked, sources, blocked_sources, grouped_rows = db.execute(f'''
+            route = self._event_column('resolution_route', 'resolution.route', has_typed)
+            upstream = self._event_column('upstream_ms', 'resolution.upstream_ms', has_typed)
+            outcome = self._event_column('outcome', 'outcome', has_typed)
+            elapsed = self._event_column('elapsed_ms', 'elapsed_ms', has_typed)
+            scope = self._event_column('timing_scope', 'timing_scope', has_typed)
+            # Release the WAL snapshot before ranking and sorting. Only the
+            # compact projection is held in this connection's memory, never
+            # the JSON payloads, and all views still use the same snapshot.
+            db.execute(f'''CREATE TEMP TABLE overview AS
+                SELECT CAST((observed-?)/? AS INTEGER) AS bucket, domain, source, {action} AS action,
+                       {route} AS route, {upstream} AS upstream_ms, {scope} AS scope,
+                       CASE WHEN {outcome}='response_observed' THEN {elapsed} END AS ms
+                FROM {table} WHERE {window}''', (start, width, *bounds))
+            db.commit()
+            counts = dict(db.execute('SELECT bucket,count(*) FROM overview GROUP BY bucket'))
+            paths = db.execute('''SELECT route,count(*),round(avg(upstream_ms),3)
+                FROM overview WHERE route IS NOT NULL GROUP BY route ORDER BY 2 DESC,1''').fetchall()
+            domains = db.execute('''SELECT domain,count(*) FROM overview
+                GROUP BY domain ORDER BY count(*) DESC,domain LIMIT 10''').fetchall()
+            source_count, evaluated, blocked, sources, blocked_sources, grouped_rows = db.execute('''
                 WITH by_source AS MATERIALIZED (
                     SELECT source,count(*) AS total,
-                        count(*) FILTER (WHERE {action} IN ('block','allow','pass')) AS evaluated,
-                        count(*) FILTER (WHERE {block}) AS blocked
-                    FROM {table} WHERE {window} GROUP BY source
+                        count(*) FILTER (WHERE action IN ('block','allow','pass')) AS evaluated,
+                        count(*) FILTER (WHERE action='block') AS blocked
+                    FROM overview GROUP BY source
                 )
                 SELECT count(*),coalesce(sum(evaluated),0),coalesce(sum(blocked),0),
                        (SELECT json_group_array(json_array(source,total)) FROM
@@ -405,22 +423,22 @@ class Store:
                            (SELECT source,blocked FROM by_source WHERE blocked>0 ORDER BY blocked DESC,source LIMIT 10)),
                        (SELECT json_group_array(json_array(source,total,blocked)) FROM by_source WHERE ?)
                 FROM by_source''',
-                (*bounds, devices is not None)).fetchone()
+                (devices is not None,)).fetchone()
 
-            outcome = self._event_column('outcome', 'outcome', has_typed)
-            elapsed = self._event_column('elapsed_ms', 'elapsed_ms', has_typed)
-            scope = self._event_column('timing_scope', 'timing_scope', has_typed)
-            samples, p95, scopes = db.execute(f'''
+            samples, p95, p99, scopes = db.execute('''
                 WITH samples AS MATERIALIZED (
-                    SELECT {elapsed} AS ms, COALESCE(NULLIF(NULLIF({scope}, ''), 0), 'unknown') AS scope
-                    FROM {table} WHERE {window} AND {outcome}='response_observed'
-                      AND typeof({elapsed}) IN ('integer','real') AND {elapsed} BETWEEN 0 AND ?
-                ), totals AS (SELECT count(*) AS n FROM samples)
+                    SELECT ms, COALESCE(NULLIF(NULLIF(scope, ''), 0), 'unknown') AS scope
+                    FROM overview WHERE typeof(ms) IN ('integer','real') AND ms BETWEEN 0 AND ?
+                ), totals AS (SELECT count(*) AS n FROM samples),
+                tail AS MATERIALIZED (
+                    SELECT ms FROM samples ORDER BY ms DESC LIMIT (SELECT n/20+1 FROM totals)
+                )
                 SELECT n,
-                       (SELECT ms FROM samples ORDER BY ms DESC LIMIT 1
-                        OFFSET (SELECT n/20 FROM totals)),
+                       (SELECT min(ms) FROM tail),
+                       (SELECT ms FROM tail ORDER BY ms DESC LIMIT 1
+                        OFFSET (SELECT n/100 FROM totals)),
                        (SELECT json_group_object(scope,n) FROM (SELECT scope,count(*) AS n FROM samples GROUP BY scope))
-                FROM totals''', (*bounds, float_info.max)).fetchone()
+                FROM totals''', (float_info.max,)).fetchone()
 
         buckets = [{'start': left, 'end': left + width, 'count': counts.get(i, 0),
                     'coverage': bucket_coverage(left, left + width, coverage, lost_before)}
@@ -428,6 +446,9 @@ class Store:
         overview = {'start': start, 'end': end, 'snapshot': snapshot[0] if snapshot else 0,
                 'total': sum(counts.values()), 'source_count': source_count,
                 'latency_samples': samples, 'latency_scopes': json.loads(scopes), 'p95_ms': p95,
+                'p99_ms': p99,
+                'resolution_paths': [{'route': name, 'count': count, 'mean_upstream_ms': latency}
+                                     for name, count, latency in paths],
                 'buckets': buckets, 'domains': [{'value': v, 'count': n} for v, n in domains],
                 'sources': [{'value': v, 'count': n} for v, n in json.loads(sources)],
                 'evaluated': evaluated, 'blocked': blocked,

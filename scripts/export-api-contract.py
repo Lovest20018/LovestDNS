@@ -257,7 +257,7 @@ def collect_samples(server, stack, temp):
         window_end = int(NOW)
         with patch.object(server.runtime_client, 'query_records_request', return_value={
             'status': query_status, 'start': window_end - 3600, 'end': window_end, 'snapshot': 0, 'total': 0, 'source_count': 0,
-            'latency_samples': 0, 'latency_scopes': {}, 'p95_ms': None,
+            'latency_samples': 0, 'latency_scopes': {}, 'p95_ms': None, 'p99_ms': None, 'resolution_paths': [],
             'evaluated': 0, 'blocked': 0, 'blocked_sources': [], 'domains': [], 'sources': [],
             'buckets': [{'start': t, 'end': t + 300, 'count': 0, 'coverage': 'unknown'} for t in range(window_end - 3600, window_end, 300)]}):
             capture('query_summary_off', '/query-records/summary?hours=1', 'query_records_summary', role='admin',

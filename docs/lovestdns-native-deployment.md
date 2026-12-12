@@ -7,7 +7,7 @@
 官方仓库为 `Lovest20018/LovestDNS`：
 
 ```sh
-curl -fL https://github.com/Lovest20018/LovestDNS/releases/download/v0.2.7/install.py -o install.py
+curl -fL https://github.com/Lovest20018/LovestDNS/releases/download/v0.2.8/install.py -o install.py
 curl -fL https://raw.githubusercontent.com/Lovest20018/LovestDNS/main/.env.native.example -o lovestdns-install.env
 chmod 600 lovestdns-install.env
 nano lovestdns-install.env
@@ -16,7 +16,7 @@ sudo lovestdnsctl health
 sudo lovestdnsctl password
 ```
 
-根目录 `install.py` 默认选择 `0.2.7`，按精确标签从 GitHub Release 下载 `lovestdns-native-debian-amd64.tar.gz` 及同名 `.sha256`，核对归档、清单和载荷后再执行包内安装器。可通过 `--version` 指定不含 `v` 的其他已发布版本。
+根目录 `install.py` 默认选择 `0.2.8`，按精确标签从 GitHub Release 下载 `lovestdns-native-debian-amd64.tar.gz` 及同名 `.sha256`，核对归档、清单和载荷后再执行包内安装器。可通过 `--version` 指定不含 `v` 的其他已发布版本。
 
 仅下载并校验、不执行安装：
 
@@ -41,7 +41,7 @@ sudo python3 install.py --package ./lovestdns-native-debian-amd64.tar.gz --sha25
 ```sh
 sha256sum -c lovestdns-native-debian-amd64.tar.gz.sha256
 tar -xzf lovestdns-native-debian-amd64.tar.gz
-cd lovestdns-0.2.7
+cd lovestdns-0.2.8
 cp native.env.example /root/lovestdns-install.env
 chmod 600 /root/lovestdns-install.env
 nano /root/lovestdns-install.env
@@ -95,7 +95,7 @@ sudo lovestdns-validationctl health
 
 - 默认跟踪 `Lovest20018/LovestDNS` 最新正式版（`stable` 通道），要求同时存在 amd64 发行包与 `.sha256` 文件；主动切换 `prerelease` 通道后可检查最近 20 个完整发行版（含预发布版）。
 - 更新前绑定已校验摘要，安装由独立 systemd 单元（`lovestdns[-实例名]-update.path` / `-update.service`）在后台执行。升级期间暂停配置与维护写入，DNS 查询与状态读取仍可用；关闭浏览器不影响主机完成升级。
-- 当前版本说明见 [v0.2.7 发行说明](releases/v0.2.7.md) · [已知限制](roadmap.md)。
+- 当前版本说明见 [v0.2.8 发行说明](releases/v0.2.8.md) · [已知限制](roadmap.md)。
 
 ### 更新通道与专用代理
 
@@ -109,7 +109,7 @@ sudo lovestdns-validationctl health
 
 ```sh
 # 在线升级指定版本（默认实例可省略 --instance）
-sudo python3 install.py --version 0.2.7 --instance <实例名>
+sudo python3 install.py --version 0.2.8 --instance <实例名>
 
 # 常用主机控制命令
 sudo lovestdnsctl status

@@ -147,6 +147,36 @@ def read_boot_env():
         return {}
 
 
+def rule_update_status(state, running):
+    """Expose only aggregate updater state, never asset URLs, errors or host paths."""
+    path = state / 'rule-update.json'
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None
+        with path.open('rb') as stream:
+            payload = stream.read(65537)
+        if len(payload) > 65536:
+            return None
+        value = json.loads(payload)
+        if not isinstance(value, dict) or value.get('schema_version') != 1:
+            return None
+        phase = value.get('phase')
+        if phase not in ('running', 'failed', 'succeeded'):
+            return None
+        if phase == 'running' and not running:
+            phase = 'interrupted'
+        result = {'phase': phase, 'recovery_pending': not running and (state / 'rule-undo/pending.json').exists()}
+        for field in ('last_success_at', 'next_attempt_at'):
+            number = value.get(field)
+            if type(number) in (float, int) and 0 < number < 253402300800:
+                result[field] = number
+        if phase == 'failed' and value.get('failed_step') in ('recovery', 'download', 'ready', 'apply', 'record'):
+            result['failed_step'] = value['failed_step']
+        return result
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
 def collect(previous=None):
     now = time.time()
     sampled_monotonic = time.monotonic()
@@ -173,6 +203,11 @@ def collect(previous=None):
                   states.get(name, {}).get("statename") == "RUNNING" for name in required),
               "components": states, "layers": {}, "dns": dns}
     sample['_monotonic_at'] = sampled_monotonic
+    if os.environ.get('LOVESTDNS_SYSTEMD') == '1' and os.environ.get('SUITE_STATE_DIR'):
+        running = states.get('updater', {}).get('statename') in ('STARTING', 'RUNNING')
+        update = rule_update_status(Path(os.environ['SUITE_STATE_DIR']), running)
+        if update:
+            sample['rule_update'] = update
     for layer, component, path in [("recursive", "unbound-raw", "/tmp/uc_raw.sock"),
                                     ("forward", "unbound-forward", "/tmp/uc_forward.sock")]:
         if states.get(component, {}).get("statename") != "RUNNING":

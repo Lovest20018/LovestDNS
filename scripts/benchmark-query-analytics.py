@@ -47,7 +47,7 @@ def measure(root):
     recorder.configure(True)
     writer = threading.Thread(target=recorder.write_loop)
     finished = threading.Event()
-    journal = recorder.store.path.with_name('events.sqlite-journal')
+    sidecars = [recorder.store.path.with_name('events.sqlite-' + suffix) for suffix in ('wal', 'shm', 'journal')]
     peak_pending = 0
     peak_disk = recorder.store.path.stat().st_size
 
@@ -58,10 +58,12 @@ def measure(root):
             for i in range(16):
                 recorder.emit(recorder.generation, {**event, 'observed_at': now, 'id': f'{now}:{i}'})
             peak_pending = max(peak_pending, recorder.events.qsize())
-            try:
-                journal_bytes = journal.stat().st_size
-            except FileNotFoundError:
-                journal_bytes = 0
+            journal_bytes = 0
+            for path in sidecars:
+                try:
+                    journal_bytes += path.stat().st_size
+                except FileNotFoundError:
+                    pass
             peak_disk = max(peak_disk, recorder.store.path.stat().st_size + journal_bytes)
             finished.wait(.04)
 

@@ -1,6 +1,6 @@
 # LovestDNS 开发、构建与测试
 
-当前正式版本为 `0.2.7`。支持 [Debian 原生 systemd 部署](../docs/lovestdns-native-deployment.md) 与源码构建的 [Docker 集成容器](../docs/lovestdns-pve-deployment.md)。[v1 API 提供方基线](../docs/contracts/v1/README.md) · [源码结构](../docs/project-layout.md) · [v0.2.7 发行说明](../docs/releases/v0.2.7.md)
+当前正式版本为 `0.2.8`。支持 [Debian 原生 systemd 部署](../docs/lovestdns-native-deployment.md) 与源码构建的 [Docker 集成容器](../docs/lovestdns-pve-deployment.md)。[v1 API 提供方基线](../docs/contracts/v1/README.md) · [源码结构](../docs/project-layout.md) · [v0.2.8 发行说明](../docs/releases/v0.2.8.md)
 
 ## 架构摘要
 

@@ -162,6 +162,9 @@ try {
   await wait("!document.querySelector('.blocked-query-pages') && !!document.querySelector('.blocked-query-summary')");
   await evaluate("document.querySelector('.blocked-queries .query-record-expand').click()");
   await wait("document.querySelector('.blocked-queries .query-record-detail')?.textContent.includes('合成订阅')");
+  assert(await evaluate("document.querySelector('.blocked-queries .query-record-detail').textContent.includes('本地过滤拦截')"));
+  await wait("document.querySelector('.analytics-paths')?.textContent.includes('Unbound 转发入口')");
+  assert(await evaluate("document.querySelector('.query-analytics-kpis').textContent.includes('P99')"));
   await evaluate("document.querySelector('.blocked-queries .query-record-expand').click()");
   const sourceHref = await evaluate("document.querySelector('.query-analytics-ranking:not(.blocked-queries) a[href*=\"source=\"]').hash");
   await evaluate("document.querySelector('.query-analytics-ranking:not(.blocked-queries) a[href*=\"source=\"]').click()");
@@ -536,6 +539,12 @@ try {
   await wait("document.querySelector('.dns-filter-subscription')?.textContent.includes('合成订阅兼容测试')");
   await click('全部 (2)', '.suite-segment');
   await wait("document.querySelectorAll('.dns-filter-subscription').length===2");
+  await evaluate("document.querySelector('.dns-source-tools details').open=true; document.querySelector('.dns-source-settings input').click()");
+  await wait("document.querySelector('.dns-filter-subscription').textContent.includes('还原订阅设置')");
+  await control({ remove_first_source: true });
+  await click('刷新过滤状态');
+  await wait("document.querySelectorAll('.dns-filter-subscription').length===1");
+  await wait("(()=>{const event=new Event('beforeunload',{cancelable:true});return window.dispatchEvent(event)})()");
   await send('Emulation.setDeviceMetricsOverride', { width: 1360, height: 1050, deviceScaleFactor: 1, mobile: false });
   await control({ seed_records: true });
   await evaluate("location.hash='#/'");

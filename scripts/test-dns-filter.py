@@ -187,6 +187,38 @@ def benchmark(port, count):
             'p95_ms': round(quantiles[94], 3), 'p99_ms': round(quantiles[98], 3)}
 
 
+def cache_benchmark(binary, count):
+    """Compare unique queries with a warm name, using a private loopback authority."""
+    with tempfile.TemporaryDirectory(prefix='ldbench-') as directory:
+        work = Path(directory)
+        with socketserver.UDPServer(('127.0.0.1', 0), Authority) as server:
+            server.calls = Counter()
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                port = free_port()
+                config = config_file(work, port, server.server_address[1])
+                with start(binary, config, work, work, port, wait_dns=False) as proc:
+                    wait(lambda: proc.poll() is None and exchange(port, 'ready.example.test')['rcode'] == 0, timeout=15)
+                    warm = benchmark(port, count)
+                    samples = []
+                    for i in range(count):
+                        started = time.perf_counter()
+                        answer = exchange(port, f'{i}.cold.example.test')
+                        if answer['addresses'] != ['192.0.2.123']:
+                            raise ValueError('Unexpected loopback answer')
+                        samples.append((time.perf_counter() - started) * 1000)
+                    quantiles = statistics.quantiles(samples, n=100, method='inclusive')
+                    cold = sum(n for key, n in server.calls.items() if key.endswith('.cold.example.test.'))
+                    if cold != count or server.calls['warm.example.test.'] != 1:
+                        raise ValueError('Unexpected cold/warm authority counts')
+                    return {'warm': warm, 'cold': {'samples': count, 'p95_ms': round(quantiles[94], 3),
+                            'p99_ms': round(quantiles[98], 3)}, 'warm_authority_calls': 1, 'cold_authority_calls': cold}
+            finally:
+                server.shutdown()
+                thread.join()
+
+
 def rss_kib(pid):
     values = Path(f'/proc/{pid}/status').read_text().splitlines()
     return int(next(row for row in values if row.startswith('VmRSS:')).split()[1])
@@ -324,6 +356,18 @@ def verify(binary, baseline, blocklist, queries):
                            for event in blocked)
                 natural = next(event for event in persisted if event['domain'] == 'upstream-refusal.example.test.')
                 assert natural['rcode'] == 'REFUSED' and natural['filter']['action'] == 'pass'
+                assert all('resolution' not in item for item in blocked)
+                assert natural['resolution']['route'] == 'other_upstream'
+                assert natural['resolution']['upstream_ms'] >= 0
+                assert exchange(port, 'evidence.example.test', 'udp')['rcode'] == 0
+                assert exchange(port, 'evidence.example.test', 'tcp')['rcode'] == 0
+                def traces():
+                    rows = [item['resolution'] for item in recorder.store.recent()['events']
+                            if item['domain'] == 'evidence.example.test.']
+                    return rows if len(rows) == 2 else None
+                traces_seen = wait(traces)
+                assert {item['route'] for item in traces_seen} == {'mosdns_cache', 'other_upstream'}
+                assert server.calls['evidence.example.test.'] == 1
 
                 feed[0] = '@@||ads.example.test^$client=192.0.2.4\n||different.example.test^'
                 _, failed = simulate(manager, 'refresh', id=state['sources'][0]['id'])
@@ -449,7 +493,13 @@ def main():
     parser.add_argument('--list', type=Path)
     parser.add_argument('--adguard-home', type=Path)
     parser.add_argument('--queries', type=int, default=0)
+    parser.add_argument('--benchmark-cache', action='store_true', help='Run only the isolated cold/warm cache benchmark')
     args = parser.parse_args()
+    if args.benchmark_cache:
+        if not args.mosdns or not 100 <= args.queries <= 100000:
+            parser.error('Cache benchmark requires --mosdns and --queries between 100 and 100000')
+        print(json.dumps(cache_benchmark(args.mosdns.resolve(), args.queries), sort_keys=True))
+        return
     if not args.mosdns and not args.adguard_home:
         parser.error('Supply --mosdns or --adguard-home')
     result = {}

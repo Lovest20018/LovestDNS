@@ -26,6 +26,6 @@ LovestDNS 托管于 `https://github.com/Lovest20018/LovestDNS`，保留上游归
 - `.github/workflows/release.yml`：推送 `v<版本>` 标签后自动校验版本一致性、运行全套测试、构建并校验 Debian amd64 原生包，发布 GitHub Release（附 `lovestdns-native-debian-amd64.tar.gz`、同名 `.sha256` 与 `install.py`）。
 - `.build/` 与本地临时构建产物不提交到 Git；真实配置、凭据、数据库、日志和现场记录禁止进入公开仓库。
 
-安装包内的 `manifest.json` 记录载荷与组件来源。当前正式版为 `0.2.7`。前端构建清单绑定源码提交、干净工作区、锁定依赖与产物摘要；原生打包器要求前端来自同一提交的锁定依赖构建。使用已校验基础包刷新时保留继承组件字节、权限与来源记录。
+安装包内的 `manifest.json` 记录载荷与组件来源。当前正式版为 `0.2.8`。前端构建清单绑定源码提交、干净工作区、锁定依赖与产物摘要；原生打包器要求前端来自同一提交的锁定依赖构建。使用已校验基础包刷新时保留继承组件字节、权限与来源记录。
 
-`docs/` 仅维护当前正式版的使用、部署、API 契约（`docs/contracts/v1/`）与发行说明（`docs/releases/v0.2.7.md`）。
+`docs/` 仅维护当前正式版的使用、部署、API 契约（`docs/contracts/v1/`）与发行说明（`docs/releases/v0.2.8.md`）。

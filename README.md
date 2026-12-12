@@ -2,7 +2,7 @@
 
 LovestDNS 基于 [PaoPaoDNS](https://github.com/kkkgo/PaoPaoDNS)，将 DNS 解析、缓存观测、域名分流、DNS 广告过滤、查询记录与链路诊断整合到一个独立的 Web 控制台，提供 **Debian 12 / 13 amd64 原生 systemd 发行包** 以及源码构建的 **Docker 集成容器**。
 
-[下载 v0.2.7](https://github.com/Lovest20018/LovestDNS/releases/tag/v0.2.7) · [Debian 原生部署](docs/lovestdns-native-deployment.md) · [Docker / PVE 部署](docs/lovestdns-pve-deployment.md) · [发行说明](docs/releases/v0.2.7.md) · [全部文档](docs/README.md)
+[下载 v0.2.8](https://github.com/Lovest20018/LovestDNS/releases/tag/v0.2.8) · [Debian 原生部署](docs/lovestdns-native-deployment.md) · [Docker / PVE 部署](docs/lovestdns-pve-deployment.md) · [发行说明](docs/releases/v0.2.8.md) · [全部文档](docs/README.md)
 
 ## 控制台概览
 
@@ -32,11 +32,11 @@ WebUI 采用单主侧栏与统一顶部页签布局，支持明亮 / 深色 / �
 官方发行包面向 **Debian 12 / 13、Linux amd64、systemd**，运行时无需 Docker：
 
 ```sh
-curl -fL https://github.com/Lovest20018/LovestDNS/releases/download/v0.2.7/install.py -o install.py
+curl -fL https://github.com/Lovest20018/LovestDNS/releases/download/v0.2.8/install.py -o install.py
 curl -fL https://raw.githubusercontent.com/Lovest20018/LovestDNS/main/.env.native.example -o lovestdns-install.env
 chmod 600 lovestdns-install.env
 nano lovestdns-install.env
-sudo python3 install.py --version 0.2.7 --config ./lovestdns-install.env
+sudo python3 install.py --version 0.2.8 --config ./lovestdns-install.env
 sudo lovestdnsctl health
 ```
 
@@ -52,7 +52,7 @@ sudo lovestdnsctl health
 - **命令行升级**：
 
 ```sh
-sudo python3 install.py --version 0.2.7 --instance <实例名>
+sudo python3 install.py --version 0.2.8 --instance <实例名>
 ```
 
 默认实例省略 `--instance`。离线包校验摘要以同一 Release 附件为准。
@@ -78,7 +78,7 @@ sudo python3 install.py --version 0.2.7 --instance <实例名>
 
 ## 文档与开发
 
-- **使用与部署**：[发行说明](docs/releases/v0.2.7.md) · [Debian 原生部署](docs/lovestdns-native-deployment.md) · [Docker / PVE 部署](docs/lovestdns-pve-deployment.md) · [解析概览与 DNS 过滤](docs/dns-filtering.md) · [DNS 诊断](docs/dns-diagnostics.md) · [可选网关联动](docs/gateway-integration.md)
+- **使用与部署**：[发行说明](docs/releases/v0.2.8.md) · [Debian 原生部署](docs/lovestdns-native-deployment.md) · [Docker / PVE 部署](docs/lovestdns-pve-deployment.md) · [解析概览与 DNS 过滤](docs/dns-filtering.md) · [DNS 诊断](docs/dns-diagnostics.md) · [可选网关联动](docs/gateway-integration.md)
 - **开发与集成**：[开发与测试](integrated/README.md) · [集成 API](docs/integration-api.md) · [v1 API 契约](docs/contracts/v1/README.md) · [源码结构](docs/project-layout.md) · [脚本索引](scripts/README.md) · [验证范围](docs/verification.md)
 
 本地构建产物、真实配置、凭据、数据库与现场记录不进入公开仓库。本项目采用 [GNU GPLv3 许可](LICENSE)，保留上游归属与固定源码记录。

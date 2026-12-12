@@ -414,6 +414,7 @@ def test_typed_store_reads_without_evaluating_json_extract(tmp_path, monkeypatch
         monkeypatch.setattr(store, 'connect', traced_connection)
         overview = store.analytics(1, now=now)
         assert overview['total'] == 25 and overview['latency_samples'] == 20 and overview['p95_ms'] == 19
+        assert overview['p99_ms'] == 20 and overview['resolution_paths'] == []
         assert overview['blocked'] == 2 and overview['evaluated'] == 21
         assert overview['blocked_sources'] == [{'value': template['source_ip'], 'count': 2}]
         assert overview['latency_scopes'] == {'mosdns_entry_processing': 10, 'passive_entry_packet_interval': 10}
@@ -424,6 +425,32 @@ def test_typed_store_reads_without_evaluating_json_extract(tmp_path, monkeypatch
         monkeypatch.setattr(store, 'has_block_index', False)
         assert store.recent(decision='block')['events'] == blocked
         assert not json_calls
+
+
+def test_selected_resolution_paths_group_only_observed_events(tmp_path):
+    from runtime.filter_events import resolution
+    now = int(time.time())
+    template = dict(event(), observed_at=now - 1)
+    rows = [dict(template, resolution=resolution({'route': 'unbound_forward', 'upstream_ms': ms}))
+            for ms in (1.5, 2.5)]
+    rows += [dict(template, resolution=resolution({'route': 'mosdns_cache'})), template,
+             dict(template, outcome='no_response_observed', elapsed_ms=None,
+                  resolution=resolution({'route': 'forward_failed', 'upstream_ms': 10}))]
+    with closing(Store(tmp_path)) as store:
+        store.append(rows)
+        stats = store.analytics(1, now=now)
+        assert stats['total'] == 5 and stats['resolution_paths'] == [
+            {'route': 'unbound_forward', 'count': 2, 'mean_upstream_ms': 2},
+            {'route': 'forward_failed', 'count': 1, 'mean_upstream_ms': 10},
+            {'route': 'mosdns_cache', 'count': 1, 'mean_upstream_ms': None}]
+        assert store.recent()['events'][0]['resolution'] == rows[-1]['resolution']
+        store.has_typed_columns = False
+        assert store.analytics(1, now=now) == stats
+    for invalid in ({'route': 'mosdns_cache', 'upstream_ms': 1}, {'route': 'unbound_raw'},
+                    {'route': 'dnscrypt', 'upstream_ms': -1}, {'route': 'dnscrypt', 'upstream_ms': True},
+                    {'route': 'unknown', 'upstream_ms': 1}):
+        with pytest.raises(ValueError):
+            resolution(invalid)
 
 
 @pytest.mark.parametrize('operation', ['clear', 'prune'])

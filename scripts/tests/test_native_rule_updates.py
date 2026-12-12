@@ -184,6 +184,7 @@ def test_fetch_failure_writes_retry_state_without_changing_any_live_rule(rules, 
         rules.update(home, {"CNAUTO": "no", "UPDATE": "weekly"}, actions=core, downloader=failed)
     status = rules.load_status(core.state)
     assert status["phase"] == "failed" and status["consecutive_failures"] == 1
+    assert status["failed_step"] == "download"
     assert 59 <= status["next_attempt_at"] - status["completed_at"] <= 61
     assert not (core.state / "last-periodic-update").exists()
     assert (home / "named.cache").read_bytes() == b"bundled"
@@ -316,3 +317,94 @@ def test_retry_state_survives_process_restart_and_caps_backoff(rules, core):
     rules.write(core.state / rules.STATUS_NAME, json.dumps({
         "schema_version": 1, "phase": "running", "started_at": 1000}).encode())
     assert rules.next_attempt(core.state, 7 * 86400, 1050) < 1500
+
+
+@pytest.fixture
+def running(rules, core, monkeypatch):
+    from native import restart
+    calls = []
+    states = {"watcher": {"statename": "RUNNING"}}
+    def control(action, name):
+        states[name] = {"statename": "RUNNING" if action == "start" else "STOPPED"}
+        calls.append((action, name))
+    core.states = lambda: states
+    core.environment = lambda: {"CNAUTO": "no"}
+    core.control = control
+    core.wait_running = lambda name: calls.append(("wait", name))
+    core.probe = lambda: calls.append(("probe",))
+    monkeypatch.setattr(restart, "control", control)
+    monkeypatch.setattr(rules, "maintenance_locks", lambda *args, **kwargs: nullcontext())
+    target = core.temporary / "named.cache"
+    target.write_bytes(b". 3600 IN NS A.ROOT-SERVERS.NET.\n")
+    return target, core.data / "rule-assets/named.cache", calls
+
+
+@pytest.mark.parametrize("interruption", ["fsync", "between", "after", "probe"])
+def test_rule_generation_undo_and_retry(rules, core, running, tmp_path, interruption, monkeypatch):
+    target, asset, calls = running
+    before = target.read_bytes()
+    after = b". 3600 IN NS B.ROOT-SERVERS.NET.\n"
+    write = rules.write
+    def publish(path, value):
+        write(path, value)
+        if interruption == "fsync" and path == target:
+            raise OSError("directory sync failed after rename")
+        if (interruption == "between" and path == target) or (interruption == "after" and path == asset):
+            raise KeyboardInterrupt
+    with monkeypatch.context() as patch:
+        patch.setattr(rules, "write", publish)
+        if interruption == "probe":
+            patch.setattr(core, "probe", lambda: (_ for _ in ()).throw(KeyboardInterrupt()))
+        with pytest.raises(rules.RuleUpdateFailed if interruption == "fsync" else KeyboardInterrupt):
+            rules.apply(core, tmp_path, core.environment(), {"root_hints": after})
+    if interruption == "fsync":
+        assert not rules.rule_journal.pending(core)
+    else:
+        assert rules.rule_journal.pending(core)
+        core.control("stop", "watcher")
+        calls.clear()
+        assert rules.recover_pending(core)
+    assert not rules.recover_pending(core)
+    assert target.read_bytes() == before and not asset.exists()
+    assert ("probe",) in calls and core.states()["watcher"]["statename"] == "RUNNING"
+    calls.clear()
+    rules.apply(core, tmp_path, core.environment(), {"root_hints": after})
+    assert target.read_bytes() == asset.read_bytes() == after
+    assert ("start", "unbound-raw") in calls and ("probe",) in calls
+    assert not rules.rule_journal.pending(core)
+
+
+def test_recovery_at_boot_is_repeatable_and_checks_entire_generation(rules, core, running):
+    target, asset, _ = running
+    country = core.data / "Country-only-cn-private.mmdb"
+    asset.parent.mkdir()
+    original = {target: b"volatile", asset: b"old", country: b"previous"}
+    changed = {path: b"after" for path in original}
+    journal = rules.rule_journal
+    journal.begin(core, original, changed, None)
+    for path, data in changed.items():
+        path.write_bytes(data)
+    undo = journal.directory(core) / "country"
+    undo.write_bytes(b"invalid")
+    with pytest.raises(ValueError, match="undo data"):
+        journal.recover_boot(core)
+    assert asset.read_bytes() == country.read_bytes() == b"after"
+    undo.write_bytes(b"previous")
+    country.write_bytes(b"previous")  # a second crash during undo
+    assert journal.recover_boot(core) and not journal.recover_boot(core)
+    assert asset.read_bytes() == b"old" and country.read_bytes() == b"previous"
+    assert target.read_bytes() == b"after"  # fresh PrivateTmp is initialized separately
+
+
+def test_offline_retry_restores_pending_rules_before_download(rules, core, running, tmp_path):
+    target, _, calls = running
+    old = target.read_bytes()
+    rules.rule_journal.begin(core, {target: old}, {target: b"partial"}, None)
+    target.write_bytes(b"partial")
+    def offline(*args):
+        assert target.read_bytes() == old and ("probe",) in calls
+        raise OSError("offline")
+    with pytest.raises(rules.RuleUpdateFailed):
+        rules.update(tmp_path, core.environment(), actions=core, downloader=offline)
+    assert rules.load_status(core.state)["recovered_previous"]
+    assert not rules.rule_journal.pending(core)

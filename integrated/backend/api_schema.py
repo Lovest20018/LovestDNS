@@ -75,6 +75,10 @@ def openapi_document(version):
             "saving": nullable_number, "loading": nullable_number, "changes_since_save": nullable_number,
             "rdb_bytes": nullable_number, "disk_free_bytes": nonnegative, "storage_error": text, "warnings": array(text)}, ["scope", "warnings"]),
         "Runtime": obj({"schema_version": {"const": 1}, "sampled_at": timestamp, "interval_seconds": nonnegative, "ready": boolean,
+            "rule_update": obj({"phase": {"enum": ["running", "succeeded", "failed", "interrupted"]},
+                "failed_step": {"enum": ["recovery", "download", "ready", "apply", "record"]},
+                "last_success_at": timestamp, "next_attempt_at": timestamp, "recovery_pending": boolean},
+                ["phase", "recovery_pending"]),
             "core_healthy": boolean, "components": dictionary(ref("Component")), "layers": dictionary(ref("Layer")),
             "redis": ref("Redis"), "persistence": ref("Persistence"), "freshness": ref("Freshness"), "dns": ref("DnsListeners")},
             ["schema_version", "sampled_at", "ready", "core_healthy", "components", "layers", "freshness"]),
@@ -150,7 +154,13 @@ def openapi_document(version):
     filter_fields = {'action': {'enum': ['block', 'allow', 'pass']}, 'revision': revision,
                      'id': text, 'source': text, 'source_id': text, 'rule': text, 'until': integer}
     schemas['FilterDecision'] = obj(filter_fields, ['action', 'revision'])
-    schemas['QueryEvent'] = obj({**event_fields, 'filter': ref('FilterDecision')}, list(event_fields))
+    from runtime.filter_events import CACHE_ROUTES, FORWARD_ROUTES
+    route = {'enum': [*CACHE_ROUTES, *FORWARD_ROUTES]}
+    resolution = {'oneOf': [
+        {**obj({'route': {'enum': list(CACHE_ROUTES)}}, ['route']), 'additionalProperties': False},
+        {**obj({'route': {'enum': list(FORWARD_ROUTES)}, 'upstream_ms': {'type': 'number', 'minimum': 0, 'maximum': 30000}},
+               ['route', 'upstream_ms']), 'additionalProperties': False}]}
+    schemas['QueryEvent'] = obj({**event_fields, 'filter': ref('FilterDecision'), 'resolution': resolution}, list(event_fields))
     recording_fields = {'enabled': boolean, 'active': boolean, 'phase': {'enum': ['disabled', 'starting', 'recording', 'unavailable']},
         'reason': nullable_text, 'sampled_at': timestamp, 'session_id': text,
         'source': {'enum': ['linux_passive_entry_packets', 'mosdns_entry_events']}, 'scope': {'const': 'service_network_namespace'},
@@ -215,7 +225,10 @@ def openapi_document(version):
         'p95_ms': nullable_number,
         'buckets': array(bucket, maxItems=24), 'domains': rank, 'sources': rank,
         'evaluated': integer, 'blocked': integer, 'blocked_sources': rank}
-    schemas['QuerySummary'] = obj({**summary, 'device_sources': device_rank, 'blocked_device_sources': device_rank,
+    paths = array(obj({'route': route, 'count': integer, 'mean_upstream_ms': nullable_number},
+                      ['route', 'count', 'mean_upstream_ms']), maxItems=len(route['enum']))
+    schemas['QuerySummary'] = obj({**summary, 'p99_ms': nullable_number, 'resolution_paths': paths,
+                                  'device_sources': device_rank, 'blocked_device_sources': device_rank,
                                   'catalog_revision': bindings},
                                   list(summary))
     interval = {'enum': [0, 21600, 86400, 604800]}

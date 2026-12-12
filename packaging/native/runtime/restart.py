@@ -4,6 +4,7 @@ import time
 import xmlrpc.client
 
 from native.environment import validate
+from native import rule_journal
 from runtime.component import read_overrides
 from runtime.locking import CONFIG_FILES, CORE_RELOAD, DNS_FILTER, REDIS_SNAPSHOT, maintenance_locks
 from runtime.maintenance import ActionFailed
@@ -42,6 +43,10 @@ def stop(core):
 
 
 def preflight(core):
+    # The updater still owns the runtime backup until its journal is closed.
+    # Recheck under CORE_RELOAD before rotating backups or stopping services.
+    if rule_journal.pending(core):
+        raise ValueError('规则更新尚未完成，请等待恢复或在主机上重启原生服务')
     core.environment()
     validate(read_overrides(core.data / 'custom_env.ini'))
     before = core.states()

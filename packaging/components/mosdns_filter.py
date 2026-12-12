@@ -37,6 +37,22 @@ def replace(text, old, new):
 
 def patch(source):
     shutil.copytree(EXTENSION, source / 'pkg/dnsfilter')
+    for plugin in ('cache', 'forward'):
+        path = source / f'plugin/executable/{plugin}/{plugin}.go'
+        text = path.read_text(encoding='utf-8')
+        text = replace(text, '"context"', '"context"\n\t"github.com/IrineSistiana/mosdns/v5/pkg/dnsfilter"')
+        if plugin == 'cache':
+            text = replace(text, 'qCtx.SetResponse(cachedResp)',
+                           'qCtx.SetResponse(cachedResp)\n\t\tdnsfilter.CacheResult(qCtx, cachedResp, lazyHit)')
+        else:
+            text = replace(text, 'queryTimeout := defaultQueryTimeout',
+                           'started := dnsfilter.ForwardStart(qCtx)\n\tqueryTimeout := defaultQueryTimeout')
+            text = replace(text, 'return r, nil',
+                           'dnsfilter.ForwardResult(qCtx, started, r, u.cfg.Addr)\n\t\t\t\treturn r, nil')
+            if text.count('return nil, es') != 2:
+                raise ValueError('Frozen MosDNS forward failure paths changed')
+            text = text.replace('return nil, es', 'dnsfilter.ForwardResult(qCtx, started, nil, ""); return nil, es')
+        path.write_text(text, encoding='utf-8', newline='\n')
     for transport in ('udp', 'tcp'):
         path = source / f'pkg/server/{transport}.go'
         text = path.read_text(encoding='utf-8')
@@ -58,11 +74,13 @@ def patch(source):
         text = replace(text, signature, signature + f'\n\tfilter := dnsfilter.ForListener({args})')
         serve = f'if err := s.opts.DNSHandler.ServeDNS({context}, qCtx); err != nil {{'
         text = replace(text, indent + serve, indent + f'evaluation, filtered := filter.Begin({query})\n'
+                       + indent + 'evaluation.Track(qCtx)\n'
                        + indent + 'if filtered != nil {\n' + indent + '\tqCtx.SetResponse(filtered)\n'
                        + indent + '} else ' + serve)
         write = f'if _, err := {writer}; err != nil {{' + write_error
-        record = f'filter.Record(evaluation, {endpoint}, {query}, r)'
-        failure = f'filter.Record(evaluation, {endpoint}, {query}, nil)'
+        record = f'filter.Record(evaluation, {endpoint}, {query}, r, qCtx)'
+        failure = f'filter.Record(evaluation, {endpoint}, {query}, nil, qCtx)'
+        text = replace(text, serve, serve + '\n' + indent + '\t' + failure)
         if transport == 'udp':
             text = replace(text, write, write[:-1] + failure + '\n' + write_indent
                            + '} else {\n' + write_indent + '\t' + record + '\n' + write_indent + '}')
@@ -101,6 +119,8 @@ def build(output, go, archive=None, *, host_test=False, baseline=False, architec
                        'GOTOOLCHAIN': 'local', 'GOWORK': 'off', 'GOFLAGS': ''}
         if arch.name == 'amd64':
             environment['GOAMD64'] = 'v1'
+        if not baseline and system == platform.system().lower() and arch.name == 'amd64' and platform.machine().lower() in ('amd64', 'x86_64'):
+            subprocess.run([go, 'test', '-mod=readonly', './pkg/dnsfilter'], cwd=source, env=environment, check=True)
         subprocess.run([go, 'build', '-mod=readonly', '-trimpath', '-buildvcs=false',
                         '-o', str(target), '.'], cwd=source, env=environment, check=True)
         if not baseline:

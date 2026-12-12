@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/IrineSistiana/mosdns/v5/pkg/query_context"
 	"github.com/miekg/dns"
 )
 
@@ -16,29 +17,30 @@ type grant struct {
 }
 
 type event struct {
-	Token     string    `json:"token"`
-	Epoch     string    `json:"epoch"`
-	Sequence  uint64    `json:"sequence"`
-	Started   int64     `json:"started_us"`
-	Finished  int64     `json:"finished_us"`
-	Elapsed   float64   `json:"elapsed_ms"`
-	Transport string    `json:"transport"`
-	Client    string    `json:"client"`
-	Entry     string    `json:"entry"`
-	Name      string    `json:"name"`
-	Type      uint16    `json:"qtype"`
-	Class     uint16    `json:"qclass"`
-	Rcode     *int      `json:"rcode"`
-	Answers   int       `json:"answer_count"`
-	Addresses []string  `json:"addresses"`
-	Complete  bool      `json:"addresses_complete"`
-	Truncated bool      `json:"truncated"`
-	Decision  *decision `json:"filter,omitempty"`
+	Token      string      `json:"token"`
+	Epoch      string      `json:"epoch"`
+	Sequence   uint64      `json:"sequence"`
+	Started    int64       `json:"started_us"`
+	Finished   int64       `json:"finished_us"`
+	Elapsed    float64     `json:"elapsed_ms"`
+	Transport  string      `json:"transport"`
+	Client     string      `json:"client"`
+	Entry      string      `json:"entry"`
+	Name       string      `json:"name"`
+	Type       uint16      `json:"qtype"`
+	Class      uint16      `json:"qclass"`
+	Rcode      *int        `json:"rcode"`
+	Answers    int         `json:"answer_count"`
+	Addresses  []string    `json:"addresses"`
+	Complete   bool        `json:"addresses_complete"`
+	Truncated  bool        `json:"truncated"`
+	Decision   *decision   `json:"filter,omitempty"`
+	Resolution *resolution `json:"resolution,omitempty"`
 }
 
 // Record publishes the decision and the response of this very request. No DNS
 // ID or timestamp pairing with another stream is required.
-func (f *Filter) Record(e evaluation, transport string, client, listener net.Addr, local net.IP, q, r *dns.Msg) {
+func (f *Filter) Record(e evaluation, transport string, client, listener net.Addr, local net.IP, q, r *dns.Msg, ctx *query_context.Context) {
 	if e.grant == nil {
 		return
 	}
@@ -59,7 +61,8 @@ func (f *Filter) Record(e evaluation, transport string, client, listener net.Add
 		Token: g.token, Epoch: f.epoch, Sequence: f.sequence.Add(1),
 		Started: e.start.UnixMicro(), Finished: now.UnixMicro(), Elapsed: float64(now.Sub(e.start).Microseconds()) / 1000,
 		Transport: transport, Client: client.String(), Entry: entry,
-		Name: name, Type: question.Qtype, Class: question.Qclass, Addresses: []string{}, Complete: r != nil,
+		Resolution: selected(ctx, r),
+		Name:       name, Type: question.Qtype, Class: question.Qclass, Addresses: []string{}, Complete: r != nil,
 	}
 	if e.decision.Action != "" {
 		value.Decision = &e.decision

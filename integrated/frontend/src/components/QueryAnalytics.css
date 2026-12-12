@@ -1,4 +1,8 @@
 @layer pages {
+.analytics-paths { padding:0 14px; border-radius:10px; background:var(--ui-surface-soft); min-width:0; }
+.analytics-paths summary { padding:13px 0; cursor:pointer; line-height:1.6; font-weight:600; }
+.analytics-paths strong { color:var(--ui-warning); }
+.analytics-paths .suite-note { margin:10px 0 14px; }
 .query-analytics, .analytics-panels { display:grid; gap:16px; min-width:0; }
 .analytics-heading, .query-analytics-actions, .query-analytics-chart-heading, .query-analytics-key { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
 .analytics-heading, .query-analytics-chart-heading { justify-content:space-between; }

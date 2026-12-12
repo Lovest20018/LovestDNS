@@ -34,6 +34,13 @@ export type FilterCheck = Omit<FilterDecision, 'action'> & { action: FilterDecis
 
 export const filterLabels = { block: '拦截', allow: '放行', pass: '继续解析', disabled: '过滤已关闭' };
 
+export function retainSourceDrafts<T>(previous: Map<string, T>, state: Pick<FilterState, 'available' | 'sources'>) {
+  if (!state.available || !previous.size) return previous;
+  const ids = new Set(state.sources.map(source => source.id));
+  if ([...previous.keys()].every(id => ids.has(id))) return previous;
+  return new Map([...previous].filter(([id]) => ids.has(id)));
+}
+
 const object = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 const number = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0;

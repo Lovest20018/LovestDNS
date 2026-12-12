@@ -93,7 +93,8 @@ export default function SuiteFiltering() {
         </div>
           {state.mode === 'recursive' && <Notice>当前使用纯递归入口。切换到 MosDNS 分流模式后可使用过滤。</Notice>}
           {state.mode === 'unavailable' && <Notice tone="warning">尚未连接支持过滤的 MosDNS 入口。</Notice>}
-          {state.available && state.live_revision !== state.revision && <Notice tone="warning">解析核心与已保存的过滤版本不同，服务正在核对。</Notice>}
+          {state.available && state.live_revision !== state.revision && <Notice tone="warning">已保存版本 <code>{state.revision.slice(0, 12) || '初始'}</code> 尚未生效，解析核心仍使用版本 <code>{state.live_revision?.slice(0, 12) || '未知'}</code>。请刷新过滤状态并查看最近任务。</Notice>}
+          {state.available && state.jobs[0]?.phase === 'failed' && <Notice tone="warning">最近一次过滤任务失败，{state.jobs[0].message}</Notice>}
         </div>
         {draft && showPreview && <div className="dns-filter-review">
           <Preview key={draft.id} draft={draft} focus={preview === draft.id} disabledBy={disabledBy} apply={perform} />

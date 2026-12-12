@@ -418,6 +418,9 @@ try {
   })()`), 'Each gateway field should fill the form on phones');
   await screenshot('gateway-settings-320-light.png');
   await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 960, deviceScaleFactor: 1, mobile: false });
+  await control({ gateway_conflict: true });
+  await click('测试连接');
+  await wait("document.body?.textContent.includes('网关观测状态已改变')");
   await click('测试连接');
   await wait("document.body?.textContent.includes('连接测试通过')");
   await nav('查看网关观测 →', '#gateway-integration');
@@ -493,8 +496,12 @@ try {
   assert(!await evaluate("JSON.stringify([localStorage,sessionStorage,location.href]).includes('synthetic-gateway-observer-token-only')"));
   await evaluate('window.confirm = () => false');
   await nav('外部接入', settingsNav);
+  await control({ advance_gateway: true });
   await nav('网关联动', settingsNav);
   await wait(`document.querySelector('${gatewayToken}')?.value === 'synthetic-gateway-observer-token-only'`);
+  await wait("document.body.textContent.includes('编辑期间网关配置已变化')");
+  assert(await evaluate("document.querySelector('.suite-gateway-settings button.btn-primary').disabled"));
+  await click('已核对，保留草稿');
   await click('保存并启用');
   await wait("document.body?.textContent.includes('联动已启用')");
   assert.equal((await gatewayConfig()).enabled, true);

@@ -16,6 +16,22 @@ from runtime.query_wire import RCODES, TYPES
 MAX_EVENT_BYTES = 4096
 READ_TIMEOUT = 1.0
 POLL_INTERVAL = .2
+CACHE_ROUTES = ("mosdns_cache", "mosdns_stale")
+FORWARD_ROUTES = ("unbound_raw", "unbound_forward", "dnscrypt", "dnscrypt_socks", "other_upstream", "forward_failed")
+
+
+def resolution(value):
+    """Only accept fixed local route labels and bounded exchange durations."""
+    if not isinstance(value, dict):
+        raise ValueError("invalid_resolution")
+    route = value.get("route")
+    if route in CACHE_ROUTES and set(value) == {"route"}:
+        return {"route": route}
+    elapsed = value.get("upstream_ms")
+    if (route in FORWARD_ROUTES and set(value) == {"route", "upstream_ms"}
+            and type(elapsed) in (int, float) and 0 <= elapsed <= 30000):
+        return {"route": route, "upstream_ms": round(elapsed, 3)}
+    raise ValueError("invalid_resolution")
 
 
 def address(value):
@@ -81,6 +97,12 @@ def decode(value):
             if verdict.get('until'):
                 decision['until'] = verdict['until']
         result['filter'] = decision
+    if "resolution" in value:
+        trace = resolution(value["resolution"])
+        if ((verdict and verdict['action'] == 'block') or
+                (code is None and trace['route'] != 'forward_failed')):
+            raise ValueError("inconsistent_resolution")
+        result["resolution"] = trace
     return result
 
 
