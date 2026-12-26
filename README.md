@@ -4,11 +4,27 @@
 
 LovestDNS 在本机做递归解析和缓存，也能按域名选择加密转发或指定上游。遇到网页打不开、设备频繁请求某个域名，或广告过滤误拦截时，可以从控制台查到具体请求，再决定要改哪条规则。
 
-[下载 v1.0.0](https://github.com/Lovest20018/LovestDNS/releases/tag/v1.0.0) · [安装与回退](docs/lovestdns-native-deployment.md) · [发行说明](docs/releases/v1.0.0.md) · [与 PaoPaoDNS 的区别](docs/paopaodns-comparison.md) · [全部文档](docs/README.md)
+[下载 v1.0.0](https://github.com/Lovest20018/LovestDNS/releases/tag/v1.0.0) · [部署指南](docs/lovestdns-native-deployment.md) · [发行说明](docs/releases/v1.0.0.md) · [与 PaoPaoDNS 的区别](docs/paopaodns-comparison.md) · [全部文档](docs/README.md)
 
-> **v1.0.0 正式版** 适用于 Debian 12 / 13 amd64，安装和运行无需 Docker。已有实例请先备份，再按下方升级步骤操作，不要用示例配置覆盖原设置。
+> **v1.0.0 正式版** 适用于 Debian 12 / 13 amd64，使用 systemd 管理，安装和运行无需 Docker。
 
-**快速入口**　[首次安装](#首次安装到-debian) · [已有实例升级](#已有原生实例升级) · [离线安装](docs/lovestdns-native-deployment.md#离线安装) · [迁移容器数据](docs/paopaodns-comparison.md)
+**准备新装？** 直接看[首次安装](#首次安装到-debian)或[离线安装](docs/lovestdns-native-deployment.md#离线安装)。
+
+**正在用 PaoPaoDNS？** 先看[两者的区别](#与-paopaodns-的区别)，再按[迁移步骤](docs/paopaodns-comparison.md#用-lovestdns-替换-paopaodns)准备数据和切换客户端。
+
+## 与 PaoPaoDNS 的区别
+
+两者都支持 Unbound 递归、Redis 持久化缓存、DNSCrypt 加密转发和按域名分流。主要差别在部署方式、日常管理和排查问题的手段。
+
+| 使用场景 | PaoPaoDNS | LovestDNS v1.0.0 |
+| --- | --- | --- |
+| 部署 | Docker 或 Compose，多架构镜像，挂载 `/data` | Debian amd64 原生包，systemd 服务，自带中文 Web 控制台 |
+| 改分流规则 | 修改容器变量、列表和配置文件 | 在网页编辑、校验并查看生效状态，可比较和恢复历史配置 |
+| 查一台设备为什么打不开网站 | 查看组件日志和调试标记 | 按设备、域名、耗时筛选请求，查看有记录的解析路径，主动对照不同上游 |
+| 处理误拦截 | 排查 Hosts 和自定义规则 | 预览过滤订阅、查看命中原文，临时或永久放行 |
+| 内网反查 | 私网反查未命中时可能继续转发 | 默认保留私有反查区，已有内网 PTR 服务时需核对转发配置 |
+
+依赖 ARM 镜像或现有容器编排时，可继续使用 PaoPaoDNS。完整对照见[默认解析行为、端口和模板兼容性](docs/paopaodns-comparison.md)。
 
 ## 先看你想解决什么问题
 
@@ -18,7 +34,7 @@ LovestDNS 在本机做递归解析和缓存，也能按域名选择加密转发�
 | 开启过滤后，某个应用不能登录 | 在「广告过滤」查看命中的订阅和规则原文。临时放行对本实例全部设备生效。等客户端缓存过期后复测。 |
 | 内网域名要交给指定服务器 | 在「域名分流」设置转发目标和域名列表，再用主动查询核对应答。 |
 | 想知道为什么偶尔很慢 | 在「概览」打开耗时至少 1 秒的查询，对照缓存、递归和转发记录。 |
-| 改完配置后出现异常 | 在「维护」比较配置版本，按需恢复。升级前另做完整备份，保留原安装包。 |
+| 改完配置后出现异常 | 在「维护」比较配置版本，按需恢复。重要配置另做异机备份。 |
 
 查询记录和广告过滤默认关闭。开启查询记录后，最多保留 24 小时或 10 万条，以先达到者为准。经路由器转发时，看到的来源可能只有路由器。缺少路径证据时，控制台会显示未知。
 
@@ -29,20 +45,13 @@ LovestDNS 在本机做递归解析和缓存，也能按域名选择加密转发�
 
 两种模式都支持 Redis 持久化缓存。详见[查询路径与缓存指标](docs/dns-diagnostics.md)和[过滤规则与放行](docs/dns-filtering.md)。
 
-## 已有原生实例升级
+## 替换正在运行的 PaoPaoDNS
 
-旧版本已从 GitHub Releases 下架。升级前请备份配置、数据和状态目录，保留原安装包和本机回退点。优先在「系统设置 → 软件更新」选择正式版。已运行相同或更新版本时，请勿重复执行以下升级命令。
+LovestDNS 自带 DNS 核心，会独立监听端口。**如需导入原来的数据，请在首次安装前准备好副本。** 安装完成后再加 `--import-data` 无法补做导入。
 
-从旧版升级到 v1.0.0 时，可在空目录执行以下命令。**不要传入首次安装的样例配置**，`--config` 会覆盖同名设置。命名实例请在安装命令末尾加上原来的 `--instance 实例名`，并用对应的 `lovestdns-实例名ctl` 检查健康。
-
-```sh
-set -e
-curl -fL https://github.com/Lovest20018/LovestDNS/releases/download/v1.0.0/install.py -o install.py
-curl -fL https://github.com/Lovest20018/LovestDNS/releases/download/v1.0.0/install.py.sha256 -o install.py.sha256
-sha256sum -c install.py.sha256
-sudo python3 install.py --version 1.0.0
-sudo lovestdnsctl health
-```
+1. **保留原服务。** 记录容器端口、环境变量和挂载位置。暂停写入后复制完整的 `/data`，保留原容器和原卷。两套服务不要共用可写目录。
+2. **单独试运行。** 优先用另一台主机或独立地址。同机试运行可暂用 `15353`，同时检查内部端口。按[迁移指南](docs/paopaodns-comparison.md#用-lovestdns-替换-paopaodns)安装并导入副本，另行核对 Compose 环境变量。
+3. **验证后切换。** 测试 UDP、TCP、内网域名、PTR 和指定转发。确认新服务在目标地址的 53 端口可用，再改路由器或客户端 DNS。发现异常时切回原容器。
 
 ## 首次安装到 Debian
 
@@ -81,11 +90,10 @@ sudo lovestdnsctl health
 
 先把一台设备的 DNS 设为服务器的局域网地址，访问常用网站并验证内网域名。确认解析正常后，再通过路由器将 DNS 地址下发给其他设备。
 
-## 更新和维护
+## 日常维护
 
-- **软件升级**在「系统设置 → 软件更新」中确认。升级会短暂重启 DNS 和网页，失败时尝试回退。软件更新代理仅用于检查和下载软件。
-- **规则库更新**由 `UPDATE` 单独控制。广告订阅支持预览和复核，应用前可查看不支持的规则。
-- **备份与恢复**请保留异机副本。主机上的配置历史、Redis 快照和版本回退点分别用于不同场景，详见[日常维护](docs/lovestdns-native-deployment.md#日常维护升级与回退)。
+- 规则库更新周期由 `UPDATE` 控制。广告过滤订阅可先预览，确认规则后再应用。
+- 在「维护」中核对配置历史。请另行备份配置、数据和状态目录，详见[主机维护与备份](docs/lovestdns-native-deployment.md#主机维护与备份)。
 
 ## 项目与许可
 

@@ -37,12 +37,80 @@ LovestDNS 独立维护源码、版本和发行包。它自带 DNS 核心，安�
 
 例如，看到一条 `NXDOMAIN` 时，可以先查当次请求的过滤判定。域名本身不存在也会得到该响应码，单凭响应码无法确认拦截。操作见[过滤与放行](dns-filtering.md)。
 
-## 从上游迁移前核对
+## 用 LovestDNS 替换 PaoPaoDNS
+
+**只想换服务、无需保留旧规则和缓存？** 按[首次安装](../README.md#首次安装到-debian)部署到新地址，然后直接执行下方的[验证和切换](#验证和切换)。需要保留原数据时，先完成下列准备。
+
+### 迁移前检查
 
 1. **确认平台和端口。** v1.0.0 正式包面向 Debian 12/13 amd64。Ubuntu 22.04/24.04/26.04 LTS 仅供实验，待实机验证。原生实例默认监听 `0.0.0.0:53`（UDP/TCP），控制台默认监听 `127.0.0.1:8123`。与原容器并行验证时，先在[实例环境文件](../.env.native.example)中调整 `DNS_BIND_ADDRESS` 或 `SUITE_DNS_PORT`，避免争用端口。
 2. **核对依赖内部端口的设备。** 若网关原来直连容器的转发缓存端口 `5304`，原生实例默认只在回环地址提供该服务。需要局域网访问时核对 `FORWARD_BIND_ADDRESS`。修改 `INTERNAL_PORT_BASE` 后，转发端口随之变为基准值加 3。
 3. **分开迁移文件和环境变量。** 首次安装且目标数据目录为空时，可用 `--import-data` 导入原 `/data` 的一致离线副本。默认实例将数据保存在 `/var/lib/lovestdns/data`。另行核对 Compose 或 `docker run` 中传入的变量，主机监听与资源参数写入 `/etc/lovestdns/lovestdns.env`。
-4. **检查旧模板和实际应答。** 已知旧默认模板会使用随包版本，改过的 `mosdns.yaml`、`unbound.conf`、`redis.conf` 和 `dnscrypt.toml` 会优先沿用用户副本。先检查兼容提示，再测试常用域名、指定转发和内网 PTR，确认后再切换客户端。完整步骤见[原生部署](lovestdns-native-deployment.md)。
+4. **检查旧模板和实际应答。** 已知旧默认模板会使用随包版本，改过的 `mosdns.yaml`、`unbound.conf`、`redis.conf` 和 `dnscrypt.toml` 会优先沿用用户副本。先检查兼容提示，再测试常用域名、指定转发和内网 PTR，确认后再切换客户端。
+
+### 准备独立数据副本
+
+优先选用另一台 Debian 主机，先让原容器继续为其他设备提供服务。记录原容器名称、镜像版本、启动参数、挂载和路由器下发的 DNS 地址。保留原卷和 Compose 文件。复制期间原容器要短暂停机，请先安排可用的备用 DNS。
+
+下面的命令在原 Docker 主机执行。把 `paopaodns` 改为实际容器名。示例使用新建的私有目录，复制的是 `/data` 下的内容，包括隐藏文件。复制失败时也会尝试启动原容器，失败的副本不能用于安装。
+
+```sh
+set -e
+container=paopaodns
+snapshot=$(mktemp -d)
+mkdir "$snapshot/data"
+sudo docker stop --time 60 "$container"
+if ! sudo docker cp "$container:/data/." "$snapshot/data/"; then
+  sudo docker start "$container"
+  exit 1
+fi
+sudo docker start "$container"
+printf '数据副本位于 %s/data\n' "$snapshot"
+sudo du -sh "$snapshot/data"
+```
+
+确认原容器恢复应答，再将副本通过受保护的方式传到新主机。下例假定副本位于 `/srv/paopaodns-copy/data`，该目录下应直接放置原规则及缓存文件。检查自定义模板和符号链接，避免引用原容器专用路径。副本生成后若修改原规则，切换前需核对并补齐这些改动。
+
+### 首次安装并导入
+
+在新主机空目录执行。编辑环境文件时，将 `DNS_BIND_ADDRESS` 设为本机固定内网地址。对照旧配置核实 `CNAUTO`、`IPV6`、`UPDATE`、自定义上游及资源限制。不要把整份 Compose 文件当作安装环境文件。
+
+```sh
+set -e
+base=https://github.com/Lovest20018/LovestDNS/releases/download/v1.0.0
+curl -fL "$base/install.py" -o install.py
+curl -fL "$base/install.py.sha256" -o install.py.sha256
+sha256sum -c install.py.sha256
+curl -fL https://raw.githubusercontent.com/Lovest20018/LovestDNS/v1.0.0/.env.native.example -o lovestdns-install.env
+chmod 600 lovestdns-install.env
+vi lovestdns-install.env
+sudo python3 install.py --version 1.0.0 --config ./lovestdns-install.env \
+  --import-data /srv/paopaodns-copy/data
+sudo lovestdnsctl health
+```
+
+同机试运行时，如旧容器已占用 53，请在安装前把 `SUITE_DNS_PORT` 临时改为 `15353`。分流模式还需检查 `5301–5304`，冲突时将 `INTERNAL_PORT_BASE` 设为另一组连续四个空闲端口的起始值。控制台默认监听本机 `8123`，参见[登录方法](../README.md#首次安装到-debian)。
+
+### 验证和切换
+
+从一台测试设备执行下列命令，将示例地址和端口换成实际值。`dig` 在 Debian 的 `dnsutils` 包中提供。
+
+```sh
+server=192.0.2.53
+port=53
+dig @"$server" -p "$port" www.baidu.com A
+dig @"$server" -p "$port" www.baidu.com A +tcp
+dig @"$server" -p "$port" www.example.org AAAA
+```
+
+- 确认 UDP 和 TCP 均有应答。再用自己的内网域名、指定转发域名、强制递归列表和 `dig -x` 反查做对照。结合 IPv6 和过滤策略判断应答，公网 CDN 地址可能不同。
+- 在控制台核对模板兼容提示和分流规则。按需打开查询记录，用一台测试设备复现请求。若入口为纯递归模式，MosDNS 的分流和广告过滤不会生效。
+- **另一台主机**可先只改一台设备的 DNS。验证通过后，再改路由器的 DHCP、IPv6 DNS 通告和静态配置，确认设备已使用新地址。
+- **同机复用 53 端口**时，先阻止旧容器随主机自动启动并记录原策略，停止原容器。将 `/etc/lovestdns/lovestdns.env` 中的 `SUITE_DNS_PORT` 改回 `53`，运行 `sudo lovestdnsctl restart` 和 `sudo lovestdnsctl health`，再用 53 端口复测。普通客户端通过 DHCP 获取 DNS 地址时不能指定 `15353`。
+
+### 切回 PaoPaoDNS
+
+若解析结果不符合预期，保留新实例数据用于排查。两台主机并行运行时，确认原服务正常后，把路由器和设备的 DNS 改回原地址。若同机共用端口，先执行 `sudo systemctl disable --now lovestdns.service` 释放端口并防止重启后抢占，再用原卷和启动参数启动原容器，恢复原自启策略。用同一组 UDP、TCP、内网正反查用例复测。不要把新服务写过的数据覆盖回原卷。
 
 ## 源码对照
 

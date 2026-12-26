@@ -22,7 +22,7 @@ Ubuntu 三个版本仅供实验，均待真实 Ubuntu 主机复验，包括 syst
 
 ## 在线安装与离线包入口
 
-**仅用于首次安装正式版。** 已有实例请直接看[升级与回退](#日常维护升级与回退)。升级时省略 `--config` 以保留现有设置。离线环境请使用下方本地安装包方式。
+以下命令用于全新安装。**需要从 PaoPaoDNS 导入数据时，先读[替换步骤](paopaodns-comparison.md#用-lovestdns-替换-paopaodns)，在首次安装时选择导入。** 如果只打算重新配置，直接按下列步骤安装即可。下载前准备空目录，编辑时将 `DNS_BIND_ADDRESS` 设为本机固定内网地址。
 
 ```sh
 set -e
@@ -57,7 +57,7 @@ sudo python3 install.py --package ./lovestdns-native-debian-amd64.tar.gz --sha25
 sudo lovestdnsctl health
 ```
 
-离线升级已有实例时，去掉命令末尾的 `--config ./lovestdns-install.env`，命名实例还要指定原实例名并使用相应的控制命令。
+从 PaoPaoDNS 迁移时，在上述安装命令末尾追加 `--import-data` 和独立数据副本的绝对路径。只在目标数据目录为空的首次安装时导入。
 
 - `--instance <名称>`：部署独立命名实例（例如 `--instance validation`）。
 - `--import-data /path/to/offline-copy`：仅在首次安装且目标数据目录为空时导入已一致化的独立数据副本。
@@ -116,45 +116,22 @@ sudo lovestdns-validationctl health
 - 每轮下载先完成完整性与格式校验（根提示 MD5、其余三项 SHA-256、XZ 解压大小限制、GeoIP 格式及全局标记内嵌 SHA-512），仅允许白名单内的 HTTPS 上游与 CDN（支持 GitHub 内容 API 回退；配置 SOCKS5 时优先经代理下载，失败自动回退直连）。
 - 校验失败保持当前活动规则；替换前获取维护锁并备份活动文件、暂停文件监听、原子替换并重载。加载失败尝试恢复旧文件，不停止 Redis 且不清空缓存。结果保存在 `state/rule-update.json`，可在 **维护 → 组件日志（updater）** 查看详情。
 
-## 日常维护、升级与回退
+## 主机维护与备份
 
-### 网页在线升级
-
-旧版发行附件已下架。升级前备份配置、数据和状态，保留原安装包和本机回退点。回退依靠本机保存的版本与备份。
-
-在 **系统设置 → 软件更新** 点击 **检查更新**，核对更新通道、目标版本与发行说明，确认后启动升级。网页仅提供升级到更新版本的操作：
-
-- 默认跟踪 `Lovest20018/LovestDNS` 最新正式版（`stable` 通道），要求同时存在 amd64 发行包与 `.sha256` 文件；主动切换 `preview` 通道后可在最近 20 条发布记录中检查完整发行版（含预发布版）。
-- 更新前绑定已校验摘要，安装由独立 systemd 单元（`lovestdns[-实例名]-update.path` / `-update.service`）在后台执行。升级期间暂停配置与维护写入，重启时 DNS 和控制台会短暂中断。关闭浏览器不影响主机完成升级。
-- 版本说明见 [v1.0.0 发行说明](releases/v1.0.0.md) · [已知限制](roadmap.md)。
-
-### 更新通道与专用代理
-
-在同一页的 **更新通道与代理** 区域选择正式版或预览版通道，并配置直连、HTTP CONNECT 或 SOCKS5 代理（仅接受 IPv4/IPv6 地址与端口，可选账号密码）：
-
-- SOCKS5 由代理解析 GitHub 域名，HTTP 使用 CONNECT 并端到端校验目标站点 TLS 证书。
-- 该代理仅作用于软件更新检查、校验文件与发行包下载，不影响主机网关、DNS 分流或规则库更新。
-- 设置写入 `updates/network.json`（`0600` 权限），页面不回显已保存密码；保留在 `updates` 目录中，不随 `state` 回退被旧配置覆盖。
-
-### 命令行升级与主机维护
+默认实例可用下列命令检查状态。命名实例请换成对应的 `lovestdns-实例名ctl`。
 
 ```sh
-# 在线升级指定版本（默认实例可省略 --instance）
-sudo python3 install.py --version 1.0.0 --instance <实例名>
-
-# 常用主机控制命令
 sudo lovestdnsctl status
 sudo lovestdnsctl health
-sudo lovestdnsctl restart
 sudo lovestdnsctl logs
-sudo lovestdnsctl password
-sudo lovestdnsctl upgrade /path/to/lovestdns-native-debian-amd64.tar.gz --sha256 <已核对的SHA-256>
-sudo lovestdnsctl rollback
 sudo lovestdnsctl prune --dry-run
 ```
 
-- **事务与断电恢复**：升级先校验安装包与依赖，再停止当前实例并将配置、数据、状态与 unit 生成一致备份，每一步写入私有 `/opt/lovestdns/transaction.json`。若升级途中意外断电，开机时 `lovestdns-recovery.service` 会先于主服务恢复未提交状态或完成已提交回退。新版本通过启动与真实 DNS 协议探测后才正式提交。
-- **显式回退与保留策略**：`rollback` 恢复指定备份，并将被替换的当前配置与数据保存到 `backups/pre-rollback-*` 作为反向回退点。升级成功后按策略清理超量历史备份（运行版本、当前回退点与保留备份引用的版本受保护，默认额外保留最近 2 份备份与 2 个未引用版本）；可使用 `--keep-backups`、`--keep-releases` 与 `--dry-run` 调整或预览。本机备份不能替代异机备份。
+`prune --dry-run` 只预览本机历史备份和版本的清理范围。默认额外保留最近两份备份及两个未引用版本。请在数据停止写入或取得一致性快照后，另行备份 `/etc/lovestdns/` 下的配置以及 `/var/lib/lovestdns/` 下的数据和状态。备份可能含有凭据和查询记录，请限制访问权限，并另存异机副本。
+
+从容器迁移时，还要保留原容器、卷及启动参数。需要恢复原服务时请按[切回 PaoPaoDNS](paopaodns-comparison.md#切回-paopaodns)操作。原生实例的本机回退点无法恢复 Docker 容器。
+
+参见 [v1.0.0 发行说明](releases/v1.0.0.md) 和[已知限制](roadmap.md)。
 
 ## 来源设备的 MAC 建议
 
@@ -164,8 +141,6 @@ sudo lovestdnsctl prune --dry-run
 - 子网重叠、网关或共享 MAC 会阻止自动确认；静态或陈旧邻居条目仅供查看；IPv6 链路本地地址可继续手工备注。确认后的绑定作为手工绑定保存，且设备在暂时无绑定 IP 时可保留已确认的 MAC。
 
 ## 网页配置
-
-旧实例可以直接升级。安装器读取旧环境文件时忽略 `WEB_UI_TOKEN` 和 `SUITE_READ_TOKEN`，重写时省略两项。回退备份保留原始配置，须按敏感数据保护。旧网关状态文件随状态目录备份，服务不加载其内容。
 
 - **日常配置生效**：在 **解析配置** 与 **域名分流** 中修改参数、域名列表、TTL 规则及高级文件，所有写操作均带并发版本校验（防止多窗口覆盖）与未保存草稿保护：
   - 基础参数、`custom_env.ini`、`unbound_custom.conf` 保存后在 **解析配置 → 配置状态** 执行 **重启 DNS 核心**，任务先确认 Redis 快照再重建核心组件（Web 与登录会话不中断）；若初始化失败自动恢复旧运行配置。

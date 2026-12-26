@@ -1,12 +1,13 @@
 # LovestDNS 文档目录
 
-当前源码版本（`v1.0.0`）已正式发布，支持 Debian 12 / 13 amd64。可从 [GitHub Releases](https://github.com/Lovest20018/LovestDNS/releases/tag/v1.0.0) 下载安装器、原生包和校验文件。已有原生实例请先看[升级与回退](lovestdns-native-deployment.md#日常维护升级与回退)。
+当前源码版本（`v1.0.0`）已正式发布，支持 Debian 12 / 13 amd64。可从 [GitHub Releases](https://github.com/Lovest20018/LovestDNS/releases/tag/v1.0.0) 下载安装器、原生包和校验文件。
 
 ## 安装与使用
 
-- [与上游 PaoPaoDNS 的区别](paopaodns-comparison.md)（共同能力、解析行为变化、部署取舍与迁移清单）
-- [v1.0.0 发行说明](releases/v1.0.0.md)：主要功能、安装与已有用户注意事项。
-- [Debian 原生部署](lovestdns-native-deployment.md)：安装、命名实例、离线包、在线升级、更新代理、规则更新、备份与回退。
+- [与上游 PaoPaoDNS 的区别](paopaodns-comparison.md)（共同能力、默认解析行为、部署与维护差异）
+- [用 LovestDNS 替换 PaoPaoDNS](paopaodns-comparison.md#用-lovestdns-替换-paopaodns)（离线复制、首次导入、并行测试、切换与恢复原容器）
+- [v1.0.0 发行说明](releases/v1.0.0.md)：主要功能、新装与迁移入口。
+- [Debian 原生部署](lovestdns-native-deployment.md)：安装、命名实例、离线包、端口分配、规则更新与主机维护。
 - [解析概览与 DNS 过滤](dns-filtering.md)：查询记录、趋势统计、拦截订阅、白名单订阅与放行追踪。
 - [DNS 诊断](dns-diagnostics.md)：主动查询、多链路对照、健康检查与报告导入导出。
 - [已知限制与后续工作](roadmap.md)：当前适用范围、恢复边界与后续计划。
