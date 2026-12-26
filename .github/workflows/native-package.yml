@@ -1,0 +1,160 @@
+name: Build Debian native package
+
+on:
+  workflow_call:
+    inputs:
+      lifecycle:
+        type: boolean
+        required: true
+      reviewed_dnscrypt:
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - 'packaging/native/**'
+      - 'install.py'
+      - 'scripts/build-native-package.py'
+      - '.github/workflows/native-package.yml'
+  workflow_dispatch:
+    inputs:
+      reviewed_dnscrypt:
+        description: Include the reviewed combined DNSCrypt variant
+        type: boolean
+        default: false
+      lifecycle:
+        description: Test fresh installation, upgrade and rollback in disposable Debian 12 and 13 guests
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: |
+            integrated/backend/requirements.txt
+            integrated/tests/requirements.txt
+            packaging/native/requirements.lock.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: integrated/frontend/package-lock.json
+      - run: python -m venv .build/native-tools
+      - run: .build/native-tools/bin/python -m pip install -r integrated/backend/requirements.txt -r integrated/tests/requirements.txt
+      - run: python scripts/check-version-consistency.py
+      - run: .build/native-tools/bin/python -m pytest integrated/tests scripts/tests -q
+      - run: python scripts/build-integrated-ui.py
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: true
+          cache-dependency-path: |
+            packaging/mosdns-filter.lock.json
+            packaging/dnscrypt-source.lock.json
+      - run: python packaging/components/mosdns_filter.py --output .build/mosdns-filter
+      - run: .build/native-tools/bin/python scripts/test-dns-filter.py --mosdns .build/mosdns-filter/mosdns-filter
+      - uses: actions/cache@v4
+        with:
+          path: .build/component-downloads
+          key: component-downloads-${{ runner.os }}-${{ hashFiles('packaging/components.lock.json', 'packaging/components/runtime-licenses.json') }}
+      - run: .build/native-tools/bin/python scripts/build-components.py --output .build/components-bundle
+      - name: Build reviewed DNSCrypt variant
+        if: inputs.reviewed_dnscrypt
+        shell: bash
+        run: |
+          .build/native-tools/bin/python - <<'PY'
+          import json
+          from pathlib import Path
+          import shutil
+          from urllib.request import urlopen
+
+          lock = json.loads(Path('packaging/dnscrypt-source.lock.json').read_text())
+          work = Path('.build/dnscrypt-source')
+          work.mkdir()
+          for name in ('source', 'toolchain'):
+              with urlopen(lock[name]['url'], timeout=60) as response, (work / f'{name}.tar.gz').open('wb') as output:
+                  shutil.copyfileobj(response, output)
+          PY
+          .build/native-tools/bin/python scripts/build-dnscrypt-source.py \
+            --source-archive .build/dnscrypt-source/source.tar.gz \
+            --toolchain-archive .build/dnscrypt-source/toolchain.tar.gz \
+            --work .build/dnscrypt-source/build --variants combined
+      - name: Build native package
+        shell: bash
+        env:
+          REVIEWED_DNSCRYPT: ${{ inputs.reviewed_dnscrypt }}
+          candidate_version: "1.0.0"
+        run: |
+          extra=()
+          if [[ "$REVIEWED_DNSCRYPT" == true ]]; then
+            extra=(--dnscrypt-source-candidate .build/dnscrypt-source/build/combined)
+          fi
+          extra+=(--version "$candidate_version")
+          .build/native-tools/bin/python scripts/build-native-package.py \
+            --components-bundle .build/components-bundle --mosdns-filter .build/mosdns-filter \
+            --frontend-dist .build/integrated-web/dist --output .build/lovestdns-native-debian-amd64.tar.gz "${extra[@]}"
+      - name: Verify distributable through the production installer
+        shell: bash
+        run: |
+          digest=$(cut -d ' ' -f 1 .build/lovestdns-native-debian-amd64.tar.gz.sha256)
+          python install.py --package .build/lovestdns-native-debian-amd64.tar.gz --sha256 "$digest" --download-only .build/verified-native
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' || inputs.lifecycle
+        with:
+          name: lovestdns-native-debian-amd64
+          path: .build/verified-native/*
+          if-no-files-found: error
+
+  lifecycle:
+    if: inputs.lifecycle
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [bookworm, trixie]
+        scenario: [fresh, upgrade]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: lovestdns-native-debian-amd64
+          path: .build/lifecycle/candidate
+      - name: Prepare verified baseline and isolated systemd guest
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+          SUITE: ${{ matrix.suite }}
+        run: |
+          set -euo pipefail
+          packages="systemd-sysv,dbus,python3,python3-venv,iproute2,procps,xz-utils,ca-certificates,bash"
+          if [[ "$SCENARIO" == upgrade ]]; then
+            # The 0.2.8 and 0.3.4 installers require this before the guest goes offline.
+            packages+=",inotify-tools"
+            python3 scripts/prepare-baseline.py --output .build/lifecycle/previous
+          fi
+          cp install.py scripts/test-native-lifecycle.py .build/lifecycle/
+          sudo apt-get update
+          sudo apt-get install -y systemd-container debootstrap debian-archive-keyring
+          guest="$RUNNER_TEMP/debian-$SUITE"
+          sudo debootstrap --variant=minbase --include="$packages" \
+            "$SUITE" "$guest" https://deb.debian.org/debian /usr/share/debootstrap/scripts/sid
+          sudo systemctl start systemd-machined
+          sudo systemd-nspawn --quiet --boot --private-network --machine=lovest-test --directory="$guest" \
+            --bind-ro="$PWD/.build/lifecycle:/test" --console=pipe >"$RUNNER_TEMP/nspawn.log" 2>&1 &
+          trap 'sudo machinectl terminate lovest-test || true' EXIT
+          for attempt in {1..90}; do
+            if sudo systemctl -M lovest-test is-active multi-user.target; then break; fi
+            sleep 1
+          done
+          sudo systemctl -M lovest-test is-active multi-user.target || { tail -50 "$RUNNER_TEMP/nspawn.log"; exit 1; }
+          sudo systemd-run --machine=lovest-test --wait --pipe --quiet /usr/bin/python3 /test/test-native-lifecycle.py "$SCENARIO"

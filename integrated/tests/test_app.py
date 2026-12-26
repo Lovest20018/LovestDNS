@@ -1,0 +1,183 @@
+import pytest
+import app as backend
+from test_integrated_api import AUTH as AUTH_HEADERS, anonymous, client as admin
+
+
+@pytest.fixture
+def client(admin, monkeypatch, tmp_path):
+    monkeypatch.setattr(backend, "DATA_DIR", str(tmp_path))
+    return admin[0]
+
+
+def put_file(client, filename: str, content, headers=None):
+    return client.put(
+        f"/api/v1/file/{filename}",
+        json={"content": content},
+        headers=headers or AUTH_HEADERS,
+    )
+
+
+def test_status_requires_auth(anonymous):
+    response = anonymous[0].get("/api/v1/status")
+
+    assert response.status_code == 401
+
+
+def test_status_accepts_browser_session(client):
+    response = client.get("/api/v1/status", headers=AUTH_HEADERS)
+
+    assert response.status_code == 200
+    assert response.get_json()["data"]["auth_enabled"] is True
+
+
+def test_disallowed_file_is_rejected(client):
+    response = put_file(client, "not_allowed.txt", "x")
+
+    assert response.status_code == 403
+
+
+def test_non_string_content_is_rejected(client):
+    response = put_file(client, "custom_env.ini", {"CNAUTO": "yes"})
+
+    assert response.status_code == 400
+    assert "string" in response.get_json()["error"]["message"]
+
+
+def test_custom_env_requires_assignment_syntax(client):
+    response = put_file(client, "custom_env.ini", "CNAUTO=yes\n")
+
+    assert response.status_code == 400
+    assert "Content validation failed" in response.get_json()["error"]["message"]
+
+
+def test_custom_env_rejects_embedded_double_quote(client):
+    # An embedded quote must not pass validation: custom_env.ini is consumed as
+    # shell KEY="VALUE" lines, so it would let the value break out of the quotes.
+    response = put_file(client, "custom_env.ini", 'CNAUTO="a"; echo INJECT"\n')
+
+    assert response.status_code == 400
+    assert "Content validation failed" in response.get_json()["error"]["message"]
+
+
+def test_parse_custom_env_ignores_embedded_quote_line(monkeypatch, tmp_path):
+    monkeypatch.setattr(backend, "DATA_DIR", str(tmp_path))
+    (tmp_path / "custom_env.ini").write_text('CNAUTO="a"; echo x"\n', encoding="utf-8")
+
+    # The stricter parser regex must not capture the injected tail.
+    assert backend._parse_env_from_custom_ini() == {}
+
+
+def test_valid_custom_env_is_written_and_backup_is_created(client, tmp_path):
+    target = tmp_path / "custom_env.ini"
+    target.write_text('CNAUTO="no"\n', encoding="utf-8")
+
+    response = put_file(client, "custom_env.ini", 'CNAUTO="yes"\n')
+
+    assert response.status_code == 200
+    assert target.read_text(encoding="utf-8") == 'CNAUTO="yes"\n'
+    assert (tmp_path / "custom_env.ini.bak").read_text(encoding="utf-8") == 'CNAUTO="no"\n'
+
+
+def test_custom_mod_rejects_invalid_yaml(client):
+    response = put_file(client, "custom_mod.yaml", "Zones:\n - zone: [broken\n")
+
+    assert response.status_code == 400
+    assert "YAML" in response.get_json()["error"]["message"]
+
+
+def test_ttl_rules_require_valid_separator(client):
+    response = put_file(client, "force_ttl_rules.txt", "example.com 1.2.3.4\n")
+
+    assert response.status_code == 400
+    assert "TTL" in response.get_json()["error"]["message"]
+
+
+def test_domain_rule_list_rejects_unsupported_special_chars(client):
+    response = put_file(client, "force_forward_list.txt", "domain:bad;example.com\n")
+
+    assert response.status_code == 400
+    assert "特殊字符" in response.get_json()["error"]["message"]
+
+
+def test_domain_rule_list_allows_regexp_rules(client, tmp_path):
+    response = put_file(client, "force_dnscrypt_list.txt", "regexp:^(.+\\.)?example\\.com$\n")
+
+    assert response.status_code == 200
+    assert (tmp_path / "force_dnscrypt_list.txt").read_text(encoding="utf-8").startswith("regexp:")
+
+
+def test_tracker_list_requires_url(client):
+    response = put_file(client, "trackerslist.txt", "tracker.example.com/announce\n")
+
+    assert response.status_code == 400
+    assert "Tracker URL" in response.get_json()["error"]["message"]
+
+
+def test_per_file_size_limit_returns_413(client):
+    oversized = 'A="' + ("x" * (256 * 1024)) + '"\n'
+
+    response = put_file(client, "custom_env.ini", oversized)
+
+    assert response.status_code == 413
+
+
+def test_dns_test_rejects_invalid_domain(client):
+    response = client.post(
+        "/api/v1/dns-test",
+        json={"domain": "bad domain", "record_type": "A"},
+        headers=AUTH_HEADERS,
+    )
+
+    assert response.status_code == 400
+
+
+def test_dns_test_uses_configurable_target(client, monkeypatch):
+    calls = []
+
+    def fake_lookup(domain, record_type, server, port):
+        calls.append((domain, record_type, server, port))
+        return {
+            "available": True,
+            "domain": domain,
+            "record_type": record_type,
+            "server": server,
+            "port": port,
+            "answers": [{"name": domain, "type": record_type, "ttl": 60, "value": "1.2.3.4"}],
+            "results": ["1.2.3.4"],
+            "elapsed_ms": 1.2,
+            "rcode": "NOERROR",
+        }
+
+    monkeypatch.setattr(backend, "_dns_lookup", fake_lookup)
+
+    response = client.post(
+        "/api/v1/dns-test",
+        json={"domain": "www.example.com", "record_type": "A", "server": "dns.local", "port": 5353},
+        headers=AUTH_HEADERS,
+    )
+
+    assert response.status_code == 200
+    assert response.get_json()["data"]["results"] == ["1.2.3.4"]
+    assert calls == [("www.example.com", "A", "dns.local", 5353)]
+
+
+def test_health_check_aggregates_dns_tests(client, monkeypatch):
+    def fake_health_check(server, port):
+        return {
+            "pass": True,
+            "server": server,
+            "port": port,
+            "tests": {
+                "cn": {"domain": "www.baidu.com", "resolved": True},
+                "non_cn": {"domain": "www.google.com", "resolved": True},
+            },
+        }
+
+    monkeypatch.setattr(backend, "_run_health_check", fake_health_check)
+
+    response = client.get("/api/v1/health-check?server=dns.local&port=5353", headers=AUTH_HEADERS)
+
+    assert response.status_code == 200
+    assert response.get_json()["data"]["pass"] is True
+    assert response.get_json()["data"]["server"] == "dns.local"
+    assert response.get_json()["data"]["port"] == 5353

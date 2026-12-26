@@ -1,0 +1,42 @@
+{
+  "format_version": 1,
+  "snapshot": {
+    "product": "LovestDNS",
+    "version": "0.3.5-rc.1-test.phase3.7339b8b",
+    "archive_sha256": "63cd13f57d8071b1461856ad50305c6efcf8d4f5dfef2f7aa1c5d4a197e62316"
+  },
+  "files": {
+    "named.cache": {
+      "source": "https://www.internic.net/domain/named.cache",
+      "sha256": "c9b9944a9717d6b5f1519f4ef786a3bc975af17a4d0c1d26688d2acca29977d2"
+    },
+    "Country-only-cn-private.mmdb.xz": {
+      "source": "https://raw.githubusercontent.com/kkkgo/Country-only-cn-private.mmdb/main/Country-only-cn-private.mmdb.xz",
+      "sha256": "1f25b3dede762948c35174909d1ffc40d18a87b25beb7f0e763956844eb87d5c"
+    },
+    "trackerslist.txt.xz": {
+      "source": "https://raw.githubusercontent.com/kkkgo/all-tracker-list/main/trackerslist.txt.xz",
+      "sha256": "f8aea0b81c1ebc470be5c937f7053711ae2188b70672ea5a520edfedcf19a0ab"
+    },
+    "global_mark.dat": {
+      "source": "https://raw.githubusercontent.com/kkkgo/PaoPao-Pref/main/global_mark.dat",
+      "sha256": "23773c6a616a3677a7975d8936a681a62807aef895d2b20b6c9ba43a016dccdb"
+    },
+    "dnscrypt-resolvers/public-resolvers.md": {
+      "source": "https://raw.githubusercontent.com/DNSCrypt/dnscrypt-resolvers/master/v3/public-resolvers.md",
+      "sha256": "d336b45309e974ec32fb8bc96218257939c73e456fc542e77f77c1979f48a27b"
+    },
+    "dnscrypt-resolvers/public-resolvers.md.minisig": {
+      "source": "https://raw.githubusercontent.com/DNSCrypt/dnscrypt-resolvers/master/v3/public-resolvers.md.minisig",
+      "sha256": "69710774d1daa54fba7ad368ba113c843fa9b181adb64303e0217e19ba9f76dd"
+    },
+    "dnscrypt-resolvers/relays.md": {
+      "source": "https://raw.githubusercontent.com/DNSCrypt/dnscrypt-resolvers/master/v3/relays.md",
+      "sha256": "50e7eecdfff4366120cb5bf9cdabc186ab34121025d200ee357b9c097bf768c3"
+    },
+    "dnscrypt-resolvers/relays.md.minisig": {
+      "source": "https://raw.githubusercontent.com/DNSCrypt/dnscrypt-resolvers/master/v3/relays.md.minisig",
+      "sha256": "00a660bf7033e0d883ed5d144cc993c1fe22a59803572a8df87651f495a836af"
+    }
+  }
+}

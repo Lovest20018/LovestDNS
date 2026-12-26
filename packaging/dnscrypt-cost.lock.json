@@ -1,0 +1,24 @@
+{
+  "format_version": 1,
+  "diagnostic_only": true,
+  "sources": {
+    "2.1.5": "044c4db9a3c7bdcf886ff8f83c4b137d2fd37a65477a92bfe86bf69587ea7355",
+    "2.1.22": "3ac00a25fa45aeebd67bc9f748c33d650f66e2e1d4ab1b568c0e1e18dac7a75c"
+  },
+  "toolchains": {
+    "go1.22.5": "904b924d435eaea086515bc63235b192ea441bd8c9b198c507e85009e6e4c7f0",
+    "go1.27.5": "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91"
+  },
+  "cases": {
+    "old-oldgo": ["2.1.5", "go1.22.5"],
+    "old-newgo": ["2.1.5", "go1.27.5"],
+    "new-newgo": ["2.1.22", "go1.27.5"],
+    "new-shard-fast": ["2.1.22", "go1.27.5"]
+  },
+  "patches": {
+    "dnscrypt-2.1.22-cache-shard-digest.patch": "4cc397dcc5652767d1127b070959b43babe1955c619339f7fe535e5e06da00c8"
+  },
+  "case_patches": {
+    "new-shard-fast": ["dnscrypt-2.1.22-cache-shard-digest.patch"]
+  }
+}

@@ -1,0 +1,18 @@
+--- a/dnscrypt-proxy/proxy.go
++++ b/dnscrypt-proxy/proxy.go
+@@ -525,6 +525,6 @@
+ 	defer clientPc.Close()
+ 	oob := make([]byte, len(ipv4.NewControlMessage(ipv4.FlagDst))+len(ipv6.NewControlMessage(ipv6.FlagDst)))
++	buffer := make([]byte, MaxDNSPacketSize-1)
+ 	for {
+-		buffer := make([]byte, MaxDNSPacketSize-1)
+ 		length, oobLength, _, udpAddr, err := clientPc.ReadMsgUDP(buffer, oob)
+ 		if err != nil {
+@@ -535,5 +535,6 @@
+ 			return
+ 		}
+-		packet := buffer[:length]
++		// The next ReadMsgUDP reuses buffer while this request may still be running.
++		packet := bytes.Clone(buffer[:length])
+ 		var clientAddr net.Addr = udpAddr
+ 		var responsePc net.Conn = clientPc

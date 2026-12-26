@@ -1,0 +1,89 @@
+name: Prepare verified release draft
+
+on:
+  push:
+    branches: ['release/1.0']
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check exact source, version and release notes
+        env:
+          APPROVED_ROOT: ${{ vars.LOVESTDNS_APPROVED_ROOT }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/check-version-consistency.py
+          version=$(python3 - <<'PY'
+          import runpy
+          from pathlib import Path
+          print(runpy.run_path('scripts/check-version-consistency.py')['check'](Path('.'))[0])
+          PY
+          )
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" == "v$version" ]]
+          else
+            [[ "$GITHUB_REF_NAME" == release/1.0 ]]
+          fi
+          test -s "docs/releases/v$version.md"
+          head=$(git rev-parse HEAD)
+          # Permit the independent first release before replacing the public main branch.
+          if [[ "$head" != "$(git rev-parse origin/main)" ]]; then
+            [[ "$head" == "$APPROVED_ROOT" ]]
+            [[ "$head" == "$(git rev-parse --verify refs/remotes/origin/release/1.0)" ]]
+            [[ "$(git rev-list --count HEAD)" == 1 ]]
+          fi
+          python3 scripts/check-public-privacy.py --history --ref HEAD
+
+  verify-suite:
+    needs: verify
+    uses: ./.github/workflows/integrated-check.yml
+
+  package:
+    needs: verify
+    uses: ./.github/workflows/native-package.yml
+    with:
+      lifecycle: true
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: [verify-suite, package]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: lovestdns-native-debian-amd64
+          path: .build/verified-native
+      - name: Draft only from the tested package
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          [[ "$(git rev-parse HEAD)" == "$(git rev-parse "refs/tags/$tag^{commit}")" ]]
+          asset=lovestdns-native-debian-amd64.tar.gz
+          (cd .build/verified-native && sha256sum -c "$asset.sha256")
+          manifest="lovestdns-${tag#v}/manifest.json"
+          tar -xOf ".build/verified-native/$asset" "$manifest" | jq -e --arg v "${tag#v}" '.version == $v and .candidate_only != true'
+          sha256sum install.py > install.py.sha256
+          args=(--draft --verify-tag --title "LovestDNS $tag" --notes-file "docs/releases/$tag.md")
+          if [[ "$tag" == *-* ]]; then
+            args+=(--prerelease)
+          fi
+          gh release create "$tag" ".build/verified-native/$asset" ".build/verified-native/$asset.sha256" \
+            install.py install.py.sha256 "${args[@]}"

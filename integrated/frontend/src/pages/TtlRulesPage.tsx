@@ -1,0 +1,284 @@
+import { parseTtlRules, serializeTtlRules, ttlValidationError } from '../ttlEditor';
+import type { TtlRuleEntry } from '../ttlEditor';
+import EditorToolbar from '../components/EditorToolbar';
+import { useSuiteConfig } from '../suiteContext';
+import { useUnsavedChanges } from '../unsaved';
+import { useFileEditor } from '../useFileEditor';
+import { useMemo, useRef, useState } from 'react';
+import { useToast } from '../useToast';
+import { Plus, X, Clock } from 'lucide-react';
+import { EditorFrame } from '../components/ui/EditorFrame';
+import { Notice } from '../components/SuiteUI';
+
+export default function TtlRulesPage() {
+  const { runningEnv } = useSuiteConfig();
+  const { showToast, ToastComponent } = useToast();
+  const rulesTtl = parseInt(runningEnv?.RULES_TTL || '0');
+  const rulesEnabled = rulesTtl > 0;
+  const cnAutoEnabled = runningEnv?.CNAUTO === 'yes';
+  const editor = useFileEditor('force_ttl_rules.txt');
+  const { content: rawContent, setContent: setRawContent, busy: saving, result: saveResult, dirty } = editor;
+  const loading = !editor.loaded && !editor.error;
+  const loadFailed = !editor.loaded || !!editor.error;
+  const loadFile = () => editor.load(true);
+  const [visual, setVisual] = useState<{ base: string; content: string; entries: TtlRuleEntry[] } | null>(null);
+  const active = visual?.content === rawContent ? visual : null;
+  const base = active?.base ?? rawContent;
+  const parsed = useMemo(() => parseTtlRules(base), [base]);
+  const entries = active?.entries ?? parsed.entries;
+  const visualSafe = parsed.visualSafe;
+  const nextId = useRef(-1);
+  const setEntries = (update: (old: TtlRuleEntry[]) => TtlRuleEntry[]) => {
+    const next = update(entries);
+    const content = serializeTtlRules(next, base, parsed);
+    setVisual({ base, content, entries: next });
+    setRawContent(content);
+  };
+  const [editMode, setEditMode] = useState<'visual' | 'text'>('text');
+  useUnsavedChanges(dirty);
+
+  const addEntry = () => {
+    setEntries((prev) => [
+      ...prev,
+      { id: nextId.current--, domain: '', server: '', type: 'forward' },
+    ]);
+  };
+
+  const switchEditMode = (mode: 'visual' | 'text') => {
+    if (mode === 'visual' && !visualSafe) { showToast('当前文件含有未支持的语法，请使用文本编辑保留原文'); return; }
+    setEditMode(mode);
+  };
+
+  const updateEntry = (id: number, updates: Partial<TtlRuleEntry>) => {
+    setEntries((prev) => prev.map((e) => (e.id === id ? { ...e, ...updates } : e)));
+  };
+
+  const updateRawContent = (content: string) => {
+    setVisual(null);
+    setRawContent(content);
+  };
+
+  const removeEntry = (id: number) => {
+    setEntries((prev) => prev.filter((e) => e.id !== id));
+  };
+
+  return (
+    <div>
+      <fieldset className="suite-editor-fieldset" disabled={saving} aria-busy={saving}>
+
+      {runningEnv && !cnAutoEnabled && (
+        <Notice tone="warning">
+            CNAUTO 未开启，TTL 规则功能不会工作。请在<a href="#/settings?tab=runtime">运行参数</a>中开启智能分流 并重启 DNS 服务。
+          </Notice>
+      )}
+
+      {!rulesEnabled && cnAutoEnabled && (
+        <Notice tone="warning">
+            RULES_TTL 当前为 0，TTL 规则不会生效。请在<a href="#/settings?tab=runtime&group=forward&setting=RULES_TTL">运行参数</a>中将 RULES_TTL 设为大于 0 的值并重启 DNS 核心。
+          </Notice>
+      )}
+
+      <EditorFrame file="force_ttl_rules.txt" content={rawContent} loaded={editor.loaded} toolbar={<EditorToolbar file="force_ttl_rules.txt" dirty={dirty} busy={saving} loaded={editor.loaded} readError={editor.error} message={saveResult?.msg} failed={saveResult?.success === false} result={saveResult?.result} change={saveResult?.change} onSave={() => {
+        const error = visualSafe && ttlValidationError(entries);
+        if (error) showToast(error);
+        else void editor.save();
+      }} onReload={() => void loadFile()} />}>
+      {editor.error && <p className="suite-editor-result is-error" role="alert">{editor.error}</p>}
+
+      <div className="editor-document">
+        <div className="editor-heading">
+          <div><div className="card-title">规则编辑</div></div>
+          <div className="tab-bar">
+          <button
+            type="button"
+            aria-pressed={editMode === 'text'}
+            className={`tab-item ${editMode === 'text' ? 'active' : ''}`}
+            onClick={() => switchEditMode('text')}
+          >
+            文本编辑
+          </button>
+          <button
+            type="button"
+            aria-pressed={editMode === 'visual'}
+            className={`tab-item ${editMode === 'visual' ? 'active' : ''}`}
+            onClick={() => switchEditMode('visual')}
+            disabled={!editor.loaded || !visualSafe}
+            title={!visualSafe ? '当前文件含有可视化编辑无法保留的注释或语法' : undefined}
+          >
+            可视化编辑
+          </button>
+        </div>
+        </div>
+
+        {!visualSafe && (
+          <Notice tone="warning">
+            当前 force_ttl_rules.txt 含有可视化编辑无法无损保留的注释或语法，已使用文本编辑以避免保存时重写原文件。
+          </Notice>
+        )}
+
+        {loading ? (
+          <div className="editor-loading">加载中...</div>
+        ) : editor.loaded && visualSafe && editMode === 'visual' ? (
+          <>
+            {entries.map((entry, index) => (
+              <div
+                key={entry.id} className="editor-rule-card"
+              >
+                <div className="form-row">
+                  <div className="form-group">
+                    <label className="form-label">域名</label>
+                    <input
+                      aria-label={`规则 ${index + 1} 域名`}
+                      className="form-input"
+                      type="text"
+                      value={entry.domain}
+                      placeholder="cncheck.03k.org"
+                      onChange={(e) => updateEntry(entry.id, { domain: e.target.value })}
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">规则类型</label>
+                    <select
+                      aria-label={`规则 ${index + 1} 类型`}
+                      className="form-select"
+                      value={entry.type === 'cname' ? 'record' : entry.type}
+                      onChange={(e) => {
+                        const type = e.target.value as TtlRuleEntry['type'];
+                        updateEntry(entry.id, { type, matchMode: type === 'forward' ? undefined : entry.matchMode || 'subdomain' });
+                      }}
+                    >
+                      <option value="forward">转发到 DNS 服务器 (@)</option>
+                      <option value="record">指定 IP 或 CNAME (@@/@@@)</option>
+                    </select>
+                  </div>
+                </div>
+                {entry.type === 'forward' ? (
+                  <div className="form-group">
+                    <label className="form-label">DNS 服务器</label>
+                    <input
+                      aria-label={`规则 ${index + 1} DNS 服务器`}
+                      className="form-input"
+                      type="text"
+                      value={entry.server}
+                      placeholder="129.211.176.224:53 或 129.211.176.224,112.80.181.45"
+                      onChange={(e) => updateEntry(entry.id, { server: e.target.value })}
+                    />
+                    <div className="form-hint">
+                      支持 IP:PORT 格式，多服务器用逗号分隔。对应域名 whois 中的 NS 服务器 IP。
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="form-row">
+                      <div className="form-group">
+                        <label className="form-label">
+                          {entry.type === 'record' ? 'A/AAAA 记录值' : 'CNAME 目标域名'}
+                        </label>
+                        <input
+                          aria-label={`规则 ${index + 1} 记录值`}
+                          className="form-input"
+                          type="text"
+                          value={entry.record || ''}
+                          placeholder={entry.type === 'record' ? '1.2.3.4 或 2404:6800:4008:c06::99' : 'target.example.com'}
+                          onChange={(e) => updateEntry(entry.id, { record: e.target.value })}
+                        />
+                      </div>
+                      <div className="form-group">
+                        <label className="form-label">匹配方式</label>
+                        <select
+                          aria-label={`规则 ${index + 1} 匹配方式`}
+                          className="form-select"
+                          value={entry.matchMode || 'subdomain'}
+                          onChange={(e) => updateEntry(entry.id, { matchMode: e.target.value as 'subdomain' | 'exact' })}
+                        >
+                          <option value="subdomain">子域名匹配 (@@)</option>
+                          <option value="exact">精确匹配 (@@@)</option>
+                        </select>
+                      </div>
+                    </div>
+                    {entry.type === 'record' && (
+                      <div className="form-hint">
+                        可指定多条记录，每行一个。支持 IPv4 和 IPv6 地址。
+                      </div>
+                    )}
+                  </>
+                )}
+                <div className="editor-rule-end">
+                  <button type="button" className="btn btn-danger btn-sm" onClick={() => removeEntry(entry.id)}>
+                    <X size={14} /> 删除规则
+                  </button>
+                </div>
+              </div>
+            ))}
+
+            <div className="inline-actions">
+              <button type="button" className="btn btn-secondary btn-sm" onClick={addEntry}>
+                <Plus size={14} /> 添加规则
+              </button>
+            </div>
+          </>
+        ) : (
+          <textarea
+            aria-label="force_ttl_rules.txt 文件内容"
+            disabled={!editor.loaded}
+            className="textarea-code"
+            value={rawContent}
+            onChange={(e) => updateRawContent(e.target.value)}
+            rows={15}
+          />
+        )}
+
+      </div>
+
+      </EditorFrame>
+
+      <details className="card suite-editor-help"><summary><Clock size={16} /> TTL 语法和生效说明</summary>
+        <div className="card-desc">
+          RULES_TTL 值大于 0 时生效。规则仅对 A 记录和 AAAA 记录生效。
+          保存后按后端返回的监听条件处理，并查询目标域名验证。升级会保留此配置文件。
+        </div>
+        <table className="info-table">
+          <thead>
+            <tr><th>格式</th><th>说明</th><th>示例</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>domain@server</code></td>
+              <td>转发到指定 DNS 服务器（子域名匹配）</td>
+              <td>cncheck.03k.org@129.211.176.224</td>
+            </tr>
+            <tr>
+              <td><code>domain@server:port</code></td>
+              <td>转发到指定 DNS 服务器含端口</td>
+              <td>cncheck.03k.org@129.211.176.224:53</td>
+            </tr>
+            <tr>
+              <td><code>domain@s1,s2</code></td>
+              <td>多服务器轮询</td>
+              <td>cncheck.03k.org@129.211.176.224,112.80.181.45</td>
+            </tr>
+            <tr>
+              <td><code>domain@@IP</code></td>
+              <td>直接指定 A/AAAA 记录（子域名匹配）</td>
+              <td>www.qq.com@@1.2.3.4</td>
+            </tr>
+            <tr>
+              <td><code>domain@@@IP</code></td>
+              <td>直接指定记录（精确匹配）</td>
+              <td>www.qq.com@@@1.2.3.4</td>
+            </tr>
+            <tr>
+              <td><code>domain@@CNAME</code></td>
+              <td>CNAME 到另一域名（子域名匹配）</td>
+              <td>www.qq.com@@qq.03k.org</td>
+            </tr>
+          </tbody>
+        </table>
+      </details>
+
+      {loadFailed && !loading && <p role="alert">配置尚未成功读取，保存已停用。<button type="button" className="btn btn-secondary btn-sm" onClick={() => void loadFile()}>重新读取</button></p>}
+      {ToastComponent}
+      </fieldset>
+    </div>
+  );
+}

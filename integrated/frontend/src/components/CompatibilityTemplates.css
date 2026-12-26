@@ -1,0 +1,10 @@
+@layer pages {
+  #compatibility-templates { min-width:0; scroll-margin-top:88px; overflow-wrap:anywhere; }
+  #compatibility-templates article { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; border-top:1px solid var(--ui-border); padding-top:14px; margin-top:14px; }
+  #compatibility-templates summary { cursor:pointer; color:var(--ui-accent); font-weight:600; }
+  #compatibility-templates pre { white-space:pre-wrap; overflow-wrap:anywhere; font:13px/1.7 var(--ui-mono); }
+  #compatibility-templates details pre { margin:10px 0; border:1px solid var(--ui-border); border-radius:8px; overflow:hidden; }
+  #compatibility-templates pre span { display:block; padding:3px 10px; }
+  #compatibility-templates [data-kind=add] { color:var(--ui-good); background:var(--ui-good-soft); }
+  #compatibility-templates [data-kind=remove] { color:var(--ui-error); background:var(--ui-error-soft); }
+}

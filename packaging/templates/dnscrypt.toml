@@ -1,0 +1,67 @@
+#socksokproxy = 'socks5://{SOCKS5}'
+#ttl_rule_okforwarding_rules = '/tmp/force_ttl_rules.toml'
+#ttl_rule_okcloaking_rules = '/tmp/force_ttl_rules_cloaking.toml'
+listen_addresses = ['127.0.0.1:5302']
+max_clients = 250
+ipv4_servers = true
+ipv6_servers = false
+dnscrypt_servers = true
+doh_servers = true
+odoh_servers = true
+require_dnssec = true
+require_nolog = false
+require_nofilter = true
+disabled_server_names = [ 'adfilter-adl', 'adfilter-per', 'adfilter-syd', 'ahadns-doh-la', 'ahadns-doh-nl', 'ams-ads-doh-nl', 'ams-dnscrypt-nl', 'ams-doh-nl', 'bebasdns-family', 'brahma-world', 'dct-at', 'dct-nl', 'dct-ru', 'dns.b33.network-dnscrypt', 'dnslow.me', 'doh-ibksturm', 'doh.tiar.app', 'doh.tiar.app-doh', 'doh.tiarap.org', 'ibksturm', 'jp.tiar.app', 'jp.tiar.app-doh', 'jp.tiarap.org', 'sby-doh-limotelu', 'sby-limotelu', 'sth-ads-doh-se', 'sth-dnscrypt-se', 'sth-doh-se', 'tirapan-doh-ipv4', 'wevpn-singapore' ]
+force_tcp = false
+http3 = false
+timeout = 5000
+keepalive = 30
+cert_refresh_delay = 240
+bootstrap_resolvers = ['127.0.0.1:5301','1.0.0.1:53','8.8.8.8:53','223.5.5.5:53']
+ignore_system_dns = true
+netprobe_timeout = 60
+netprobe_address = '223.5.5.5:53'
+log_files_max_size = 10
+log_files_max_age = 7
+log_files_max_backups = 1
+block_ipv6 = false
+block_unqualified = true
+block_undelegated = true
+reject_ttl = 1
+cache = true
+cache_size = 4096
+cache_min_ttl  = 1
+cache_max_ttl  = 600
+cache_neg_min_ttl  = 1
+cache_neg_max_ttl  = 600
+[captive_portals]
+[local_doh]
+[query_log]
+format = 'tsv'
+[nx_log]
+format = 'tsv'
+[blocked_names]
+[blocked_ips]
+[allowed_names]
+[allowed_ips]
+[schedules]
+[sources]
+  [sources.public-resolvers]
+    urls = ['https://raw.githubusercontent.com/DNSCrypt/dnscrypt-resolvers/master/v3/public-resolvers.md', 'https://cdn.jsdelivr.net/gh/DNSCrypt/dnscrypt-resolvers/v3/public-resolvers.md','https://cdn.statically.io/gh/DNSCrypt/dnscrypt-resolvers/master/v3/public-resolvers.md', 'https://dnsr.evilvibes.com/v3/public-resolvers.md', 'https://download.dnscrypt.info/resolvers-list/v3/public-resolvers.md']
+    cache_file = 'public-resolvers.md'
+    minisign_key = 'RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3'
+    refresh_delay = 72
+    prefix = ''
+  [sources.relays]
+    urls = ['https://raw.githubusercontent.com/DNSCrypt/dnscrypt-resolvers/master/v3/relays.md', 'https://cdn.jsdelivr.net/gh/DNSCrypt/dnscrypt-resolvers/v3/relays.md','https://cdn.statically.io/gh/DNSCrypt/dnscrypt-resolvers/master/v3/relays.md', 'https://dnsr.evilvibes.com/v3/relays.md', 'https://download.dnscrypt.info/resolvers-list/v3/relays.md']
+    cache_file = 'relays.md'
+    minisign_key = 'RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3'
+    refresh_delay = 72
+    prefix = ''
+[broken_implementations]
+fragments_blocked = ['cisco', 'cisco-ipv6', 'cisco-familyshield', 'cisco-familyshield-ipv6', 'cleanbrowsing-adult', 'cleanbrowsing-adult-ipv6', 'cleanbrowsing-family', 'cleanbrowsing-family-ipv6', 'cleanbrowsing-security', 'cleanbrowsing-security-ipv6']
+[doh_client_x509_auth]
+[anonymized_dns]
+skip_incompatible = false
+[dns64]
+[static]
