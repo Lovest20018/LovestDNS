@@ -1,10 +1,10 @@
-# 集成版前端依赖与构建来源
+# LovestDNS 前端依赖与构建来源
 
 LovestDNS 前端源码、严格 TypeScript 配置、`package.json` 与 `package-lock.json` 位于 `integrated/frontend/`，可直接在目录内执行 `npm ci`、`npm run build` 和 `npm run lint`。
 
 ## 可核验构建流程
 
-`scripts/build-integrated-ui.py` 将前端复制到 `.build/integrated-web`，依次执行 `npm ci`、完整依赖安全审计、TypeScript 编译、Vite 打包与 ESLint 检查。Docker 前端构建阶段与 GitHub Actions CI 使用同一套锁文件和审计规则。审计服务异常、运行依赖告警或未放行的开发依赖告警都会中止构建。
+`scripts/build-integrated-ui.py` 将前端复制到 `.build/integrated-web`，依次执行 `npm ci`、完整依赖安全审计、TypeScript 编译、Vite 打包与 ESLint 检查。本地正式构建与 GitHub Actions 使用同一套锁文件和审计规则。审计服务异常、运行依赖告警或未放行的开发依赖告警都会中止构建。
 
 `--reuse-dependencies` 仅用于本地开发迭代，复用已有 `node_modules` 并跳过依赖安装与审计；原生发行包构建不接受该模式产物。
 

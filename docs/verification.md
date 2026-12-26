@@ -20,9 +20,15 @@ python scripts/benchmark-query-analytics.py
 
 ## 原生安装、升级和回退
 
-手动运行 **Build Debian native package** 并勾选 `lifecycle`，或用发布标签触发同一流程。Debian 12、13 各运行两套隔离的 systemd-nspawn 环境。第一套验证候选包 `1.0.0` 的全新安装和重启。第二套先安装已发布基线，再升级到该候选包，修改数据标记、重启并回退。每步核对完整版本号、核心健康、DNS 协议应答、数据标记、监听地址、端口、规则更新开关及事务清理。重启应保留新标记，回退应恢复原标记。四次验证使用同一份原生包。只有标签流程能在验证通过后将该包附到草稿。手动运行不发版。
+[v1.0.0 正式包](https://github.com/Lovest20018/LovestDNS/releases/tag/v1.0.0) 已在 Debian 12 和 13 的隔离 systemd 环境完成新装、重启、升级与回退验证。可查看[标签构建记录](https://github.com/Lovest20018/LovestDNS/actions/runs/51911365468)。测试使用的旧版归档已从 Releases 下架，历史版本的摘要仅供核对本地留存包。
 
-在线基线版本及归档 SHA-256 由 `scripts/baselines.json` 固定。`scripts/prepare-baseline.py` 调用正式更新器的版本比较逻辑，拒绝同版本、降级和不合法的版本。切换基线前必须先发布对应版本，并确保下一次候选版本严格更高。
+在线基线由 [baselines.json](../scripts/baselines.json) 固定为已发布的稳定版本。日常构建通过 `--components-only` 比较缓存和 DNSCrypt 兼容性，允许与已发布版本相同。真正的升级测试使用更新器的版本比较逻辑，拒绝同版本、降级和无效版本。
+
+手动运行 **Build Debian native package** 并勾选 `lifecycle`。当源码与基线同版时，只在两个系统上验证新装和重启。测试更高版本时，还会在另两套干净的来宾环境中安装基线、升级、修改数据标记、重启并回退。每步核对版本号、DNS 应答、健康状态、监听端口、规则更新开关和事务清理。重启应保留新标记，回退应恢复原标记。
+
+手动运行不发版。发布标签必须对应主线最新提交，必须通过新装与跨版升级两组验证，随后才用同一份安装包创建草稿。
+
+### 离线复测旧版本升级
 
 离线跨版验证可在构建机用下列命令分别准备两个旧版，归档放在自己控制的备份目录。将各输出目录分别作为独立来宾的 `/test/previous`，把本次核验过的包与校验文件放在 `/test/candidate`，将安装器和测试脚本按工作流复制到 `/test`，在全新的隔离来宾内运行 `python3 /test/test-native-lifecycle.py upgrade`。宿主机不能直接执行来宾安装脚本。
 

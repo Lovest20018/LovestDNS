@@ -11,6 +11,7 @@
 | [build-native-package.py](build-native-package.py) | 将内置模板、规则种子、组件、前后端及离线 Python wheels 组装为 Debian amd64 原生包及 SHA-256 文件 |
 | [refresh-native-package.py](refresh-native-package.py) | 基于已核验原生包刷新当前应用与前端，保留继承组件字节、权限与来源记录 |
 | [build-dnscrypt-source.py](build-dnscrypt-source.py) | 按源码锁构建隔离的 DNSCrypt 源码候选 |
+| [prepare-baseline.py](prepare-baseline.py) | 按 [baselines.json](baselines.json) 校验正式包，组件对比使用 `--components-only`，升级测试要求目标版本更高 |
 | [extract-component-baseline.py](extract-component-baseline.py) | 从已校验原生包或组件包提取基线供组件兼容性验收 |
 | [MosDNS 过滤扩展构建](../packaging/components/mosdns_filter.py) | 构建并校验冻结 MosDNS 源码上的过滤扩展 |
 | [clean-build.py](clean-build.py) | 清理 `.build/` 中的本地临时产物与旧测试目录 |

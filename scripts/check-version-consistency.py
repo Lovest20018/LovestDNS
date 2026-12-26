@@ -13,10 +13,10 @@ DOCS = {
     'integrated/README.md': (r'当前源码版本为 `(VERSION)`',),
     '.github/workflows/native-package.yml': (r'candidate_version: "(VERSION)"',),
     'scripts/test-native-lifecycle.py': (r"CANDIDATE = '(VERSION)'",),
-    'docs/verification.md': (r'候选包 `(VERSION)`',),
+    'docs/verification.md': (r'\[v(VERSION) 正式包\]',),
     'docs/project-layout.md': (r'当前源码版本为 `(VERSION)`',),
     'docs/roadmap.md': (r'^v(VERSION) 面向', r'v(VERSION) 的尾延迟表现'),
-    'docs/lovestdns-native-deployment.md': (r'releases/download/v(VERSION)/', r'默认选择 `(VERSION)`',
+    'docs/lovestdns-native-deployment.md': (r'v(VERSION) 正式版', r'releases/download/v(VERSION)/', r'默认选择 `(VERSION)`',
                                            r'cd lovestdns-(VERSION)\s',
                                            r'--version (VERSION)\s'),
 }

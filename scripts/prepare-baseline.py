@@ -1,4 +1,4 @@
-"""Stage a digest-pinned earlier release for compatibility or upgrade tests."""
+"""Stage a digest-pinned release for compatibility or upgrade tests."""
 import argparse
 import json
 from pathlib import Path
@@ -12,7 +12,9 @@ LOCK = json.loads((ROOT / 'scripts/baselines.json').read_text())
 ASSET = 'lovestdns-native-debian-amd64.tar.gz'
 
 
-def validate_pair(baseline, candidate):
+def validate_pair(baseline, candidate, *, components_only=False):
+    if components_only and baseline == candidate == LOCK["online"]:
+        return
     # Exercise the exact ordering used by the online updater.
     sys.path.insert(0, str(ROOT / 'integrated'))
     try:
@@ -23,10 +25,10 @@ def validate_pair(baseline, candidate):
         raise ValueError(f'Expected a strict upgrade: {baseline} -> {candidate}')
 
 
-def prepare(output, version, archive=None):
+def prepare(output, version, archive=None, *, components_only=False):
     checker = runpy.run_path(str(ROOT / 'scripts/check-version-consistency.py'))
     candidate = checker['constant']((ROOT / 'integrated/backend/server.py').read_text(encoding='utf8'), 'VERSION')
-    validate_pair(version, candidate)
+    validate_pair(version, candidate, components_only=components_only)
     digest = LOCK['sha256'][version]
     args = [sys.executable, str(ROOT / 'install.py'), '--download-only', str(output)]
     if archive:
@@ -45,7 +47,7 @@ def prepare(output, version, archive=None):
         if metadata['version'] != version:
             raise ValueError('Wrong baseline package version')
     (output / 'version').write_text(version, encoding='ascii')
-    print(f'Checked upgrade {version} -> {candidate}')
+    print(f'Checked component baseline {version}' if components_only else f'Checked upgrade {version} -> {candidate}')
 
 
 if __name__ == '__main__':
@@ -53,5 +55,6 @@ if __name__ == '__main__':
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--version', choices=LOCK['sha256'], default=LOCK['online'])
     parser.add_argument('--archive', type=Path, help='Local verified copy for offline or historical testing')
+    parser.add_argument('--components-only', action='store_true', help='Allow the current release for component comparison')
     options = parser.parse_args()
-    prepare(options.output, options.version, options.archive)
+    prepare(options.output, options.version, options.archive, components_only=options.components_only)

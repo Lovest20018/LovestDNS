@@ -108,7 +108,7 @@ jobs:
           path: .build/component-downloads
           key: component-downloads-${{ runner.os }}-${{ hashFiles('packaging/components.lock.json', 'packaging/components/runtime-licenses.json') }}
       - run: python scripts/build-components.py --output .build/components-bundle
-      - run: python scripts/prepare-baseline.py --output .build/previous
+      - run: python scripts/prepare-baseline.py --components-only --output .build/previous
       - name: Verify released cache baseline
         run: |
           base=.build/previous/lovestdns-native-debian-amd64.tar.gz

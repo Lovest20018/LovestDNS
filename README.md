@@ -8,6 +8,8 @@ LovestDNS 在本机做递归解析和缓存，也能按域名选择加密转发�
 
 > **v1.0.0 正式版** 适用于 Debian 12 / 13 amd64，安装和运行无需 Docker。已有实例请先备份，再按下方升级步骤操作，不要用示例配置覆盖原设置。
 
+**快速入口**　[首次安装](#首次安装到-debian) · [已有实例升级](#已有原生实例升级) · [离线安装](docs/lovestdns-native-deployment.md#离线安装) · [迁移容器数据](docs/paopaodns-comparison.md)
+
 ## 先看你想解决什么问题
 
 | 遇到的情况 | 从哪里开始 |
@@ -29,12 +31,15 @@ LovestDNS 在本机做递归解析和缓存，也能按域名选择加密转发�
 
 ## 已有原生实例升级
 
-先备份配置、数据和状态目录，并保留当前安装包。优先在「系统设置 → 软件更新」选择正式版。已运行相同或更新版本时，请勿重复执行以下升级命令。
+旧版本已从 GitHub Releases 下架。升级前请备份配置、数据和状态目录，保留原安装包和本机回退点。优先在「系统设置 → 软件更新」选择正式版。已运行相同或更新版本时，请勿重复执行以下升级命令。
 
 从旧版升级到 v1.0.0 时，可在空目录执行以下命令。**不要传入首次安装的样例配置**，`--config` 会覆盖同名设置。命名实例请在安装命令末尾加上原来的 `--instance 实例名`，并用对应的 `lovestdns-实例名ctl` 检查健康。
 
 ```sh
+set -e
 curl -fL https://github.com/Lovest20018/LovestDNS/releases/download/v1.0.0/install.py -o install.py
+curl -fL https://github.com/Lovest20018/LovestDNS/releases/download/v1.0.0/install.py.sha256 -o install.py.sha256
+sha256sum -c install.py.sha256
 sudo python3 install.py --version 1.0.0
 sudo lovestdnsctl health
 ```
@@ -54,7 +59,10 @@ sudo ss -lntup 'sport = :53'
 **2. 下载安装器和同版本配置样例。** 在空目录下载，使用文本编辑器将 `DNS_BIND_ADDRESS` 改成服务器的固定内网地址。控制台使用 HTTP，建议保留 `WEB_BIND_ADDRESS="127.0.0.1"`，通过 SSH 转发访问。
 
 ```sh
+set -e
 curl -fL https://github.com/Lovest20018/LovestDNS/releases/download/v1.0.0/install.py -o install.py
+curl -fL https://github.com/Lovest20018/LovestDNS/releases/download/v1.0.0/install.py.sha256 -o install.py.sha256
+sha256sum -c install.py.sha256
 curl -fL https://raw.githubusercontent.com/Lovest20018/LovestDNS/v1.0.0/.env.native.example -o lovestdns-install.env
 chmod 600 lovestdns-install.env
 vi lovestdns-install.env
@@ -81,6 +89,6 @@ sudo lovestdnsctl health
 
 ## 项目与许可
 
-LovestDNS 基于 [PaoPaoDNS](https://github.com/kkkgo/PaoPaoDNS)，保留其递归、缓存和分流设计，独立构建原生服务、Web 控制台及 MosDNS 过滤扩展。项目采用 [GNU GPLv3](LICENSE)。组件版本与来源记录见[构建说明](packaging/components/README.md)。
+LovestDNS 是独立维护的开源项目，源自 [PaoPaoDNS](https://github.com/kkkgo/PaoPaoDNS)，保留其递归、缓存和分流设计，独立构建原生服务、Web 控制台及 MosDNS 过滤扩展。项目采用 [GNU GPLv3](LICENSE)。组件版本和来源见[构建说明](packaging/components/README.md)与[第三方许可声明](packaging/components/THIRD-PARTY.md)。
 
 [源码结构](docs/project-layout.md) · [开发与测试](integrated/README.md) · [验证范围](docs/verification.md) · [已知限制](docs/roadmap.md)

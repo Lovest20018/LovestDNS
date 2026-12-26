@@ -21,11 +21,9 @@ LovestDNS 托管于 `https://github.com/Lovest20018/LovestDNS`，保留上游归
 - `.github/workflows/integrated-check.yml`：推送 `main`、PR 或手动触发时执行版本一致性检查、前后端测试、浏览器回归及组件兼容性验证。
 - `.github/workflows/privacy-check.yml`：检查公开分支、标签及可达历史中的敏感信息与私有地址。
 - `.github/workflows/native-package.yml`：手动构建 Debian amd64 原生包并上传 Actions 产物（可选启用 `reviewed_dnscrypt`）。
-- `.github/workflows/release.yml`：推送版本标签后校验提交、运行集成与 Debian 安装回退测试。通过后用同一份已测包创建 GitHub Release 草稿，附原生包、安装器及各自的 SHA-256 文件。公开发布需单独确认。
+- `.github/workflows/release.yml`：推送 `v*` 标签后确认其指向 `main` 最新提交、运行集成与 Debian 安装回退测试。通过后用同一份已测包创建 GitHub Release 草稿，附原生包、安装器及各自的 SHA-256 文件。公开发布需单独确认。
 - `.build/` 与本地临时构建产物不提交到 Git；真实配置、凭据、数据库、日志和现场记录禁止进入公开仓库。
 
 安装包内的 `manifest.json` 记录载荷与组件来源。当前源码版本为 `1.0.0`。前端构建清单绑定源码提交、干净工作区、锁定依赖与产物摘要；原生打包器要求前端来自同一提交的锁定依赖构建。使用已校验基础包刷新时保留继承组件字节、权限与来源记录。
-
-
 
 `packaging/integrated/` 保留前端准备和审计工具。Docker 仅用于隔离编译独立组件。原生打包直接读取 `packaging/templates/` 和 `packaging/rules-seed/`。部署只需原生包和 systemd。

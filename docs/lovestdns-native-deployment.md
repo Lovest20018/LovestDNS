@@ -8,13 +8,13 @@
 
 | 发行版（amd64） | 系统 Python | 本轮验证范围 |
 | --- | --- | --- |
-| Debian 12 | 3.11 | 1.0 候选版已在独立 systemd 环境验证新装、重启、升级和回退 |
-| Debian 13 | 3.13 | 1.0 候选版已在独立 systemd 环境验证新装、重启、升级和回退 |
+| Debian 12 | 3.11 | v1.0.0 正式版已在独立 systemd 环境验证新装、重启、升级和回退 |
+| Debian 13 | 3.13 | v1.0.0 正式版已在独立 systemd 环境验证新装、重启、升级和回退 |
 | Ubuntu 22.04 LTS | 3.10 | 单测与官方 Ubuntu Base 中的离线 venv |
 | Ubuntu 24.04 LTS | 3.12 | 单测与官方 Ubuntu Base 中的离线 venv |
 | Ubuntu 26.04 LTS | 3.14 | 单测与官方 Ubuntu Base 中的离线 venv |
 
-Ubuntu 三个版本仅供实验，均待真实 Ubuntu 主机复验，包括 systemd 启停、升级回退和本机 DNS 共存。请用候选包及发行版自带的 `/usr/bin/python3`，系统需提供 systemd、apt-get 和 dpkg-query。完全离线的主机需预装 python3-venv、iproute2、procps、xz-utils、ca-certificates、bash，否则安装器会通过 apt 补齐。离线 wheels 已按 SHA-256 锁定。
+Ubuntu 三个版本仅供实验，均待真实 Ubuntu 主机复验，包括 systemd 启停、升级回退和本机 DNS 共存。安装请使用发行版自带的 `/usr/bin/python3`，系统需提供 systemd、apt-get 和 dpkg-query。完全离线的主机需预装 python3-venv、iproute2、procps、xz-utils、ca-certificates、bash，否则安装器会通过 apt 补齐。离线 wheels 已按 SHA-256 锁定。
 
 ## 端口冲突
 
@@ -25,7 +25,10 @@ Ubuntu 三个版本仅供实验，均待真实 Ubuntu 主机复验，包括 syst
 **仅用于首次安装正式版。** 已有实例请直接看[升级与回退](#日常维护升级与回退)。升级时省略 `--config` 以保留现有设置。离线环境请使用下方本地安装包方式。
 
 ```sh
+set -e
 curl -fL https://github.com/Lovest20018/LovestDNS/releases/download/v1.0.0/install.py -o install.py
+curl -fL https://github.com/Lovest20018/LovestDNS/releases/download/v1.0.0/install.py.sha256 -o install.py.sha256
+sha256sum -c install.py.sha256
 curl -fL https://raw.githubusercontent.com/Lovest20018/LovestDNS/v1.0.0/.env.native.example -o lovestdns-install.env
 chmod 600 lovestdns-install.env
 vi lovestdns-install.env
@@ -41,11 +44,20 @@ sudo lovestdnsctl health
 python3 install.py --download-only ./verified-release
 ```
 
-使用已核对 SHA-256 的本地离线包安装（安装器会先将离线归档复制到私有临时目录再执行校验与解包）：
+### 离线安装
+
+从 [v1.0.0 发行页](https://github.com/Lovest20018/LovestDNS/releases/tag/v1.0.0) 下载 `install.py`、`lovestdns-native-debian-amd64.tar.gz` 及各自的 `.sha256`，复制到同一个空目录。首次安装还需带上已编辑的[同版配置样例](https://raw.githubusercontent.com/Lovest20018/LovestDNS/v1.0.0/.env.native.example)，保存为 `lovestdns-install.env`。先确认系统依赖已备齐。
 
 ```sh
-sudo python3 install.py --package ./lovestdns-native-debian-amd64.tar.gz --sha256 <已核对的SHA-256> --config ./lovestdns-install.env
+set -e
+sha256sum -c install.py.sha256
+sha256sum -c lovestdns-native-debian-amd64.tar.gz.sha256
+digest=$(cut -d' ' -f1 lovestdns-native-debian-amd64.tar.gz.sha256)
+sudo python3 install.py --package ./lovestdns-native-debian-amd64.tar.gz --sha256 "$digest" --config ./lovestdns-install.env
+sudo lovestdnsctl health
 ```
+
+离线升级已有实例时，去掉命令末尾的 `--config ./lovestdns-install.env`，命名实例还要指定原实例名并使用相应的控制命令。
 
 - `--instance <名称>`：部署独立命名实例（例如 `--instance validation`）。
 - `--import-data /path/to/offline-copy`：仅在首次安装且目标数据目录为空时导入已一致化的独立数据副本。
@@ -108,10 +120,12 @@ sudo lovestdns-validationctl health
 
 ### 网页在线升级
 
+旧版发行附件已下架。升级前备份配置、数据和状态，保留原安装包和本机回退点。回退依靠本机保存的版本与备份。
+
 在 **系统设置 → 软件更新** 点击 **检查更新**，核对更新通道、目标版本与发行说明，确认后启动升级。网页仅提供升级到更新版本的操作：
 
 - 默认跟踪 `Lovest20018/LovestDNS` 最新正式版（`stable` 通道），要求同时存在 amd64 发行包与 `.sha256` 文件；主动切换 `preview` 通道后可在最近 20 条发布记录中检查完整发行版（含预发布版）。
-- 更新前绑定已校验摘要，安装由独立 systemd 单元（`lovestdns[-实例名]-update.path` / `-update.service`）在后台执行。升级期间暂停配置与维护写入，DNS 查询与状态读取仍可用；关闭浏览器不影响主机完成升级。
+- 更新前绑定已校验摘要，安装由独立 systemd 单元（`lovestdns[-实例名]-update.path` / `-update.service`）在后台执行。升级期间暂停配置与维护写入，重启时 DNS 和控制台会短暂中断。关闭浏览器不影响主机完成升级。
 - 版本说明见 [v1.0.0 发行说明](releases/v1.0.0.md) · [已知限制](roadmap.md)。
 
 ### 更新通道与专用代理

@@ -4,7 +4,7 @@
 
 已有 Docker 或 Compose 环境、需要 ARM 镜像，或只想为其他服务提供递归 DNS，可以直接用 **PaoPaoDNS**。使用 amd64 主机，希望在网页里查某台设备的请求、处理误拦截、恢复旧配置，可以选 **LovestDNS**。
 
-LovestDNS 自带 DNS 核心，安装后会独立监听 DNS 端口，不能直接接管正在运行的 PaoPaoDNS 容器。
+LovestDNS 独立维护源码、版本和发行包。它自带 DNS 核心，安装后会独立监听 DNS 端口，不能直接接管正在运行的 PaoPaoDNS 容器。
 
 ## 哪些能力沿用上游
 
@@ -39,7 +39,7 @@ LovestDNS 自带 DNS 核心，安装后会独立监听 DNS 端口，不能直接
 
 ## 从上游迁移前核对
 
-1. **确认平台和端口。** 当前候选包面向 Debian 12/13 amd64。Ubuntu 22.04/24.04/26.04 LTS 仅供实验，待实机验证。原生实例默认监听 `0.0.0.0:53`（UDP/TCP），控制台默认监听 `127.0.0.1:8123`。与原容器并行验证时，先在[实例环境文件](../.env.native.example)中调整 `DNS_BIND_ADDRESS` 或 `SUITE_DNS_PORT`，避免争用端口。
+1. **确认平台和端口。** v1.0.0 正式包面向 Debian 12/13 amd64。Ubuntu 22.04/24.04/26.04 LTS 仅供实验，待实机验证。原生实例默认监听 `0.0.0.0:53`（UDP/TCP），控制台默认监听 `127.0.0.1:8123`。与原容器并行验证时，先在[实例环境文件](../.env.native.example)中调整 `DNS_BIND_ADDRESS` 或 `SUITE_DNS_PORT`，避免争用端口。
 2. **核对依赖内部端口的设备。** 若网关原来直连容器的转发缓存端口 `5304`，原生实例默认只在回环地址提供该服务。需要局域网访问时核对 `FORWARD_BIND_ADDRESS`。修改 `INTERNAL_PORT_BASE` 后，转发端口随之变为基准值加 3。
 3. **分开迁移文件和环境变量。** 首次安装且目标数据目录为空时，可用 `--import-data` 导入原 `/data` 的一致离线副本。默认实例将数据保存在 `/var/lib/lovestdns/data`。另行核对 Compose 或 `docker run` 中传入的变量，主机监听与资源参数写入 `/etc/lovestdns/lovestdns.env`。
 4. **检查旧模板和实际应答。** 已知旧默认模板会使用随包版本，改过的 `mosdns.yaml`、`unbound.conf`、`redis.conf` 和 `dnscrypt.toml` 会优先沿用用户副本。先检查兼容提示，再测试常用域名、指定转发和内网 PTR，确认后再切换客户端。完整步骤见[原生部署](lovestdns-native-deployment.md)。

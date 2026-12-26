@@ -1,6 +1,6 @@
 # LovestDNS 文档目录
 
-本目录提供当前源码版本（`v1.0.0`）的使用、部署、接口与开发文档。
+当前源码版本（`v1.0.0`）已正式发布，支持 Debian 12 / 13 amd64。可从 [GitHub Releases](https://github.com/Lovest20018/LovestDNS/releases/tag/v1.0.0) 下载安装器、原生包和校验文件。已有原生实例请先看[升级与回退](lovestdns-native-deployment.md#日常维护升级与回退)。
 
 ## 安装与使用
 
@@ -13,10 +13,10 @@
 
 ## 开发、接口与运维
 
-- [开发、构建与测试](../integrated/README.md)：本地开发、前后端测试与 原生验收。
+- [开发、构建与测试](../integrated/README.md)：本地开发、前后端测试与原生验收。
 - [源码分区与发布](project-layout.md)：仓库目录职责、构建清单与 GitHub Actions 工作流。
 - [脚本索引](../scripts/README.md)：构建、打包、版本校验与浏览器端到端测试入口。
-- [组件构建](../packaging/components/README.md) 与 [组件补丁候选](../packaging/components/patches/README.md)：锁定组件和可选源码补丁说明。
+- [组件构建](../packaging/components/README.md) 与 [组件补丁候选](../packaging/components/patches/README.md)：锁定组件和可选源码补丁说明。另见[第三方许可声明](../packaging/components/THIRD-PARTY.md)。
 - [前端依赖](frontend-dependencies.md)：前端锁定依赖、安全审计策略与构建来源清单。
 - [控制面容量边界](control-capacity.md)：诊断并发锁、维护 IPC 限制与 cgroup 内存缓存预算。
 - [验证范围](verification.md) 与 [公开材料管理](publication-privacy.md)：公开仓库测试边界与隐私扫描钩子。

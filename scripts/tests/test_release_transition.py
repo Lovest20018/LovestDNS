@@ -29,20 +29,24 @@ def test_lifecycle_uses_online_baseline_and_real_candidate():
     lock = baseline['LOCK']
     assert len(bytes.fromhex(lock['sha256'][lock['online']])) == 32
     candidate = runpy.run_path(str(ROOT / 'scripts/test-native-lifecycle.py'))['CANDIDATE']
-    pair(lock['online'], candidate)
+    pair(lock['online'], candidate, components_only=True)
+    with pytest.raises(ValueError, match='strict upgrade'):
+        pair('1.0.0', '0.3.4', components_only=True)
+    with pytest.raises(ValueError, match='strict upgrade'):
+        pair('0.3.4', '0.3.4', components_only=True)
     pair('1.0.0', '1.0.1-dev.1')
     with pytest.raises(ValueError, match='require --archive'):
         baseline['prepare'](None, '0.2.8')
 
 
 def test_release_drafts_only_after_reusable_checks():
-    assert workflow('release')['on']['push']['branches'] == ['release/1.0']
+    assert workflow('release')['on']['push'] == {'tags': ['v*']}
     release = workflow('release')['jobs']
     assert release['draft']['if'] == "github.ref_type == 'tag'"
 
     verify = release['verify']['steps'][-1]
-    assert 'vars.LOVESTDNS_APPROVED_ROOT' in verify['env']['APPROVED_ROOT']
-    assert 'origin/main' in verify['run'] and 'origin/release/1.0' in verify['run']
+    assert 'origin/main' in verify['run'] and 'APPROVED_ROOT' not in verify['run']
+    assert '--components-only' in json.dumps(workflow('integrated-check'))
     assert set(release['draft']['needs']) == {'package', 'verify-suite'}
     assert release['package']['with']['lifecycle'] == 'true'
     assert release['package']['uses'] == './.github/workflows/native-package.yml'
@@ -53,11 +57,12 @@ def test_release_drafts_only_after_reusable_checks():
         assert 'scripts/prepare-baseline.py' in json.dumps(spec)
     native = workflow('native-package')['jobs']
     assert native['lifecycle']['strategy']['matrix'] == {
-        'suite': ['bookworm', 'trixie'], 'scenario': ['fresh', 'upgrade']}
+        'suite': ['bookworm', 'trixie'], 'scenario': '${{ fromJSON(needs.native.outputs.scenarios) }}'}
+    plan = next(step['run'] for step in native['native']['steps'] if step.get('id') == 'plan')
+    assert '["fresh","upgrade"]' in plan and '== workflow_dispatch' in plan
     guest = native['lifecycle']['steps'][-1]['run']
-    legacy = guest.split('if [[ "$SCENARIO" == upgrade ]]; then', 1)[1].split('fi', 1)[0]
-    assert 'packages+=",inotify-tools"' in legacy
-    assert 'inotify-tools' not in guest.split('packages="', 1)[1].split('"', 1)[0]
+    assert '--components-only' not in guest
+    assert 'prepare-baseline.py --output' in guest
     assert '--include="$packages"' in guest
     asset = native['native']['steps'][-1]['with']['name']
     assert release['draft']['steps'][1]['with']['name'] == asset

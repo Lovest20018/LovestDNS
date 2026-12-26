@@ -11,7 +11,7 @@
 
 ## 本地开发与自动化校验
 
-从仓库根目录执行：
+以下命令在仓库根目录执行。要复现正式版构建，请使用 `v1.0.0` 标签对应的源码。当前主线的组件兼容性检查使用[正式版基线](../docs/verification.md#原生安装升级和回退)。
 
 ```sh
 pip install -r integrated/backend/requirements.txt -r integrated/tests/requirements.txt

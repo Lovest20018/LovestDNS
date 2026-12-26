@@ -6,7 +6,7 @@
 
 ```sh
 python3 scripts/build-components.py --output .build/components-bundle
-python3 scripts/prepare-baseline.py --output .build/previous
+python3 scripts/prepare-baseline.py --components-only --output .build/previous
 base=.build/previous/lovestdns-native-debian-amd64.tar.gz
 python3 scripts/extract-component-baseline.py --package "$base" --sha256 "$(cut -d' ' -f1 "$base.sha256")" --output .build/core-baseline
 python3 scripts/test-cache-compatibility.py \
@@ -17,6 +17,7 @@ python3 scripts/test-dnscrypt-compatibility.py \
   --work .build/dnscrypt-compatibility
 ```
 
+- 组件比较使用 `scripts/baselines.json` 锁定的 v1.0.0 正式包。同版本仅用于兼容性对比，跨版升级另见[验证范围](../../docs/verification.md)。
 - 输出目录必须为全新目录，已缓存源码下载均会重新核对 SHA-256。
 - 构建固定 amd64 架构、基础镜像 digest 与主要编译/运行依赖，并输出组件清单与逐文件摘要：Redis 保持 libc 分配器，Unbound 随 OpenSSL / libevent / hiredis / musl 隔离打包，DNSCrypt 使用校验后的官方发行包，定制 MosDNS 与其过滤扩展单独构建校验。
 - 原生打包通过 `--components-bundle .build/components-bundle` 引入组件包，也可用提取器的 `--bundle` 选项从当前锁定组件包建立同版本测试基线。

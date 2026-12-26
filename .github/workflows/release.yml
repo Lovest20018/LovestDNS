@@ -2,7 +2,6 @@ name: Prepare verified release draft
 
 on:
   push:
-    branches: ['release/1.0']
     tags:
       - 'v*'
 
@@ -17,8 +16,6 @@ jobs:
         with:
           fetch-depth: 0
       - name: Check exact source, version and release notes
-        env:
-          APPROVED_ROOT: ${{ vars.LOVESTDNS_APPROVED_ROOT }}
         shell: bash
         run: |
           set -euo pipefail
@@ -29,19 +26,9 @@ jobs:
           print(runpy.run_path('scripts/check-version-consistency.py')['check'](Path('.'))[0])
           PY
           )
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            [[ "$GITHUB_REF_NAME" == "v$version" ]]
-          else
-            [[ "$GITHUB_REF_NAME" == release/1.0 ]]
-          fi
+          [[ "$GITHUB_REF_NAME" == "v$version" ]]
           test -s "docs/releases/v$version.md"
-          head=$(git rev-parse HEAD)
-          # Permit the independent first release before replacing the public main branch.
-          if [[ "$head" != "$(git rev-parse origin/main)" ]]; then
-            [[ "$head" == "$APPROVED_ROOT" ]]
-            [[ "$head" == "$(git rev-parse --verify refs/remotes/origin/release/1.0)" ]]
-            [[ "$(git rev-list --count HEAD)" == 1 ]]
-          fi
+          [[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]]
           python3 scripts/check-public-privacy.py --history --ref HEAD
 
   verify-suite:
