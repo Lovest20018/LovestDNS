@@ -79,12 +79,10 @@ def ensure_admin(root):
             if db.execute("SELECT 1 FROM admin").fetchone() is None:
                 password = secrets.token_urlsafe(18)
                 initial = path.with_name("admin-password.initial")
-                # Exclusive creation also refuses symbolic links and stale files.
-                descriptor = os.open(initial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                with os.fdopen(descriptor, "w") as output:
-                    output.write(password + "\n")
-                    output.flush()
-                    os.fsync(output.fileno())
+                # With no committed admin a previous initial file is orphaned.
+                # Replace it with fresh credentials, never trust file contents.
+                from runtime.atomic_io import atomic_file
+                atomic_file(initial, (password + "\n").encode())
                 db.execute("INSERT INTO admin VALUES(1, ?, 1)", (generate_password_hash(password),))
     if inode is not None and database_inode(path) == inode:
         _admin_inodes[path] = inode
@@ -160,6 +158,14 @@ def attempt_limit_reached(db, address, now):
                       (address, now - ATTEMPT_WINDOW)).fetchone() is not None
 
 
+def failed_attempt(db, address, now):
+    db.execute("DELETE FROM attempts WHERE started<?", (now - ATTEMPT_WINDOW,))
+    db.execute("INSERT INTO attempts VALUES(?, ?, 1) ON CONFLICT(address) DO UPDATE SET count=count+1", (address, now))
+    db.execute("""DELETE FROM attempts WHERE address IN (
+        SELECT address FROM attempts ORDER BY started DESC, rowid DESC LIMIT -1 OFFSET ?)""",
+               (MAX_ATTEMPT_ROWS,))
+
+
 def set_cookie(response, value, remembered):
     response.set_cookie(COOKIE, value, max_age=SESSION_SECONDS if remembered else None,
                         httponly=True, samesite="Strict", secure=request.is_secure, path="/")
@@ -221,12 +227,8 @@ def register(server):
                 return failure(throttled, 429)
             if db.execute(credentials).fetchone() != admin:
                 return failure("管理员密码不正确", 401)
-            db.execute("DELETE FROM attempts WHERE started<?", (now - ATTEMPT_WINDOW,))
             if not valid:
-                db.execute("INSERT INTO attempts VALUES(?, ?, 1) ON CONFLICT(address) DO UPDATE SET count=count+1", (address, now))
-                db.execute("""DELETE FROM attempts WHERE address IN (
-                    SELECT address FROM attempts ORDER BY started DESC, rowid DESC LIMIT -1 OFFSET ?)""",
-                           (MAX_ATTEMPT_ROWS,))
+                failed_attempt(db, address, now)
                 return failure("管理员密码不正确", 401)
             db.execute("DELETE FROM attempts WHERE address=?", (address,))
             previous = request.cookies.get(COOKIE, "")
@@ -264,9 +266,18 @@ def register(server):
             return failure("请输入当前密码", 400)
         if not isinstance(next_password, str) or not 8 <= len(next_password) <= 256:
             return failure("管理员密码需为 8–256 个字符", 400)
+        address = "change:" + attempt_address(request.remote_addr or "unknown")
         with database(server.STATE_DIR) as db:
+            if attempt_limit_reached(db, address, time.time()):
+                return failure("尝试次数过多，请在 5 分钟后重试", 429)
             admin = db.execute("SELECT password_hash FROM admin WHERE id=1").fetchone()
         if admin is None or not check_password_hash(admin["password_hash"], current):
+            with database(server.STATE_DIR) as db:
+                db.execute("BEGIN IMMEDIATE")
+                now = time.time()
+                if attempt_limit_reached(db, address, now):
+                    return failure("尝试次数过多，请在 5 分钟后重试", 429)
+                failed_attempt(db, address, now)
             return failure("当前密码不正确", 401)
         if hmac.compare_digest(current.encode(), next_password.encode()):
             return failure("新密码需与当前密码不同", 400)

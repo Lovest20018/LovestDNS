@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import socket
 import socketserver
+import stat
 import shutil
 import threading
 import time
@@ -317,6 +318,7 @@ def collect(previous=None):
     except (OSError, ValueError) as exc:
         sample["redis"] = {"available": False, "error": str(exc)[:200]}
     sample["persistence"] = persistence_status(sample["redis"], Path("/data"))
+    sample["published_at"] = time.time()
     return sample
 
 
@@ -371,11 +373,12 @@ class Collector:
             deadline += INTERVAL
             now = time.monotonic()
             if deadline < now:
-                deadline = now + INTERVAL  # Skip missed rounds, never catch up in a burst.
+                deadline = now + 0.25  # Skip missed rounds without another full idle period.
             time.sleep(max(0, deadline - now))
 
 
 def main():
+    os.umask(0o077)
     if not hasattr(socket, 'AF_UNIX'):
         raise OSError('Collector requires Unix sockets')
     collector = Collector()
@@ -395,7 +398,12 @@ def main():
                 pass
 
     socket_path = RUN_DIR / "observer.sock"
-    socket_path.unlink(missing_ok=True)
+    try:
+        if not stat.S_ISSOCK(socket_path.lstat().st_mode):
+            raise ValueError('Invalid observer socket')
+        socket_path.unlink()
+    except FileNotFoundError:
+        pass
     server = BoundedUnixStreamServer(str(socket_path), Handler, max_workers=8,
                                      busy_response=b'{"error":"Collector busy"}\n')
     os.chmod(socket_path, 0o600)

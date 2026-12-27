@@ -5,13 +5,13 @@ import xmlrpc.client
 
 from native.environment import validate
 from native import rule_journal
-from runtime.component import read_overrides
+from runtime.component import read_overrides, wait_redis, has_port
 from runtime.locking import CONFIG_FILES, CORE_RELOAD, DNS_FILTER, REDIS_SNAPSHOT, maintenance_locks
 from runtime.maintenance import ActionFailed
 from native.backup import create as create_runtime_backup
 from runtime.observer import UnixTransport, UnixHTTPConnection
 
-ORDER = ('redis', 'dnscrypt', 'dnscrypt-socks', 'unbound-forward', 'unbound-raw', 'mosdns', 'cron', 'watcher', 'updater')
+ORDER = ('redis', 'unbound-raw', 'dnscrypt', 'dnscrypt-socks', 'unbound-forward', 'mosdns', 'watcher', 'cron', 'updater')
 ACTIVE = {'RUNNING', 'STARTING', 'BACKOFF'}
 
 
@@ -87,6 +87,8 @@ def restart(core):
                     required = ['redis', 'unbound-raw', 'watcher']
                     if env.get('CNAUTO') != 'no':
                         required += ['mosdns', 'unbound-forward', 'dnscrypt']
+                        if has_port(env.get('SOCKS5')):
+                            required.append('dnscrypt-socks')
                     for name in required:
                         core.wait_running(name)
                     probe = core.probe()
@@ -104,9 +106,12 @@ def restart(core):
                     (core.run / 'mosdns-env.json').unlink(missing_ok=True)
                 rollback['runtime_restored'] = True
                 for name in ORDER:
-                    if before.get(name, {}).get('statename') == 'RUNNING':
+                    # Cron schedules the next updater. Never wait for a one-shot job.
+                    if name != 'updater' and before.get(name, {}).get('statename') in ACTIVE:
                         control('start', name)
                         core.wait_running(name)
+                        if name == 'redis':
+                            wait_redis()
                 core.probe()
                 (core.run / 'ready').touch()
                 rollback['service_running'] = True

@@ -425,3 +425,21 @@ def test_reset_and_browser_password_change_accept_exactly_eight_characters(clien
         with pytest.raises(ValueError, match="8–256"):
             reset_password(state, candidate)
         assert api.get("/api/v1/capabilities").status_code == 200
+
+
+def test_incomplete_initial_password_is_replaced(client):
+    api, _, state = client
+    state.mkdir(exist_ok=True)
+    path = state / 'admin-password.initial'
+    path.write_text('incomplete')
+    assert api.get('/auth/session').status_code == 200
+    assert path.read_text().strip() != 'incomplete'
+    assert api.post('/auth/login', json={'password': path.read_text().strip()}).status_code == 200
+
+
+def test_password_change_throttled_separately(client):
+    csrf = provision(client)
+    for i in range(6):
+        response = client[0].post('/auth/password', headers={'X-CSRF-Token': csrf},
+                                  json={'current_password': 'wrong', 'new_password': NEXT_PASSWORD})
+        assert response.status_code == (401 if i < 5 else 429)

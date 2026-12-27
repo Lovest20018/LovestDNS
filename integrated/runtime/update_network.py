@@ -4,6 +4,7 @@ import http.client
 import ipaddress
 import socket
 import struct
+import time
 import urllib.request
 
 from runtime import software_update as protocol
@@ -27,6 +28,8 @@ def validate(value):
         raise protocol.UpdateError('代理地址必须是 IPv4 或 IPv6 地址')
     try:
         address = ipaddress.ip_address(value['host'])
+        if address.version == 6 and address.ipv4_mapped:
+            address = address.ipv4_mapped
     except (ValueError, TypeError):
         raise protocol.UpdateError('代理地址必须是 IPv4 或 IPv6 地址') from None
     if address.is_unspecified or address.is_multicast or address.is_link_local or '%' in str(address):
@@ -85,9 +88,18 @@ def save(root, body, current_version):
         return public(value)
 
 
-def receive(sock, count):
+def remaining(deadline):
+    seconds = deadline - time.monotonic()
+    if seconds <= 0:
+        raise TimeoutError('Proxy handshake timed out')
+    return seconds
+
+
+def receive(sock, count, deadline=None):
     result = bytearray()
     while len(result) < count:
+        if deadline is not None:
+            sock.settimeout(remaining(deadline))
         chunk = sock.recv(count - len(result))
         if not chunk:
             raise OSError('Proxy closed the connection')
@@ -95,34 +107,37 @@ def receive(sock, count):
     return bytes(result)
 
 
-def socks_tunnel(sock, host, port, settings):
+def socks_tunnel(sock, host, port, settings, deadline=None):
+    def read(count):
+        return receive(sock, count, deadline)
+
     authenticated = bool(settings['username'])
     method = 2 if authenticated else 0
     sock.sendall(bytes((5, 1, method)))
-    if receive(sock, 2) != bytes((5, method)):
+    if read(2) != bytes((5, method)):
         raise OSError('SOCKS5 authentication method rejected')
     if authenticated:
         user, password = settings['username'].encode('utf-8'), settings['password'].encode('utf-8')
         sock.sendall(bytes((1, len(user))) + user + bytes((len(password),)) + password)
-        if receive(sock, 2) != b'\x01\x00':
+        if read(2) != b'\x01\x00':
             raise OSError('SOCKS5 authentication rejected')
     # ATYP=3 delegates destination DNS resolution to the proxy.
     domain = host.encode('idna')
     if not 0 < len(domain) <= 255:
         raise OSError('Invalid SOCKS5 destination')
     sock.sendall(b'\x05\x01\x00\x03' + bytes((len(domain),)) + domain + struct.pack('!H', port))
-    version, result, reserved, address_type = receive(sock, 4)
+    version, result, reserved, address_type = read(4)
     if version != 5 or result != 0 or reserved != 0:
         raise OSError('SOCKS5 connection rejected')
     if address_type == 1:
-        receive(sock, 4)
+        read(4)
     elif address_type == 4:
-        receive(sock, 16)
+        read(16)
     elif address_type == 3:
-        receive(sock, receive(sock, 1)[0])
+        read(read(1)[0])
     else:
         raise OSError('Invalid SOCKS5 reply')
-    receive(sock, 2)
+    read(2)
 
 
 class TunnelConnection(http.client.HTTPSConnection):
@@ -132,6 +147,7 @@ class TunnelConnection(http.client.HTTPSConnection):
 
     def connect(self):
         settings = self.settings
+        deadline = time.monotonic() + self.timeout
         sock = None
         try:
             if settings['mode'] == 'http':
@@ -148,9 +164,11 @@ class TunnelConnection(http.client.HTTPSConnection):
                     proxy.close()
             else:
                 sock = socket.create_connection((settings['host'], settings['port']), self.timeout)
-                socks_tunnel(sock, self.host, self.port, settings)
+                socks_tunnel(sock, self.host, self.port, settings, deadline)
             # Keep the original destination for SNI and certificate validation.
+            sock.settimeout(remaining(deadline))
             self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+            self.sock.settimeout(self.timeout)
         except BaseException:
             if sock is not None:
                 sock.close()

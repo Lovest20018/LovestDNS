@@ -795,12 +795,12 @@ def test_core_events_times_out_partial_frame_and_closes_listener(tmp_path, monke
             idle.sendall(b'{"sequence":1}\n')
             assert events.get(timeout=2) == {'sequence': 1}
             time.sleep(.2)
-            idle.sendall(b'{"sequence":2}\n')
+            idle.sendall(b'invalid\n{"sequence":2}\n')
             assert events.get(timeout=2) == {'sequence': 2}
             with connect() as replacement:
                 replacement.sendall(b'{"sequence":3}\n')
                 assert events.get(timeout=2) == {'sequence': 3}
-                assert recorder.status()['counters']['core_event_drops'] == 1
+                assert recorder.status()['counters']['core_event_drops'] == 2
                 recorder.stop()
                 assert replacement.recv(1) == b''
 

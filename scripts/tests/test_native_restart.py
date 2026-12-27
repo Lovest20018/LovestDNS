@@ -58,6 +58,8 @@ class Core(CoreActions):
 def test_restart_switches_modes_and_recovers_previous_runtime_without_stopping_web(tmp_path, monkeypatch, restart_module, mode, fail):
     core = Core(tmp_path)
     monkeypatch.setenv('LOVESTDNS_SYSTEMD', '1')
+    core.processes['updater'] = {'statename': 'RUNNING'}
+    monkeypatch.setattr(restart_module, 'wait_redis', lambda: core.events.append(('ready', 'redis')))
     old = core.states()
 
     def control(action, name):
@@ -76,6 +78,8 @@ def test_restart_switches_modes_and_recovers_previous_runtime_without_stopping_w
     if fail:
         with pytest.raises(ActionFailed) as error:
             core.execute({'action': 'restart_dns_core'})
+        assert ('start', 'updater') not in core.events
+        assert core.events.index(('ready', 'redis')) < core.events.index(('start', 'unbound-raw'))
         assert error.value.details['rollback']['runtime_restored']
         assert error.value.details['rollback']['service_running']
         assert (core.temporary / 'mosdns.yaml').read_text() == 'old runtime'

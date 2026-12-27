@@ -127,7 +127,7 @@ def entry_endpoints(run):
     if len(raw) > MAX_RESPONSE or not raw.endswith(b'\n'):
         raise ValueError('observer_unavailable')
     sample = json.loads(raw)
-    if not 0 <= time.time() - sample.get('sampled_at', 0) <= 10:
+    if not 0 <= time.time() - sample.get('published_at', sample.get('sampled_at', 0)) <= 10:
         raise ValueError('observer_stale')
     dns = sample.get('dns', {})
     component = dns.get('entry_component')
@@ -431,7 +431,7 @@ class Recorder:
             except queue.Empty:
                 pass
             except (OSError, ValueError, sqlite3.Error):
-                self.count('storage_drops', len(batch))
+                self.count('storage_drops', len(events))
             if time.monotonic() >= deadline:
                 try:
                     with self.storage_lock:

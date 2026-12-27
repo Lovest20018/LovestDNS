@@ -358,7 +358,8 @@ plugins:
             next_package=packages['packages']['combined']
             install_command('upgrade',args.packages/next_package['archive'],'--sha256',next_package['sha256'])
             home=(p['home']/'current').resolve();backup=Path(json.loads((p['home']/'rollback.json').read_text())['backup'])
-            snapshot_hash=digest(backup/'data/redis_dns_v2.rdb')
+            if (backup/'data/redis_dns_v2.rdb').exists():
+                raise ValueError('Upgrade backup must not retain ephemeral Redis RDB cache')
             if (digest(home/'components/dnscrypt/dnscrypt-proxy')!=next_package['dnscrypt_binary_sha256']
                     or cfg_hashes()!=original_config or digest(p['config'])!=service_config or app_probe()!=identity):
                 raise ValueError('Upgrade changed frozen identity, config or selected binary')
@@ -372,7 +373,7 @@ plugins:
                     if str(proc.resolve())==str(home/'components/dnscrypt/dnscrypt-proxy'):executable.append(int(proc.parent.name))
                 except (FileNotFoundError,PermissionError,ProcessLookupError):pass
             if len(executable)!=2:raise ValueError('Both native DNSCrypt processes must run the selected payload')
-            record('combined-installed',running_dnscrypt_pids=executable,binary_sha256=next_package['dnscrypt_binary_sha256'],identity_preserved=True,user_config_preserved=True,backup_rdb_sha256=snapshot_hash)
+            record('combined-installed',running_dnscrypt_pids=executable,binary_sha256=next_package['dnscrypt_binary_sha256'],identity_preserved=True,user_config_preserved=True,backup_rdb_omitted=True)
             cachedb('combined-old-rdb-reuse',fixtures,retained=True)
             protocol('combined-protocol',address,socks)
             split('combined-split',fixtures,address)
@@ -388,8 +389,8 @@ plugins:
             if ((p['home']/'current').resolve().name!=control['version'] or cfg_hashes()!=original_config
                     or digest(p['config'])!=service_config or app_probe()!=identity):raise ValueError('Explicit rollback identity/config failed')
             if any(redis('GET','candidate-marker',db=db) for db in (0,1)):raise ValueError('Rollback reused candidate data')
-            if digest(backup/'data/redis_dns_v2.rdb')!=snapshot_hash:raise ValueError('Rollback modified original snapshot')
-            cachedb('explicit-rollback-rdb',fixtures,retained=True)
+            if (backup/'data/redis_dns_v2.rdb').exists():raise ValueError('Rollback backup unexpectedly contains Redis RDB')
+            cachedb('explicit-rollback-rdb',fixtures,retained=False)
             record('explicit-rollback',restored_control=True,original_snapshot_unchanged=True,candidate_data_archived=True)
             # Corrupt payload with a correct outer archive hash: installer must
             # reject the inner manifest before stopping or switching service.

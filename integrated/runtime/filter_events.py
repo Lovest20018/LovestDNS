@@ -243,7 +243,10 @@ class CoreEvents:
                 for line in lines:
                     if len(line) >= MAX_EVENT_BYTES:
                         raise ValueError('Core event too large')
-                    self.ingest(json.loads(line))
+                    try:
+                        self.ingest(json.loads(line))
+                    except (ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError):
+                        self.recorder.count('core_event_drops')
                 if len(pending) >= MAX_EVENT_BYTES:
                     raise ValueError('Core event too large')
                 if not pending:

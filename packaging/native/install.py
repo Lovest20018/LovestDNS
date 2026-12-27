@@ -34,6 +34,9 @@ MAX_EXTRACTED = 768 * 1024 * 1024
 DISK_HEADROOM = 256 * 1024 * 1024
 BACKUP_NAME = re.compile(r'\d{8}-\d{6}(?:-[a-f0-9]{4})?')
 DATA_NAMES = ('data', 'state')
+# Redis cache snapshots are regenerable; keep them live across upgrades via
+# hard-linking during staging, but do not retain copies in rollback backups.
+EPHEMERAL_CACHE_FILES = frozenset({'redis_dns_v2.rdb'})
 DEFAULT_INTERNAL_PORT_BASE = 5301
 SERVICE_HARDENING = '''ProtectHome=true
 ProtectKernelTunables=true
@@ -181,9 +184,12 @@ def fsync_tree(root):
         fsync_dir(directory)
 
 
-def tree_size(path):
+def tree_size(path, *, exclude_top_files=()):
     size = 0
+    excluded = set(exclude_top_files)
     for child in path.rglob('*'):
+        if excluded and child.parent == path and child.name in excluded:
+            continue
         try:
             info = child.lstat()
         except FileNotFoundError:
@@ -735,7 +741,7 @@ def configure_online_updater(p, release):
     atomic(worker_unit, f"""[Unit]
 Description=LovestDNS verified software update ({p['name']})
 Wants=network-online.target
-After=network-online.target
+After=network-online.target {p['name']}-recovery.service
 StartLimitIntervalSec=0
 
 [Service]
@@ -744,7 +750,6 @@ Environment=PYTHONPATH={release}/app
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONUNBUFFERED=1
 Environment=PIP_NO_CACHE_DIR=1
-ExecStartPre=/usr/bin/systemctl start {p['name']}-recovery.service
 ExecStart={invocation}
 ExecStopPost={invocation} --recover
 TimeoutStartSec=1200
@@ -834,14 +839,61 @@ def begin_transaction(p, action, release, previous, was_active, *, backup=None):
     return transaction
 
 
+def import_tree(source, target):
+    """Copy a quiescent Docker volume without carrying over its access modes."""
+    if not stat.S_ISDIR(source.lstat().st_mode):
+        raise ValueError('Import requires a real directory')
+    target.mkdir(mode=0o700)
+    for entry in source.iterdir():
+        destination = target / entry.name
+        info = entry.lstat()
+        if stat.S_ISDIR(info.st_mode):
+            import_tree(entry, destination)
+        elif stat.S_ISREG(info.st_mode):
+            flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_BINARY', 0)
+            with os.fdopen(os.open(entry, flags), 'rb') as src:
+                if not os.path.samestat(info, os.fstat(src.fileno())):
+                    raise ValueError('Import source changed during copy')
+                with destination.open('xb') as dst:
+                    destination.chmod(0o600)
+                    shutil.copyfileobj(src, dst)
+        else:
+            raise ValueError(f'Unsupported link or special file in import: {entry.name}')
+
+
 def stage_data(transaction, source, import_data=None):
     stage = Path(transaction['stage'])
+    action = transaction['action']
     for name in DATA_NAMES:
-        origin = import_data if name == 'data' and import_data is not None else source / name
-        if origin.is_dir():
-            shutil.copytree(origin, stage / name, symlinks=True)
+        origin = source / name
+        if name == 'data' and import_data is not None:
+            import_tree(import_data, stage / name)
+        elif origin.is_dir():
+            skip_cache = name == 'data' and action in {'upgrade', 'restore'}
+            def ignore(directory, entries):
+                return EPHEMERAL_CACHE_FILES if skip_cache and Path(directory) == origin else ()
+            shutil.copytree(origin, stage / name, symlinks=True, ignore=ignore)
         else:
             (stage / name).mkdir(mode=0o700)
+    # Allocate mandatory files first. A cold cache must never prevent recovery.
+    if action == 'upgrade' and import_data is None:
+        for name in EPHEMERAL_CACHE_FILES:
+            src, dst = source / 'data' / name, stage / 'data' / name
+            try:
+                info = src.lstat()
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError('Invalid Redis cache file')
+            try:
+                os.link(src, dst)
+            except OSError:
+                try:
+                    check_disk_space((stage, info.st_size))
+                except ValueError:
+                    print('Insufficient space for warm cache; starting cold', file=sys.stderr)
+                else:
+                    shutil.copy2(src, dst)
     fsync_tree(stage)
 
 
@@ -870,6 +922,14 @@ def complete_transaction(p, transaction):
         if transaction['action'] == 'install':
             durable_unlink(pointer)
         else:
+            for name in EPHEMERAL_CACHE_FILES:
+                cached = displaced / 'data' / name
+                try:
+                    info = cached.lstat()
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISREG(info.st_mode):
+                    durable_unlink(cached)
             atomic(pointer, json.dumps({'backup': str(displaced)}) + '\n')
     directories = [Path(transaction['stage'])]
     if transaction['state'] != 'committed' or transaction['action'] == 'install':
@@ -985,10 +1045,18 @@ def install(args, package):
         validate_config(values)
         if not was_active:
             preflight_ports(values)
+        if p['storage'].is_symlink():
+            raise ValueError('Instance storage cannot be a symbolic link')
         data_source = p['storage'] / 'data'
         import_data = None
         if not old and args.import_data:
-            source = Path(args.import_data).resolve(strict=True)
+            source = Path(args.import_data)
+            if source.is_symlink():
+                raise ValueError('Import source cannot be a symbolic link')
+            source = source.resolve(strict=True)
+            storage = p['storage'].resolve()
+            if source == storage or source in storage.parents or storage in source.parents:
+                raise ValueError('Import source must be separate from instance storage')
             populated = data_source.is_dir() and any(data_source.iterdir())
             if not source.is_dir() or (populated and not incomplete_install):
                 raise ValueError('Import requires a directory and an empty target data directory')
@@ -1000,7 +1068,8 @@ def install(args, package):
         for wheel in (package / 'wheels').glob('*.whl'):
             with zipfile.ZipFile(wheel) as archive:
                 wheel_bytes += sum(item.file_size for item in archive.infolist())
-        data_bytes = tree_size(import_data or data_source) + tree_size(p['storage'] / 'state')
+        data_exclude = EPHEMERAL_CACHE_FILES if old and import_data is None else ()
+        data_bytes = tree_size(import_data or data_source, exclude_top_files=data_exclude) + tree_size(p['storage'] / 'state')
         check_disk_space((p['home'], tree_size(package) + wheel_bytes), (p['storage'], data_bytes),
                          (tempfile.gettempdir(), wheel_bytes))
 
@@ -1010,6 +1079,8 @@ def install(args, package):
             dependencies()
             durable_mkdir(p['config'].parent)
             durable_mkdir(p['storage'])
+            if os.name == 'posix':
+                p['storage'].chmod(0o700)
             durable_mkdir(release.parent, 0o755)
             release.mkdir(mode=0o755)
             shutil.copytree(package, release, dirs_exist_ok=True)
@@ -1030,7 +1101,9 @@ def install(args, package):
             save_transaction(p, transaction, 'stopping')
             if previous or was_active:
                 stop(p)
-            check_disk_space((p['storage'], tree_size(import_data or data_source) + tree_size(p['storage'] / 'state')))
+            check_disk_space((p['storage'],
+                              tree_size(import_data or data_source, exclude_top_files=data_exclude)
+                              + tree_size(p['storage'] / 'state')))
             displaced, stage = Path(transaction['displaced']), Path(transaction['stage'])
             durable_mkdir(displaced)
             durable_mkdir(stage)
@@ -1084,7 +1157,9 @@ def restore(p, backup, *, manual=False):
     for name in DATA_NAMES:
         if not (backup / name).is_dir() or (backup / name).is_symlink():
             raise ValueError(f'Rollback backup lacks a valid {name} directory')
-    check_disk_space((p['home'], 0), (p['storage'], sum(tree_size(backup / name) for name in DATA_NAMES)),
+    check_disk_space((p['home'], 0), (p['storage'], sum(
+        tree_size(backup / name, exclude_top_files=EPHEMERAL_CACHE_FILES if name == 'data' else ())
+        for name in DATA_NAMES)),
                      (tempfile.gettempdir(), 0))
     transaction = begin_transaction(p, 'restore', old, prior, manual and is_active(p), backup=backup)
     try:

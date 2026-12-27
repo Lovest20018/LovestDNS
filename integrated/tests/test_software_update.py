@@ -350,6 +350,13 @@ def test_local_upload_requires_csrf_and_stages_verified_chunks_and_protects_writ
     queued = commit.get_json()
     assert queued['phase'] == 'queued' and queued['action'] == 'apply-local'
     assert update.read_json(updates / 'request.json')['upload_id'] == upload_id
+    with pytest.raises(update.UpdateBusy):
+        update.upload_cancel(updates, {'operation': 'cancel', 'id': upload_id})
+    assert (updates / 'uploads' / upload_id / 'package.tar.gz').read_bytes() == raw
+    update.atomic_json(updates / 'status.json', {**queued, 'phase': 'verifying'})
+    (updates / 'request.json').unlink()
+    with pytest.raises(update.UpdateBusy):
+        update.upload_cancel(updates, {'operation': 'cancel', 'id': upload_id})
     # Config writes must be blocked while apply-local is active.
     assert api.put('/api/v1/file/custom_env.ini', json={'content': 'CNAUTO="no"\n'}, headers={'X-CSRF-Token': csrf}).status_code == 503
 

@@ -63,6 +63,10 @@ def preserve_dnscrypt_defaults(path):
         path.write_text('# LovestDNS: preserve pre-upgrade protocol and resolver selection.\n' + '\n'.join(missing) + '\n' + value)
 
 
+def has_port(value):
+    return isinstance(value, str) and bool(re.search(r":[0-9]+$", value))
+
+
 def wait_redis():
     from runtime.observer import redis_stats
     deadline = time.monotonic() + 120
@@ -73,4 +77,4 @@ def wait_redis():
         except (OSError, ValueError):
             pass
         time.sleep(1)
-    raise SystemExit("Redis did not become ready within 120 seconds")
+    raise TimeoutError("Redis did not become ready within 120 seconds")

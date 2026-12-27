@@ -2,6 +2,8 @@
 """Download, verify and install a LovestDNS native release."""
 import argparse
 import hashlib
+import http.client
+import urllib.error
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -41,7 +43,7 @@ class GitHubRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(request, fp, code, message, headers, newurl)
 
 
-def fetch(url, target, limit, *, opener=None):
+def fetch(url, target, limit, *, opener=None, deadline=None, progress=None):
     parsed = urllib.parse.urlparse(url)
     if (parsed.scheme != 'https' or parsed.hostname not in {'api.github.com', 'github.com'}
             or parsed.port not in {None, 443} or parsed.username or parsed.password):
@@ -49,27 +51,51 @@ def fetch(url, target, limit, *, opener=None):
     request = urllib.request.Request(url, headers={'User-Agent': 'LovestDNS-installer',
                                                   'Accept': 'application/octet-stream'})
     transport = opener or urllib.request.build_opener(GitHubRedirect())
-    deadline = time.monotonic() + 360
-    with transport.open(request, timeout=20) as response, Path(target).open('wb') as output:
+    deadline = deadline or time.monotonic() + 480
+    for attempt in range(1, 4):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError('Release download deadline exceeded')
         total = 0
-        while chunk := response.read1(64 * 1024):
-            if time.monotonic() > deadline:
-                raise TimeoutError('Release download deadline exceeded')
-            total += len(chunk)
-            if total > limit:
-                raise ValueError('Release download exceeds its size limit')
-            output.write(chunk)
+        try:
+            with transport.open(request, timeout=min(45, remaining)) as response, Path(target).open('wb') as output:
+                while True:
+                    chunk = response.read1(64 * 1024)
+                    if time.monotonic() > deadline:
+                        raise TimeoutError('Release download deadline exceeded')
+                    if not chunk:
+                        return
+                    total += len(chunk)
+                    if total > limit:
+                        raise ValueError('Release download exceeds its size limit')
+                    output.write(chunk)
+                    if progress:
+                        progress(total, attempt)
+        except InterruptedError:
+            raise
+        except (OSError, http.client.HTTPException) as exc:
+            if isinstance(exc, urllib.error.HTTPError) and exc.code < 500 and exc.code not in (408, 429):
+                raise
+            if not isinstance(exc, (urllib.error.URLError, ConnectionError, TimeoutError, http.client.HTTPException)):
+                raise
+            print(f'Download {Path(target).name} attempt={attempt} bytes={total} error={type(exc).__name__}',
+                  file=sys.stderr, flush=True)
+            if attempt == 3 or time.monotonic() + attempt >= deadline:
+                raise
+            time.sleep(attempt)
 
 
-def download(version, directory, *, opener=None):
+def download(version, directory, *, opener=None, progress=None):
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,119}', version):
         raise ValueError('Invalid release version')
     directory = Path(directory)
     tag = 'v' + version
     base = f'https://github.com/{REPOSITORY}/releases/download/{tag}/'
+    deadline = time.monotonic() + 480
     for name, limit in ((ASSET, MAX_ARCHIVE), (ASSET + '.sha256', 4096)):
         # Exact public asset URLs avoid anonymous GitHub API rate limits.
-        fetch(base + name, directory / name, limit, **({'opener': opener} if opener is not None else {}))
+        fetch(base + name, directory / name, limit, opener=opener, deadline=deadline,
+              progress=progress if name == ASSET else None)
     checksum = (directory / (ASSET + '.sha256')).read_text().strip()
     match = re.fullmatch(r'([a-f0-9]{64})  ' + re.escape(ASSET), checksum)
     if not match:
@@ -116,7 +142,7 @@ def unpack(package, digest, directory):
             # Every entry above has already been limited to regular files or
             # directories under one safe root, without links or special bits.
             archive.extractall(directory)
-    root = directory / roots.pop()
+    root = (directory / roots.pop()).resolve()
     manifest = json.loads((root / 'manifest.json').read_text())
     if (manifest.get('product'), manifest.get('deployment'), manifest.get('architecture')) != ('LovestDNS', 'native', 'amd64'):
         raise ValueError('Unexpected native package identity')
@@ -197,6 +223,6 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (ValueError, KeyError, OSError, tarfile.TarError, subprocess.CalledProcessError) as error:
+    except (ValueError, KeyError, OSError, http.client.HTTPException, tarfile.TarError, subprocess.CalledProcessError) as error:
         print('Installation failed: ' + str(error), file=sys.stderr)
         raise SystemExit(1)

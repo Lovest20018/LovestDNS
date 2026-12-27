@@ -393,3 +393,17 @@ def test_snapshot_save_error_does_not_report_success(tmp_path, monkeypatch):
     monkeypatch.setattr(core, "bgsave", lambda: None)
     with pytest.raises(ValueError, match="保存失败"):
         core.save_snapshot()
+
+
+@pytest.mark.parametrize("name", ["watcher", "mosdns"])
+def test_apply_recovers_lost_stop_response(tmp_path, monkeypatch, name):
+    core = FakeCore(tmp_path)
+    control = core.control
+    def lost(action, component):
+        control(action, component)
+        if action == 'stop' and component == name:
+            raise TimeoutError()
+    monkeypatch.setattr(core, 'control', lost)
+    with pytest.raises(ActionFailed):
+        core.apply(core.plan()['sha256'])
+    assert all(core.processes[key]['statename'] == 'RUNNING' for key in ('watcher', 'mosdns'))

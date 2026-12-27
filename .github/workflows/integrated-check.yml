@@ -11,9 +11,7 @@ on:
       - 'packaging/**'
       - 'scripts/**'
       - 'README.md'
-      - 'docs/project-layout.md'
-      - 'docs/roadmap.md'
-      - 'docs/lovestdns-native-deployment.md'
+      - 'docs/**'
       - '.gitignore'
       - '.gitattributes'
       - '.env.native.example'
@@ -30,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ['3.11', '3.12']
+        python: ['3.10', '3.11', '3.12']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

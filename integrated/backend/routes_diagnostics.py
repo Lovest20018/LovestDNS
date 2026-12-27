@@ -110,7 +110,7 @@ def _exchange_dns(context, query, server, port, tcp=False):
 
 def _diagnostic_target(server, params):
     host, host_error = base._normalize_dns_server(params.get('server') or base.DNS_TEST_SERVER)
-    port, port_error = _normalize_diagnostic_port(server, params.get('port') or None)
+    port, port_error = _normalize_diagnostic_port(server, params.get('port'))
     return host, port, host_error or port_error
 
 

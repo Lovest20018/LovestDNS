@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import stat
 import subprocess
 
 from native import component, resources
@@ -13,7 +14,7 @@ from native.environment import internal_port_base, validate
 from native.restart import control
 from native.rule_updates import checksum, expand, read, EXPANDED_LIMIT
 from runtime.atomic_io import atomic_file
-from runtime.component import wait_redis
+from runtime.component import wait_redis, has_port
 from runtime.configuration import Compiler, read_bounded
 from runtime.custom_env import parse_overrides
 from runtime.template_diagnostics import LEGACY, effective_redis_mem4, limits, managed
@@ -48,10 +49,6 @@ def eat(core, action, *args):
 def ttl(value):
     match = re.search(r"[0-9]+", value or "")
     return int(match[0]) if match else 0
-
-
-def has_port(value):
-    return bool(re.search(r":[0-9]+$", value or ""))
 
 
 def server_ip(env):
@@ -196,9 +193,13 @@ def initialize(core):
             if name != "force_forward_list.txt" or has_port(env.get("CUSTOM_FORWARD")):
                 seed(DATA / name, (core / name).read_bytes())
         folder = DATA / "dnscrypt-resolvers"
-        folder.mkdir(exist_ok=True)
         if folder.is_symlink():
             raise ValueError("Unsafe resolver directory")
+        folder.mkdir(exist_ok=True, mode=0o700)
+        if folder.is_symlink() or not folder.is_dir():
+            raise ValueError("Unsafe resolver directory")
+        if os.name == "posix" and (stat.S_IMODE(folder.lstat().st_mode) & 0o7077):
+            folder.chmod(0o700)
         for asset in (core / folder.name).iterdir():
             seed(folder / asset.name, asset.read_bytes())
         country = "Country-only-cn-private.mmdb"

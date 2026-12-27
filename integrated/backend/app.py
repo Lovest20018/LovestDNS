@@ -150,10 +150,11 @@ def _validate_custom_mod_yaml(content: str) -> tuple[bool, str]:
     try:
         import yaml
 
-        parsed = yaml.safe_load(content) if content.strip() else None
+        from runtime.configuration import load_custom_yaml
+        parsed = load_custom_yaml(content) if content.strip() else None
     except ImportError:
         return False, "缺少 PyYAML 依赖，无法校验 YAML"
-    except yaml.YAMLError as e:
+    except (yaml.YAMLError, RecursionError, ValueError) as e:
         return False, f"YAML 语法错误: {e}"
 
     if parsed is not None and not isinstance(parsed, dict):
@@ -226,6 +227,13 @@ def _validate_file_content(filename: str, content: str) -> tuple[bool, str]:
 
     if filename == "custom_env.ini":
         return _validate_custom_env(content)
+    if filename == "unbound_custom.conf":
+        # Advanced DNS settings remain editable. Host paths and control plane
+        # settings belong to the installed service configuration.
+        reserved = re.search(r"(?im)^\s*(include(?:-toplevel)?|remote-control|control-[\w-]+|"
+                             r"logfile|module-config|directory|chroot|username|pidfile|python-script)\s*:", content)
+        if reserved:
+            return False, f"请在主机上管理 Unbound 指令 {reserved.group(1)}"
     if filename == "custom_mod.yaml":
         return _validate_custom_mod_yaml(content)
     if filename == "force_ttl_rules.txt":
@@ -273,14 +281,14 @@ def _parse_env_from_custom_ini() -> dict:
     if not os.path.exists(path):
         return result
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                match = re.match(r'^([_a-zA-Z0-9]+)="([^"]*)"$', line)
-                if match:
-                    result[match.group(1)] = match.group(2)
+        from runtime.configuration import read_bounded
+        for line in read_bounded(path, 256 * 1024).decode().splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            match = re.match(r'^([_a-zA-Z0-9]+)="([^"]*)"$', line)
+            if match:
+                result[match.group(1)] = match.group(2)
     except Exception:
         pass
     return result
@@ -533,13 +541,13 @@ def api_write_file(server, filename):
     if not isinstance(content, str):
         return jsonify({"error": "Content must be a string"}), 400
 
-    valid, err = _validate_file_content(filename, content)
-    if not valid:
-        return jsonify({"error": f"Content validation failed: {err}"}), 400
-
     size_err = _content_size_error(filename, content)
     if size_err:
         return jsonify({"error": size_err}), 413
+
+    valid, err = _validate_file_content(filename, content)
+    if not valid:
+        return jsonify({"error": f"Content validation failed: {err}"}), 400
 
     success, err = server.historized_write(filename, content)
     if success:

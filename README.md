@@ -10,7 +10,7 @@
 
 <div align="center">
 
-[下载 v1.0.0](https://github.com/Lovest20018/LovestDNS/releases/tag/v1.0.0) · [部署与运维指南](docs/lovestdns-native-deployment.md) · [发行说明](docs/releases/v1.0.0.md) · [与 PaoPaoDNS 的区别](docs/paopaodns-comparison.md) · [全部文档](docs/README.md)
+[下载 v1.0.0](https://github.com/Lovest20018/LovestDNS/releases/tag/v1.0.0) · [部署与运维指南](docs/lovestdns-native-deployment.md) · [发行说明](docs/releases/v1.0.0.md) · [与 PaoPaoDNS 的区别](docs/paopaodns-comparison.md) · [v1.0.1-rc.1 候选说明](docs/releases/v1.0.1-rc.1.md) · [全部文档](docs/README.md)
 
 </div>
 
@@ -108,7 +108,7 @@ ssh -N -L 8123:127.0.0.1:8123 用户名@服务器地址
 | 命令 / 入口 | 用途 |
 | --- | --- |
 | `sudo lovestdnsctl status` / `health` | 查看 systemd 服务状态与 DNS/Web 健康检查 |
-| `sudo lovestdnsctl restart` / `logs` | 重启实例服务 / 查看最近组件日志 |
+| `sudo lovestdnsctl restart` / `logs` | 重启实例服务 / 查看实例的 systemd 服务日志 |
 | `sudo lovestdnsctl password` | 交互重置控制台管理员密码并注销已有会话 |
 | `sudo lovestdnsctl rollback` | 回退到最近一次升级前保留的版本与数据快照 |
 | `sudo lovestdnsctl prune --dry-run` | 预览可清理的历史备份与旧版本目录 |

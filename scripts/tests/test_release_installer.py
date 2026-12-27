@@ -124,7 +124,7 @@ def test_download_urls_are_fixed_to_the_selected_repository_and_exact_tag(monkey
     calls = []
     content = b'native-package-bytes'
     digest = hashlib.sha256(content).hexdigest()
-    def fake_fetch(url, target, limit):
+    def fake_fetch(url, target, limit, **kwargs):
         calls.append(url)
         Path(target).write_bytes((digest + '  ' + installer.ASSET + '\n').encode() if url.endswith('.sha256') else content)
     monkeypatch.setattr(installer, 'fetch', fake_fetch)
@@ -139,3 +139,22 @@ def test_invalid_release_version_never_starts_a_download(monkeypatch, tmp_path, 
     monkeypatch.setattr(installer, 'fetch', lambda *args: pytest.fail('Invalid version reached the network'))
     with pytest.raises(ValueError, match='Invalid release version'):
         installer.download(version, tmp_path)
+
+
+def test_retry_truncates_incomplete_download(tmp_path, monkeypatch):
+    class Partial(io.BytesIO):
+        def read1(self, size):
+            if self.tell():
+                raise TimeoutError()
+            return self.read(size)
+    class Opener:
+        responses = [Partial(b'partial bytes'), io.BytesIO(b'done')]
+        def open(self, request, timeout):
+            return self.responses.pop(0)
+    monkeypatch.setattr(installer.time, 'sleep', lambda _: None)
+    target = tmp_path / 'archive'
+    progress = []
+    installer.fetch('https://github.com/fixture', target, 80, opener=Opener(),
+                    progress=lambda size, attempt: progress.append((size, attempt)))
+    assert target.read_bytes() == b'done'
+    assert progress == [(13, 1), (4, 2)]

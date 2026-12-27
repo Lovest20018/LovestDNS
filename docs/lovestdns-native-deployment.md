@@ -116,7 +116,7 @@ sudo lovestdns-validationctl health
 | `/etc/lovestdns/lovestdns.env` | 受限权限（`0600`）的实例启动参数 |
 | `/var/lib/lovestdns/data` | DNS 配置、分流规则、规则库与 Redis RDB |
 | `/var/lib/lovestdns/state` | 配置历史、实例身份、维护任务、查询记录与轮转日志 |
-| `/var/lib/lovestdns/backups` | 升级前一致备份与回退时保留的被替换数据 |
+| `/var/lib/lovestdns/backups` | 升级前一致备份与回退时保留的被替换数据（不含可重建的 `redis_dns_v2.rdb` 缓存快照） |
 | `/var/lib/lovestdns/updates` | 网页软件更新任务、专用代理配置、结果与最近 5 份私有安装日志 |
 
 - systemd 仅在服务自身挂载命名空间内将 `/var/lib/lovestdns/data` 映射为 `/data` 并隔离 `/tmp`，不修改宿主机 `/etc/resolv.conf`，Web 也不挂载 Docker socket。
@@ -184,6 +184,8 @@ sudo lovestdnsctl prune --dry-run
 
 ### 备份与清理策略
 
+从 [v1.0.1-rc.1](releases/v1.0.1-rc.1.md) 起，升级优先保留活动 Redis 缓存。无法硬链接且可用空间不足时，服务会冷启动。新回退点排除 RDB，手动恢复旧备份也忽略其中的 RDB。升级失败自动恢复仍使用原数据目录。导入前请停止原容器写入，数据卷只能包含目录和普通文件。导入会独立复制缓存并收紧权限。
+
 - `sudo lovestdnsctl prune --dry-run` 只预览本机未引用备份和旧版本的清理范围。默认额外保留最近 2 份备份和 2 个未引用版本（可通过 `--keep-backups`、`--keep-releases` 调整），正在运行的版本与当前回退点引用的备份不会被删除。
 - 请在数据停止写入或取得一致性快照后，另行备份 `/etc/lovestdns/` 下的配置以及 `/var/lib/lovestdns/` 下的数据和状态。备份可能含有凭据和查询记录，请限制访问权限并另存异机副本。
 - 从容器迁移时，还要保留原容器、卷及启动参数。需要恢复原服务时请按[切回 PaoPaoDNS](paopaodns-comparison.md#切回-paopaodns)操作；原生实例的本机回退点无法恢复 Docker 容器。
@@ -194,6 +196,8 @@ sudo lovestdnsctl prune --dry-run
 
 ```sh
 sudo systemctl disable --now lovestdns.service lovestdns-update.path lovestdns-update.service lovestdns-recovery.service 2>/dev/null || true
+sudo rm -f /etc/systemd/system/lovestdns.service.d/10-recovery.conf
+sudo rmdir --ignore-fail-on-non-empty /etc/systemd/system/lovestdns.service.d 2>/dev/null || true
 sudo rm -f /etc/systemd/system/lovestdns.service \
            /etc/systemd/system/lovestdns-recovery.service \
            /etc/systemd/system/lovestdns-update.path \

@@ -1,6 +1,7 @@
 """Run one verified release update outside the DNS/Web service's cgroup."""
 import argparse
 import importlib.util
+import http.client
 import json
 import os
 from pathlib import Path
@@ -123,7 +124,22 @@ def apply(root, p, value, instance, *, opener, channel='stable'):
     change(root, value, 'downloading', '正在下载官方安装包，DNS 继续运行')
     with tempfile.TemporaryDirectory(prefix='work-', dir=root) as temporary:
         work = Path(temporary)
-        archive, digest = release_download.download(value['version'], work, opener=opener)
+        last_update = 0.0
+
+        def progress(size, attempt):
+            nonlocal last_update
+            now = time.monotonic()
+            if now - last_update >= 3:
+                last_update = now
+                percent = min(100, size * 100 // release['archive_bytes'])
+                change(root, value, 'downloading', f'正在下载安装包 {percent}%（第 {attempt} 次尝试）')
+
+        try:
+            archive, digest = release_download.download(value['version'], work, opener=opener, progress=progress)
+        except InterruptedError:
+            raise
+        except (OSError, http.client.HTTPException) as exc:
+            raise protocol.UpdateError(f'下载安装包或校验文件失败（{type(exc).__name__}），请检查网络、代理和磁盘') from exc
         if digest != value['archive_sha256'] or archive.stat().st_size != release['archive_bytes']:
             raise protocol.UpdateError('下载文件与已确认的发行版不一致，未开始安装')
         change(root, value, 'verifying', '正在校验安装包与包内文件，DNS 继续运行')
@@ -133,7 +149,7 @@ def apply(root, p, value, instance, *, opener, channel='stable'):
             raise protocol.UpdateError('安装包版本或安装收据协议不匹配，未开始安装')
         # Hold all maintenance domains through backup and install. The full
         # guard acquires them in the same order as the service workers.
-        with maintenance_lock(p['storage'] / 'state'):
+        with maintenance_lock(p['storage'] / 'state', timeout=30):
             if installed_version(p['home']) != previous:
                 raise protocol.UpdateError('当前安装版本已变化，请重新检查更新')
             change(root, value, 'installing', '正在备份并升级，DNS 和网页会短暂重启')
@@ -182,7 +198,7 @@ def apply_local(root, p, value, instance):
                 raise protocol.UpdateError('安装包版本或安装收据协议无效，未开始安装')
             protocol.require_upgrade(previous, target_version)
             change(root, value, 'verifying', f'校验通过，准备升级到 {target_version}', version=target_version)
-            with maintenance_lock(p['storage'] / 'state'):
+            with maintenance_lock(p['storage'] / 'state', timeout=30):
                 if installed_version(p['home']) != previous:
                     raise protocol.UpdateError('当前安装版本已变化，请重新上传安装包')
                 change(root, value, 'installing', f'正在备份并安装本地包 {target_version}，DNS 和网页会短暂重启')
@@ -221,13 +237,19 @@ def run(p, instance):
     for work in root.glob('work-*'):
         if work.is_dir() and not work.is_symlink():
             shutil.rmtree(work)
+    # Boot recovery is ordered by systemd. Runtime recovery must restart DNS
+    # even for a check-only invocation or an interrupted manual upgrade.
     value = claim(root)
     if value is None:
         # A boot invocation can have no request because a previous worker
         # already claimed it. systemd only runs one worker for this instance.
+        if protocol.read_status(root).get('phase') not in protocol.BUSY:
+            recover_installer(p)
         recover(p)
         return
     try:
+        if value['action'] == 'check':
+            recover_installer(p)
         if value['action'] == 'apply-local':
             apply_local(root, p, value, instance)
         else:
@@ -250,8 +272,9 @@ def run(p, instance):
             return
         message = str(exc) if isinstance(exc, protocol.UpdateError) else (
             '检查更新失败，请稍后重试' if value['action'] == 'check' else '更新未完成，请核对结果后重试')
+        phase = value.get('phase')
         fail(root, p, value, message)
-        print('Native update failed: ' + type(exc).__name__, file=sys.stderr)
+        print(f"Native update failed: phase={phase} error={type(exc).__name__}", file=sys.stderr)
     finally:
         # Keep a bounded set of private installer logs; downloaded packages are
         # temporary and do not accumulate alongside rollback backups.
@@ -276,6 +299,11 @@ def recover(p):
         except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
             print('Native update recovery: ' + type(exc).__name__, file=sys.stderr)
             timeout = 10
+        finally:
+            upload_id = value.get('upload_id')
+            if value.get('action') == 'apply-local' and isinstance(upload_id, str) and protocol.UPLOAD_ID.fullmatch(upload_id):
+                with protocol.protocol_lock(root):
+                    protocol.upload_clear(root, upload_id)
     fail(root, p, value, '主机更新进程中断，未自动重复执行',
          timeout=timeout)
 

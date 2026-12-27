@@ -281,3 +281,37 @@ def test_private_reverse_and_negative_answers_stop_before_fallback(native):
                         f"{n}.ip6.arpa" for n in ["8.e.f", "9.e.f", "a.e.f", "b.e.f", "c.f", "d.f"]}
     assert seq[3:6] == [{"matches": "has_wanted_ans", "exec": "goto accept"},
                         {"exec": "drop_resp"}, {"exec": "$forward_unbound"}]
+
+
+def test_dnscrypt_resolvers_directory_permissions_are_tightened(native, monkeypatch, tmp_path):
+    b, _ = native
+    core = tmp_path / "core"
+    (core / "dnscrypt-resolvers").mkdir(parents=True)
+    for name in ("custom_env.ini", "unbound_custom.conf", "custom_mod.yaml",
+                 "force_recurse_list.txt", "force_dnscrypt_list.txt"):
+        (core / name).write_bytes(b"")
+    (core / "dnscrypt-resolvers/public-resolvers.md").write_bytes(b"seed")
+    monkeypatch.setenv("CNAUTO", "yes")
+    monkeypatch.setenv("CN_TRACKER", "no")
+    monkeypatch.setenv("USE_MARK_DATA", "no")
+    monkeypatch.setenv("RULES_TTL", "0")
+    (b.DATA / "Country-only-cn-private.mmdb").write_bytes(b"mmdb")
+    resolvers = b.DATA / "dnscrypt-resolvers"
+    resolvers.mkdir()
+
+    chmods = []
+    monkeypatch.setattr(b.os, "name", "posix")
+    monkeypatch.setattr(b.stat, "S_IMODE", lambda _mode: 0o777)
+    monkeypatch.setattr(Path, "chmod", lambda self, mode: chmods.append((self, mode)))
+
+    b.initialize(core)
+    assert (resolvers, 0o700) in chmods
+
+    chmods.clear()
+    (resolvers / "dnscrypt.toml").write_text("listen_addresses = ['0.0.0.0:5302']\n", encoding="utf-8")
+    monkeypatch.setattr(b.component.os, "name", "posix")
+    monkeypatch.setattr(b.component.stat, "S_IMODE", lambda _mode: 0o777)
+    monkeypatch.setattr(b.component, "Path", lambda name: resolvers if Path(name).name == "dnscrypt-resolvers" else Path(name))
+    monkeypatch.setattr(b.component.shared, "preserve_dnscrypt_defaults", lambda _path: None)
+    b.component.prepare_dnscrypt(False)
+    assert (resolvers, 0o700) in chmods

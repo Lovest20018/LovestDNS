@@ -1,6 +1,6 @@
 # LovestDNS 开发、构建与测试
 
-当前源码版本为 `1.0.0`。参见 [Debian 原生部署与运维](../docs/lovestdns-native-deployment.md) 与 [源码结构](../docs/project-layout.md)。
+当前源码版本为 `1.0.1-rc.1`。参见 [Debian 原生部署与运维](../docs/lovestdns-native-deployment.md) 与 [源码结构](../docs/project-layout.md)。
 
 ## 架构摘要
 

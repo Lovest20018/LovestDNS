@@ -17,6 +17,14 @@ function expireSession(requestGeneration: number) {
   window.dispatchEvent(new Event('lovestdns-auth-expired'));
 }
 
+async function authJson(response: Response) {
+  const value = await response.json().catch(() => null);
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`服务响应格式无效（HTTP ${response.status}），请刷新后核对操作结果。`);
+  }
+  return value;
+}
+
 export interface BrowserSession {
   authenticated: boolean; csrf_token?: string; must_change_password?: boolean; initial_password_file?: string | null;
 }
@@ -27,7 +35,7 @@ export async function browserAuth(path: string, body?: Record<string, unknown>):
     headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': browserCsrf },
     body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(20000),
   });
-  const value = await response.json();
+  const value = await authJson(response);
   if (!response.ok) throw new Error(value.error ?? '登录服务暂不可用');
   setBrowserCsrf(value.csrf_token ?? '');
   return value;
@@ -181,7 +189,7 @@ export async function softwareUpdateNetwork(body?: UpdateNetworkWrite, signal?: 
     body: body ? JSON.stringify(body) : undefined, signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
   });
   if (response.status === 401) expireSession(requestGeneration);
-  const value = await response.json();
+  const value = await authJson(response);
   if (!response.ok) throw new Error(value.error ?? '无法读取更新网络设置');
   if (!value || !['direct', 'http', 'socks5'].includes(value.mode) || !['stable', 'preview'].includes(value.channel) || typeof value.host !== 'string'
       || (value.port !== null && (!Number.isInteger(value.port) || value.port < 1 || value.port > 65535))
@@ -213,7 +221,7 @@ export async function softwareUpdateUpload(body: SoftwareUpdateUploadRequest, si
     body: JSON.stringify(body), signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
   });
   if (response.status === 401) expireSession(requestGeneration);
-  const value = await response.json().catch(() => ({}));
+  const value = await authJson(response);
   if (!response.ok) throw new Error(typeof value.error === 'string' ? value.error : '本地安装包上传失败');
   return value as Record<string, unknown>;
 }
@@ -226,7 +234,7 @@ export async function softwareUpdate(body?: { action: 'check' } | { action: 'app
     body: body ? JSON.stringify(body) : undefined, signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
   });
   if (response.status === 401) expireSession(requestGeneration);
-  const value = await response.json();
+  const value = await authJson(response);
   if (!response.ok) throw new Error(value.error ?? '无法读取软件更新状态');
   const release = value?.release;
   const releaseValid = release == null || (typeof release === 'object'

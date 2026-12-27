@@ -11,7 +11,19 @@ import xmlrpc.client
 from runtime.configuration import prepare, read_bounded
 from runtime.atomic_io import atomic_file
 from runtime.locking import CONFIG_FILES, CORE_RELOAD, REDIS_SNAPSHOT, maintenance_locks
-from runtime.observer import UnixTransport, process_status, redis_stats
+from runtime.observer import UnixHTTPConnection, UnixTransport, process_status, redis_stats
+
+
+class ControlConnection(UnixHTTPConnection):
+    def connect(self):
+        super().connect()
+        # stopProcess(wait=True) may wait up to Supervisor's 15s stopwaitsecs.
+        self.sock.settimeout(25)
+
+
+class ControlTransport(UnixTransport):
+    def make_connection(self, host):
+        return ControlConnection(host)
 
 
 class ActionFailed(RuntimeError):
@@ -48,7 +60,7 @@ class CoreActions:
     def control(self, action, component):
         if action not in {"start", "stop"} or component not in {"mosdns", "watcher"}:
             raise ValueError("Unsupported core action")
-        with xmlrpc.client.ServerProxy("http://localhost/RPC2", transport=UnixTransport()) as rpc:
+        with xmlrpc.client.ServerProxy("http://localhost/RPC2", transport=ControlTransport()) as rpc:
             if action == "stop":
                 rpc.supervisor.stopProcess(component, True)
             else:
@@ -56,6 +68,16 @@ class CoreActions:
 
     def states(self):
         return process_status()
+
+    def settled_state(self, component):
+        deadline = time.monotonic() + 20
+        while True:
+            state = self.states().get(component, {}).get("statename")
+            if state != "STOPPING":
+                return state
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"{component} 停止超时")
+            time.sleep(.25)
 
     def wait_running(self, component, timeout=8):
         deadline = time.monotonic() + timeout
@@ -115,8 +137,8 @@ class CoreActions:
             stop_requested = False
             changed = False
             try:
-                self.control("stop", "watcher")
                 watcher_stopped = True
+                self.control("stop", "watcher")
                 stop_requested = True
                 self.control("stop", "mosdns")
                 # Recheck after the watcher is stopped, before replacing runtime data.
@@ -148,11 +170,11 @@ class CoreActions:
                 rollback = {"attempted": True, "runtime_restored": False, "service_running": False}
                 try:
                     if not watcher_stopped:
-                        current = self.states().get("watcher", {}).get("statename")
+                        current = self.settled_state("watcher")
                         if current in {"RUNNING", "STARTING", "BACKOFF"}:
                             self.control("stop", "watcher")
                         watcher_stopped = True
-                    current = self.states().get("mosdns", {}).get("statename")
+                    current = self.settled_state("mosdns")
                     if current in {"RUNNING", "STARTING", "BACKOFF"}:
                         self.control("stop", "mosdns")
                     if changed:
@@ -171,9 +193,12 @@ class CoreActions:
             finally:
                 if watcher_stopped:
                     try:
-                        self.control("start", "watcher")
-                    except Exception:
-                        pass
+                        if self.settled_state("watcher") not in {"STARTING", "RUNNING", "BACKOFF"}:
+                            self.control("start", "watcher")
+                        self.wait_running("watcher")
+                    except Exception as error:
+                        raise ActionFailed("监听器恢复失败，请检查核心日志",
+                                           {"rollback": rollback if stop_requested else {"attempted": False}}) from error
 
     @staticmethod
     def bgsave():

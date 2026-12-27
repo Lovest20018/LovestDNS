@@ -57,7 +57,11 @@ def resolve(hostname, deadline):
         finally:
             DNS_SLOTS.release()
 
-    threading.Thread(target=lookup, daemon=True).start()
+    try:
+        threading.Thread(target=lookup, daemon=True).start()
+    except RuntimeError:
+        DNS_SLOTS.release()
+        raise
     addresses = list(dict.fromkeys(answer[4][0] for answer in result.result(timeout=min(5, remaining(deadline)))))
     if not addresses or not all(public_address(address) for address in addresses):
         raise ValueError('订阅目标必须解析到公网地址')

@@ -9,7 +9,7 @@ from werkzeug.exceptions import Conflict, ServiceUnavailable
 import app as base
 from config_versions import revision as file_revision, expected_revision, check_revision
 import runtime_client
-from runtime.atomic_io import atomic_file
+from runtime.atomic_io import atomic_file, read_regular
 from runtime.locking import CONFIG_FILES, MaintenanceBusy, maintenance_locks
 
 _original_path = base._safe_path
@@ -40,8 +40,7 @@ def _configuration_stamp(path):
 def _configuration_bytes(filename, path):
     limit = base.FILE_SIZE_LIMITS.get(filename, base.FILE_SIZE_LIMITS["_default"])
     try:
-        with Path(path).open("rb") as source:
-            content = source.read(limit + 1)
+        content = read_regular(path, limit)
     except FileNotFoundError:
         return None
     if len(content) > limit:
@@ -75,7 +74,7 @@ def _original_write(server, filename, payload, before, stamp):
                 pass  # The durable intent is the authoritative backup.
         atomic_file(target, payload, mode=mode)
         return True, ""
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         return False, str(exc)
 
 
@@ -145,7 +144,8 @@ def boot_env(server):
 
 
 def reload_info(server, filename, env=None):
-    env = server.boot_env()
+    if env is None:
+        env = server.boot_env()
     if filename == "unbound_custom.conf":
         return {"auto_reload": False, "requires_reload": False, "requires_restart": True,
                 "watched_now": False, "condition": "需重启 DNS 服务重新生成 Unbound 配置", "verified": False}
@@ -180,11 +180,10 @@ def api_read_file(server, filename):
     try:
         if target.stat().st_size > limit:
             return jsonify({'error': 'File too large'}), 413
-        with target.open('rb') as source:
-            data = source.read(limit + 1)
+        data = read_regular(target, limit)
     except FileNotFoundError:
         return jsonify({'error': 'File not found', 'revision': 'missing'}), 404
-    except OSError:
+    except (OSError, ValueError):
         return jsonify({'error': 'Failed to read file'}), 503
     if len(data) > limit:
         return jsonify({'error': 'File too large'}), 413

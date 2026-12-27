@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import {
   Activity, ChevronDown, ChevronRight, FileCog, HeartPulse, KeyRound,
@@ -309,6 +309,16 @@ export default function App() {
     catch (e) { setSession(null); setAuthError(errorText(e)); }
     finally { setLoading(false); }
   }, []);
+  const onExpired = useEffectEvent(() => {
+    setBrowserCsrf('');
+    if (session?.authenticated) {
+      setReauthRequired(true);
+      setReauthOpen(true);
+      return;
+    }
+    clearDiagnosticRoutes(); clearSourceDevices();
+    setSession(null); setChanging(false); setLoading(true); void checkSession();
+  });
   useEffect(() => {
     // Browser credentials now live only in an HttpOnly cookie.
     try { localStorage.removeItem('paopaodns-token'); } catch { /* Storage may be unavailable. */ }
@@ -316,19 +326,7 @@ export default function App() {
     void browserAuth('session').then((value) => { if (!cancelled) { setSession(value); setAuthError(''); } })
       .catch((e) => { if (!cancelled) { setSession(null); setAuthError(errorText(e)); } })
       .finally(() => { if (!cancelled) setLoading(false); });
-    const expired = () => {
-      setBrowserCsrf('');
-      setSession(prev => {
-        if (prev?.authenticated) {
-          setReauthRequired(true);
-          setReauthOpen(true);
-          return prev;
-        }
-        clearDiagnosticRoutes(); clearSourceDevices();
-        setChanging(false); setLoading(true); void checkSession();
-        return null;
-      });
-    };
+    const expired = () => onExpired();
     window.addEventListener('lovestdns-auth-expired', expired);
     return () => { cancelled = true; window.removeEventListener('lovestdns-auth-expired', expired); };
   }, [checkSession]);

@@ -280,3 +280,97 @@ def test_active_service_and_prune_preview_leave_pending_recovery_for_the_live_in
     assert journal.is_file() and not commands
     installer.recover(p, boot=False)
     assert not journal.exists()
+
+
+def test_upgrade_keeps_live_rdb_and_excludes_rdb_from_committed_backups(installer, instance, upgrade_package, monkeypatch):
+    p, current, prior, previous_backup, _ = instance
+    live_rdb = p['storage'] / 'data/redis_dns_v2.rdb'
+    live_rdb.write_bytes(b'REDIS0011-warm-cache')
+    (previous_backup / 'data/redis_dns_v2.rdb').write_bytes(b'REDIS0011-old-backup')
+
+    # Verify upgrade preflight does not count ephemeral RDB against free space.
+    assert installer.tree_size(p['storage'] / 'data', exclude_top_files=installer.EPHEMERAL_CACHE_FILES) < live_rdb.stat().st_size
+
+    installer.install(SimpleNamespace(instance='fixture', config=None, import_data=None), upgrade_package)
+    assert current.resolve() == prior.with_name('next')
+    assert live_rdb.read_bytes() == b'REDIS0011-warm-cache'
+    new_backup = Path(json.loads((p['home'] / 'rollback.json').read_text())['backup'])
+    assert (new_backup / 'data/sample').read_text() == 'current'
+    assert not (new_backup / 'data/redis_dns_v2.rdb').exists()
+
+    # Manual rollback to the RDB-free backup succeeds and also omits RDB from pre-rollback-*.
+    live_rdb.write_bytes(b'REDIS0011-next-cache')
+    installer.restore(p, new_backup, manual=True)
+    assert current.resolve() == prior
+    assert not live_rdb.exists()
+    pre_rollback = Path(json.loads((p['home'] / 'rollback.json').read_text())['backup'])
+    assert (pre_rollback / 'data/sample').read_text() == 'current'
+    assert not (pre_rollback / 'data/redis_dns_v2.rdb').exists()
+
+
+def test_failed_upgrade_preserves_original_live_rdb(installer, instance, upgrade_package, monkeypatch):
+    p, current, prior, _, _ = instance
+    live_rdb = p['storage'] / 'data/redis_dns_v2.rdb'
+    live_rdb.write_bytes(b'REDIS0011-pre-upgrade')
+
+    def fail_health(_):
+        if current.resolve() == prior.with_name('next'):
+            # Simulate Redis atomic save (temp file rename) during failed upgrade.
+            tmp = p['storage'] / 'data/temp-1.rdb'
+            tmp.write_bytes(b'REDIS0011-new-version')
+            os.replace(tmp, live_rdb)
+            raise RuntimeError('injected upgrade health failure')
+        return {'core_healthy': True, 'dns_responded': True}
+
+    monkeypatch.setattr(installer, 'healthy', fail_health)
+    with pytest.raises(RuntimeError, match='injected upgrade health failure'):
+        installer.install(SimpleNamespace(instance='fixture', config=None, import_data=None), upgrade_package)
+    assert current.resolve() == prior
+    assert live_rdb.read_bytes() == b'REDIS0011-pre-upgrade'
+
+
+def test_stage_import_and_restore_do_not_link_cache(installer, tmp_path):
+    source = tmp_path / 'backup'
+    data = source / 'data'
+    data.mkdir(parents=True)
+    rdb = data / 'redis_dns_v2.rdb'
+    rdb.write_bytes(b'warm')
+    (data / 'sample').write_bytes(b'config')
+    for action in ('install', 'restore'):
+        stage = tmp_path / action
+        stage.mkdir()
+        installer.stage_data({'stage': str(stage), 'action': action}, source, data if action == 'install' else None)
+        assert (stage / 'data/sample').read_bytes() == b'config'
+        new = stage / 'data' / rdb.name
+        if action == 'install':
+            assert new.read_bytes() == rdb.read_bytes() and not new.samefile(rdb)
+        else:
+            assert not new.exists()
+        assert rdb.read_bytes() == b'warm'
+
+
+@pytest.mark.parametrize('room', [True, False])
+def test_upgrade_link_failure_cold_cache_if_needed(installer, tmp_path, monkeypatch, room):
+    stage = tmp_path / 'stage'
+    stage.mkdir()
+    (tmp_path / 'data').mkdir()
+    cache = tmp_path / 'data/redis_dns_v2.rdb'
+    cache.write_bytes(b'warm')
+    def unavailable(*args):
+        raise OSError('unsupported')
+    monkeypatch.setattr(installer.os, 'link', unavailable)
+    monkeypatch.setattr(installer.shutil, 'disk_usage', lambda _: SimpleNamespace(free=installer.DISK_HEADROOM + 4 * room))
+    installer.stage_data({'stage': str(stage), 'action': 'upgrade'}, tmp_path)
+    assert (stage / 'data' / cache.name).exists() == room
+    assert cache.read_bytes() == b'warm'
+
+
+def test_runtime_recovery_restarts_inactive_dns(installer, instance, monkeypatch):
+    p, current, prior, _, commands = instance
+    transaction = installer.begin_transaction(p, 'upgrade', prior.with_name('next'), prior, True)
+    installer.save_transaction(p, transaction, 'stopping')
+    monkeypatch.setattr(installer, 'is_active', lambda _: False)
+    monkeypatch.setattr(installer, 'healthy', lambda _: commands.append(['healthy']))
+    installer.recover(p, boot=False)
+    assert ['systemctl', 'start', p['name'] + '.service'] in commands
+    assert ['healthy'] in commands and not (p['home'] / 'transaction.json').exists()

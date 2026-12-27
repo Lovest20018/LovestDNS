@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import hashlib
 from pathlib import Path
 import sqlite3
+from runtime.atomic_io import private_database
 import time
 
 
@@ -13,7 +14,7 @@ class History:
     @contextmanager
     def connection(self):
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        db = sqlite3.connect(self.root / "config-history.sqlite", timeout=10)
+        db = sqlite3.connect(private_database(self.root / "config-history.sqlite"), timeout=10)
         try:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version not in (0, 1):

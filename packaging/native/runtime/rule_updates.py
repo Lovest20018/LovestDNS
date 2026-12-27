@@ -15,6 +15,7 @@ import urllib.request
 
 from runtime.locking import CONFIG_FILES, CORE_RELOAD, maintenance_locks
 from runtime.maintenance import CoreActions
+from runtime.component import has_port
 from runtime.atomic_io import atomic_file, fsync_dir
 from native import rule_journal
 from runtime.update_network import TunnelHandler
@@ -103,7 +104,7 @@ class RuleRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def socks_handler(value):
-    proxy = urllib.parse.urlsplit("//" + value.strip('"'))
+    proxy = urllib.parse.urlsplit("//" + value.strip('"').removeprefix("@"))
     username = urllib.parse.unquote(proxy.username or "")
     password = urllib.parse.unquote(proxy.password or "")
     if (not proxy.hostname or not proxy.port or proxy.path or proxy.query or proxy.fragment
@@ -121,7 +122,7 @@ def fetch(url, limit, deadline, _core, env):
     timeout = min(REQUEST_SECONDS, remaining)
     deadline = min(deadline, time.monotonic() + timeout)
     handlers = [urllib.request.ProxyHandler({}), RuleRedirect()]
-    if env.get("SOCKS5"):
+    if has_port(env.get("SOCKS5")):
         handlers.append(socks_handler(env["SOCKS5"]))
     opener = urllib.request.build_opener(*handlers)
     request = urllib.request.Request(url, headers={
@@ -156,7 +157,7 @@ def verified_asset(name, local, core, env, deadline, downloader=fetch):
     old = read(local) if local.is_file() else None
     for digest_url, url in sources:
         # A broken SOCKS endpoint must not disable the direct fallback.
-        transports = [env, {**env, "SOCKS5": ""}] if env.get("SOCKS5") else [env]
+        transports = [env, {**env, "SOCKS5": ""}] if has_port(env.get("SOCKS5")) else [env]
         for transport in transports:
             try:
                 expected = checksum(downloader(digest_url, 4096, deadline, core, transport), algorithm)
@@ -265,7 +266,7 @@ def recover_pending(core):
             return False
         env = core.environment()
         files, backup = rule_journal.load(core)
-        if core.states().get("watcher", {}).get("statename") == "RUNNING":
+        if core.states().get("watcher", {}).get("statename") in {"RUNNING", "STARTING", "BACKOFF"}:
             core.control("stop", "watcher")
         try:
             rule_journal.restore_files(files)
@@ -325,7 +326,7 @@ def apply(core, home, env, values):
                         "runtime_restored": False, "service_responded": False}
             try:
                 if published and rule_journal.pending(core):
-                    if not watcher_stopped and core.states().get("watcher", {}).get("statename") == "RUNNING":
+                    if not watcher_stopped and core.states().get("watcher", {}).get("statename") in {"RUNNING", "STARTING", "BACKOFF"}:
                         core.control("stop", "watcher")
                         watcher_stopped = True
                     rule_journal.restore_files({path: previous[path] for path in changed})

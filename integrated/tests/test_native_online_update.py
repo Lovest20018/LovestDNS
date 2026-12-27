@@ -76,7 +76,7 @@ def prepare(instance, archive, digest):
 
 
 def fixture_download(monkeypatch, worker, archive, digest, transports=None):
-    def download(version, destination, *, opener):
+    def download(version, destination, *, opener, progress=None):
         assert version == NEXT_VERSION
         assert opener is not None
         if transports is not None:
@@ -306,7 +306,8 @@ def test_updater_units_survive_web_restart_and_are_disabled_for_old_release(tmp_
     assert ['systemctl', 'start', 'lovestdns-fixture-update.path'] in calls
     recovery = unit.with_name('lovestdns-fixture-recovery.service').read_text()
     assert f'Before={unit.name}\n' in recovery
-    assert 'ExecStartPre=/usr/bin/systemctl start lovestdns-fixture-recovery.service' in worker_unit
+    assert 'ExecStartPre=' not in worker_unit
+    assert 'After=network-online.target lovestdns-fixture-recovery.service' in worker_unit
     assert 'ConditionPathExists=' in recovery and 'recover --boot' in recovery
     root = storage / 'updates'
     protocol.atomic_json(root / 'status.json', {'phase': 'succeeded'})

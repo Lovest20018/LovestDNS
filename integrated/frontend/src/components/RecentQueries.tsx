@@ -107,6 +107,11 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
   const allowed = caps?.features.query_recording === true;
   const reload = () => setRefresh(value => value + 1);
   useEffect(() => {
+    const restored = () => setRefresh(value => value + 1);
+    window.addEventListener('lovestdns-auth-restored', restored);
+    return () => window.removeEventListener('lovestdns-auth-restored', restored);
+  }, []);
+  useEffect(() => {
     if (!allowed) return;
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
@@ -351,7 +356,7 @@ export function QueryDetails({ id, event, route, deviceEditor }: { id?: string; 
     setError(false);
     setNotice('');
     try {
-      const result = await apply({ action: 'allow', domain: event.domain, mode }, controller.signal);
+      const result = await apply({ action: 'allow', domain: event.domain, mode });
       if (controller.signal.aborted) return;
       if (result.job.phase === 'failed') throw new Error(result.job.message);
       const name = event.domain.toLowerCase().replace(/\.$/, '');

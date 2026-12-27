@@ -1,6 +1,7 @@
 """Cross-process locks for DNS maintenance and configuration."""
 from contextlib import ExitStack, contextmanager
 import sqlite3
+from runtime.atomic_io import private_database
 from pathlib import Path
 
 
@@ -24,7 +25,7 @@ LOCK_FILES = {
 
 @contextmanager
 def _lock(path, timeout):
-    db = sqlite3.connect(path, timeout=timeout)
+    db = sqlite3.connect(private_database(path), timeout=timeout)
     try:
         try:
             db.execute("CREATE TABLE IF NOT EXISTS guard (id INTEGER PRIMARY KEY)")

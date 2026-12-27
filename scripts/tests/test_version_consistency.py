@@ -27,7 +27,7 @@ def test_reports_version_drift_in_each_release_file(tmp_path, drifted):
         target.parent.mkdir(parents=True, exist_ok=True)
         source = (ROOT / name).read_text(encoding='utf-8')
         target.write_text(source.replace(version, mismatched, 1) if name == drifted else source, encoding='utf-8')
-    notes = next((ROOT / 'docs/releases').glob('v*.md'))
+    notes = ROOT / 'docs/releases' / f'v{checker.check(ROOT)[0]}.md'
     (tmp_path / 'docs/releases').mkdir()
     (tmp_path / 'docs/releases' / notes.name).write_bytes(notes.read_bytes())
     _, diagnostics = checker.check(tmp_path)

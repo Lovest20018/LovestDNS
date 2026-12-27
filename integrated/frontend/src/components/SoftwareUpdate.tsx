@@ -40,21 +40,23 @@ export default function SoftwareUpdate({ loadedVersion }: { loadedVersion: strin
   const [localSha, setLocalSha] = useState('');
   const [localConfirm, setLocalConfirm] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [committing, setCommitting] = useState(false);
   const [uploadProgress, setUploadProgress] = useState('');
   const [localError, setLocalError] = useState('');
   const uploadAbort = useRef<AbortController | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
   const shaInput = useRef<HTMLInputElement | null>(null);
   const epoch = useRef(0);
-  const reading = useRef(false);
+  const reading = useRef<{ signal?: AbortSignal } | null>(null);
   const pollingActive = useRef(false);
   const unsaved = useSyncExternalStore(useCallback(listener => subscribeFileDraft('*', listener), []), dirtyFileDrafts);
   const { saved: network, dirty: networkDirty, saving: networkSaving } = useUpdateNetwork();
   const networkBlocked = networkDirty || networkSaving;
   const applyBlocked = unsaved || networkBlocked;
   const refresh = useCallback(async (signal?: AbortSignal) => {
-    if (reading.current) return;
-    reading.current = true;
+    if (reading.current && !reading.current.signal?.aborted) return;
+    const read = { signal };
+    reading.current = read;
     const requestEpoch = epoch.current;
     try {
       const value = await softwareUpdate(undefined, signal);
@@ -62,7 +64,7 @@ export default function SoftwareUpdate({ loadedVersion }: { loadedVersion: strin
         setStatus(value); setError(''); pollingActive.current = BUSY.has(value.phase ?? '');
       }
     } catch (e) { if (!signal?.aborted && requestEpoch === epoch.current) setError(errorText(e)); }
-    finally { reading.current = false; }
+    finally { if (reading.current === read) reading.current = null; }
   }, []);
   const phase = status?.phase ?? 'idle';
   const active = BUSY.has(phase);
@@ -108,7 +110,7 @@ export default function SoftwareUpdate({ loadedVersion }: { loadedVersion: strin
     const id = randomUploadId();
     const controller = new AbortController();
     uploadAbort.current = controller;
-    let committed = false;
+    let dispatched = false;
     try {
       const begin = await softwareUpdateUpload({ operation: 'begin', id, sha256: normalizedLocalSha, size: localFile.size }, controller.signal);
       const chunkBytes = Number(begin.chunk_bytes) || 512 * 1024;
@@ -126,8 +128,10 @@ export default function SoftwareUpdate({ loadedVersion }: { loadedVersion: strin
       }
       setUploadProgress('上传完成，正在校验 SHA-256 并提交后台安装…');
       epoch.current++;
+      dispatched = true;
+      setCommitting(true);
+      uploadAbort.current = null;
       const queued = await softwareUpdateUpload({ operation: 'commit', id }, controller.signal) as unknown as SoftwareUpdateStatus;
-      committed = true;
       setStatus(queued);
       pollingActive.current = BUSY.has(queued.phase ?? 'queued');
       setUploadProgress('');
@@ -136,15 +140,16 @@ export default function SoftwareUpdate({ loadedVersion }: { loadedVersion: strin
       if (fileInput.current) fileInput.current.value = '';
       showToast('本地安装包已上传并提交后台更新。', { tone: 'info' });
     } catch (e) {
-      if (!committed) {
+      if (!dispatched) {
         void softwareUpdateUpload({ operation: 'cancel', id }).catch(() => {});
       }
       setUploadProgress('');
-      setLocalError(controller.signal.aborted ? '已取消上传。' : `${errorText(e)}`);
+      setLocalError(dispatched ? errorText(e) + "。请先核对后台更新状态。" : controller.signal.aborted ? '已取消上传。' : `${errorText(e)}`);
       void refresh();
     } finally {
       uploadAbort.current = null;
       setUploading(false);
+      setCommitting(false);
     }
   };
   return <Section title="版本与更新状态" subtitle="官方 GitHub 发行版 · Linux amd64" icon={Download}
@@ -205,7 +210,7 @@ export default function SoftwareUpdate({ loadedVersion }: { loadedVersion: strin
           <div className="suite-update-network-actions">
             <button type="button" className="btn btn-primary" disabled={!localValid || uploading || active || submitting || unsaved}
               onClick={() => setLocalConfirm(true)}><Upload size={14} />{uploading ? '正在上传…' : '上传并安装本地包'}</button>
-            {uploading && <button type="button" className="btn btn-secondary" onClick={() => uploadAbort.current?.abort()}>取消上传</button>}
+            {uploading && !committing && <button type="button" className="btn btn-secondary" onClick={() => uploadAbort.current?.abort()}>取消上传</button>}
           </div>
           {uploadProgress && <p className="suite-note" role="status">{uploadProgress}</p>}
           {localError && <Notice tone="error">{localError}</Notice>}

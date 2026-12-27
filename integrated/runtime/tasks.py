@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import re
 import sqlite3
+from runtime.atomic_io import private_database
 import time
 import uuid
 
@@ -34,7 +35,7 @@ class TaskStore:
     @contextmanager
     def connect(self):
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        db = sqlite3.connect(self.path, timeout=2)
+        db = sqlite3.connect(private_database(self.path), timeout=2)
         db.row_factory = sqlite3.Row
         try:
             version = db.execute("PRAGMA user_version").fetchone()[0]

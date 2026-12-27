@@ -299,7 +299,7 @@ def test_dnscrypt_upgrade_preserves_protocol_and_explicit_user_choice(tmp_path, 
 
 
 def test_collector_rate_uses_monotonic_clock_when_wall_clock_moves_back(tmp_path, monkeypatch):
-    ticks, walls = iter([100, 105]), iter([1000, 900])
+    ticks, walls = iter([100, 105]), iter([1000, 1001, 900, 901])
     monkeypatch.setattr(observer.time, 'monotonic', lambda: next(ticks))
     monkeypatch.setattr(observer.time, 'time', lambda: next(walls))
     monkeypatch.setattr(observer, 'RUN_DIR', tmp_path)
@@ -313,6 +313,7 @@ def test_collector_rate_uses_monotonic_clock_when_wall_clock_moves_back(tmp_path
     counter['queries'] = 20
     second = observer.collect(first)
     assert second['sampled_at'] < first['sampled_at']
+    assert second['published_at'] == 901 and first['published_at'] == 1001
     assert second['layers']['recursive']['qps'] == 2
     assert second['layers']['recursive']['window_seconds'] == 5
 

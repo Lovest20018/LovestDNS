@@ -187,7 +187,7 @@ def main():
         shutil.copytree(ROOT / 'integrated/runtime', app / 'runtime', ignore=shutil.ignore_patterns('__pycache__'))
         shutil.copytree(ROOT / 'integrated/backend', app / 'backend', ignore=shutil.ignore_patterns('__pycache__'))
         server = app / 'backend/server.py'
-        server.write_text(re.sub(r'^VERSION = "[^"]+"', f'VERSION = "{version}"', server.read_text(), count=1, flags=re.M))
+        server.write_text(re.sub(r'^VERSION = "[^"]+"', f'VERSION = "{version}"', server.read_text(encoding='utf-8'), count=1, flags=re.M), encoding='utf-8', newline='\n')
         shutil.copytree(ROOT / 'packaging/native/runtime', app / 'native', ignore=shutil.ignore_patterns('__pycache__'))
         shutil.copyfile(ROOT / 'install.py', app / 'native/release_download.py')
         shutil.copytree(args.frontend_dist, package / 'dist')
@@ -196,13 +196,13 @@ def main():
         (package / 'build-info.json').write_text(json.dumps({'rules_seed_sha256': seed_hash, 'components': components,
             'mosdns_filter': filter_build,
             'application': {'source_commit': frontend['source_commit'], 'source_sha256': source_provenance['sha256'],
-                            'method': 'native-source-build'}}, sort_keys=True, indent=2) + '\n')
+                            'method': 'native-source-build'}}, sort_keys=True, indent=2) + '\n', encoding='utf-8', newline='\n')
         shutil.copyfile(ROOT / 'packaging/components.lock.json', package / 'components.lock.json')
         shutil.copyfile(ROOT / 'docs/lovestdns-native-deployment.md', package / 'README.md')
         shutil.copyfile(ROOT / '.env.native.example', package / 'native.env.example')
         install_notices(package)
         shutil.copyfile(args.components_bundle / 'build-info.json', package / 'component-build-info.json')
-        (package / 'source-provenance.json').write_text(json.dumps(source_provenance, sort_keys=True, indent=2) + '\n')
+        (package / 'source-provenance.json').write_text(json.dumps(source_provenance, sort_keys=True, indent=2) + '\n', encoding='utf-8', newline='\n')
         wheels = package / 'wheels'
         wheels.mkdir()
         download_wheels(package / 'requirements.lock.txt', wheels)
@@ -218,12 +218,12 @@ def main():
                     'mosdns_filter': filter_build}
         if candidate_installer:
             manifest.update(candidate_only=True, release_approved=False, performance_acceptance=False)
-        (package / 'manifest.json').write_text(json.dumps(manifest, sort_keys=True, indent=2) + '\n')
+        (package / 'manifest.json').write_text(json.dumps(manifest, sort_keys=True, indent=2) + '\n', encoding='utf-8', newline='\n')
         args.output.parent.mkdir(parents=True, exist_ok=True)
         write_archive(package, args.output)
         with args.output.open('rb') as source:
             digest = hashlib.file_digest(source, 'sha256').hexdigest()
-        args.output.with_suffix(args.output.suffix + '.sha256').write_text(digest + '  ' + args.output.name + '\n', newline='\n')
+        args.output.with_suffix(args.output.suffix + '.sha256').write_text(digest + '  ' + args.output.name + '\n', encoding='utf-8', newline='\n')
         print(json.dumps({'package': str(args.output.resolve()), 'sha256': digest, 'version': version, 'files': len(files)}))
 
 

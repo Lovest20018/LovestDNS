@@ -94,7 +94,7 @@ def test_rule_redirects_refuse_unapproved_destinations(rules, url):
         rules.fetch(url, 8, time.monotonic() + 5, None, {})
 
 
-@pytest.mark.parametrize("socks", ["", "fixture:example@[::1]:1080"])
+@pytest.mark.parametrize("socks", ["", "IP:PORT", "fixture:example@[::1]:1080", "@fixture:example@[::1]:1080"])
 @pytest.mark.parametrize("length", [8, 9, 32])
 def test_direct_and_socks_rule_fetch_share_redirect_and_streaming_limits(rules, monkeypatch, socks, length):
     url = "https://raw.githubusercontent.com/test/rules"
@@ -114,7 +114,7 @@ def test_direct_and_socks_rule_fetch_share_redirect_and_streaming_limits(rules, 
     def build_opener(*handlers):
         redirect, = [handler for handler in handlers if isinstance(handler, rules.RuleRedirect)]
         tunnels = [handler for handler in handlers if isinstance(handler, rules.TunnelHandler)]
-        if socks:
+        if socks and socks != "IP:PORT":
             assert tunnels[0].settings == {"mode": "socks5", "host": "::1", "port": 1080,
                                            "username": "fixture", "password": "example"}
         else:

@@ -1,6 +1,6 @@
 # LovestDNS 文档目录
 
-当前源码版本（`v1.0.0`）已正式发布，面向 Debian 12 / 13 amd64。可从 [GitHub Releases](https://github.com/Lovest20018/LovestDNS/releases/tag/v1.0.0) 下载安装器、原生包和校验文件。
+当前源码版本（`v1.0.1-rc.1`）为候选版，详见[变更说明](releases/v1.0.1-rc.1.md)。正式版 v1.0.0，面向 Debian 12 / 13 amd64。可从 [GitHub Releases](https://github.com/Lovest20018/LovestDNS/releases/tag/v1.0.0) 下载安装器、原生包和校验文件。
 
 ## 安装与运维
 

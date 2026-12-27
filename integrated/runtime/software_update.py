@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import base64
 import binascii
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -184,7 +185,8 @@ def queue(root, body, current_version):
                'previous_version': current_version}
         if action == 'apply':
             job.update(version=body['version'], archive_sha256=body['archive_sha256'])
-        queued = {**previous, **job, 'phase': 'queued', 'finished_at': None,
+        queued = {'current_version': current_version, 'schema_version': 1, 'supported': True,
+                  **job, 'phase': 'queued', 'finished_at': None,
                   'message': '等待主机检查更新' if action == 'check' else '更新任务已提交，正在准备'}
         # Publish status before waking the worker. If the producer exits before
         # writing the request, the next reader or submitter repairs the status.
@@ -252,7 +254,7 @@ def upload_begin(root, body, current_version):
             if pkg.is_symlink() or not pkg.is_file():
                 raise UpdateError('上传文件状态异常，请重新上传')
             return {'id': upload_id, 'received': pkg.stat().st_size, 'chunk_bytes': UPLOAD_CHUNK_BYTES}
-        active = 0
+        active = reserved = 0
         now = time.time()
         for child in list(uploads.iterdir()):
             if child.is_symlink() or not child.is_dir() or not UPLOAD_ID.fullmatch(child.name):
@@ -266,9 +268,12 @@ def upload_begin(root, body, current_version):
                 upload_clear(root, child.name)
             else:
                 active += 1
+                package = child / 'package.tar.gz'
+                received = package.lstat().st_size if package.exists() else 0
+                reserved += max(0, meta['size'] - received)
         if active >= MAX_UPLOADS:
             raise UpdateBusy('已有未完成的上传会话，请稍后重试')
-        if shutil.disk_usage(uploads).free < size * 2 + 384 * 1024 * 1024:
+        if shutil.disk_usage(uploads).free < reserved + size * 2 + 384 * 1024 * 1024:
             raise UpdateError('磁盘可用空间不足，无法接收本地安装包')
         target.mkdir(mode=0o700)
         try:
@@ -283,6 +288,11 @@ def upload_begin(root, body, current_version):
             upload_clear(root, upload_id)
             raise
         return {'id': upload_id, 'received': 0, 'chunk_bytes': UPLOAD_CHUNK_BYTES}
+
+
+def _require_upload_idle(root):
+    if reconcile_status(root).get('phase') in BUSY or (root / 'request.json').exists():
+        raise UpdateBusy('已有更新操作进行中，请等待完成')
 
 
 def upload_chunk(root, body):
@@ -304,6 +314,7 @@ def upload_chunk(root, body):
         raise UpdateError('上传分片长度无效')
     _, target = _upload_dir(root, upload_id)
     with protocol_lock(root):
+        _require_upload_idle(root)
         meta = _upload_meta(target, upload_id)
         if meta.get('ready') or offset + len(raw) > meta['size']:
             raise UpdateError('上传分片超出声明大小或已提交')
@@ -332,8 +343,11 @@ def upload_cancel(root, body):
     if not isinstance(body, dict) or set(body) != {'operation', 'id'}:
         raise UpdateError('取消上传参数无效')
     upload_id = body.get('id')
-    _upload_dir(root, upload_id)
+    _, target = _upload_dir(root, upload_id)
     with protocol_lock(root):
+        _require_upload_idle(root)
+        if target.exists() and _upload_meta(target, upload_id).get('ready'):
+            raise UpdateBusy('安装包已提交，请读取更新状态')
         upload_clear(root, upload_id)
     return {'status': 'cancelled', 'id': upload_id}
 
@@ -376,7 +390,8 @@ def upload_commit(root, body, current_version):
             'upload_id': upload_id,
             'archive_sha256': meta['sha256'],
         }
-        queued = {**previous, **job, 'phase': 'queued', 'finished_at': None,
+        queued = {'current_version': current_version, 'schema_version': 1, 'supported': True,
+                  **job, 'phase': 'queued', 'finished_at': None,
                   'message': '本地安装包已上传校验，正在准备安装'}
         atomic_json(root / 'status.json', queued)
         atomic_json(root / 'request.json', job)
@@ -413,7 +428,7 @@ def public_bytes(url, limit, *, opener=None):
                 data.extend(chunk)
                 if not chunk or len(data) > limit:
                     break
-    except (OSError, urllib.error.URLError) as exc:
+    except (OSError, urllib.error.URLError, http.client.HTTPException) as exc:
         raise UpdateError('无法从 GitHub 获取更新，请检查更新专用代理或主机网络后重试') from exc
     if len(data) > limit:
         raise UpdateError('GitHub 更新信息超过大小限制')

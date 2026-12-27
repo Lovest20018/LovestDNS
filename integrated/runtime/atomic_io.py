@@ -36,6 +36,31 @@ def _open_directory(path):
         os.close(directory)
 
 
+def read_regular(path, limit):
+    path = Path(path)
+    flags = os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0)
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise ValueError('Expected a regular file')
+    with os.fdopen(os.open(path, flags), 'rb') as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError('Expected a regular file')
+        return stream.read(limit + 1)
+
+
+def private_database(path):
+    path = Path(path)
+    if path.parent.is_symlink():
+        raise ValueError('Invalid database directory')
+    try:
+        path.touch(mode=0o600, exist_ok=False)
+    except FileExistsError:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise ValueError('Invalid database file')
+        if os.name == 'posix' and path.stat().st_mode & 0o077:
+            path.chmod(0o600)
+    return path
+
+
 def fsync_dir(path):
     """Synchronize directory entries where directory fsync is supported."""
     if os.name == 'posix':

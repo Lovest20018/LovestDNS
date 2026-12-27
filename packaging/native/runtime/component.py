@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 import time
 
@@ -101,7 +102,12 @@ def freeze_unbound_custom(value, source='/data/unbound_custom.conf', target='/tm
 
 
 def prepare_dnscrypt(socks=False):
-    path = Path('/data/dnscrypt-resolvers') / ('dnscrypt_socks.toml' if socks else 'dnscrypt.toml')
+    folder = Path('/data/dnscrypt-resolvers')
+    if folder.is_symlink() or not folder.is_dir():
+        raise ValueError('Unsafe resolver directory')
+    if os.name == 'posix' and (stat.S_IMODE(folder.lstat().st_mode) & 0o7077):
+        folder.chmod(0o700)
+    path = folder / ('dnscrypt_socks.toml' if socks else 'dnscrypt.toml')
     base = internal_port_base(os.environ)
     value = path.read_text()
     if base != DEFAULT_INTERNAL_PORT_BASE:

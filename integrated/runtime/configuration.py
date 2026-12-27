@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 import yaml
 
 from runtime.custom_env import parse_overrides
+from runtime.atomic_io import read_regular
 
 MAX_BYTES = 2 * 1024 * 1024
 MARKERS = ("zones_dns", "zones_seq", "zones_qname_top", "zones_qname_top6", "zones_qname_list", "swaps_match")
@@ -23,11 +24,17 @@ def read_bounded(path, limit=MAX_BYTES):
     path = Path(path)
     if path.is_symlink() or not path.is_file() or path.stat().st_size > limit:
         raise ValueError(f"文件不存在、过大或为链接：{path.name}")
-    with path.open("rb") as stream:
-        data = stream.read(limit + 1)
+    data = read_regular(path, limit)
     if len(data) > limit:
         raise ValueError(f"文件过大：{path.name}")
     return data
+
+
+def load_custom_yaml(text):
+    for token in yaml.scan(text, Loader=yaml.SafeLoader):
+        if isinstance(token, (yaml.tokens.AnchorToken, yaml.tokens.AliasToken)):
+            raise yaml.YAMLError("自定义 YAML 不支持锚点或别名")
+    return yaml.safe_load(text)
 
 
 def _domain(value):
@@ -133,7 +140,7 @@ class Compiler:
         if len(content) > 512 * 1024:
             raise ValueError("custom_mod.yaml 过大")
         try:
-            config = yaml.safe_load(content.decode("utf-8-sig"))
+            config = load_custom_yaml(content.decode("utf-8-sig"))
         except (yaml.YAMLError, UnicodeError, RecursionError) as exc:
             raise ValueError("custom_mod.yaml 格式无效") from exc
         config = {} if config is None else config
