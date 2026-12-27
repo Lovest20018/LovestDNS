@@ -335,6 +335,15 @@ try {
   await evaluate("document.querySelector('.source-mac-interfaces input').click()");
   await click('保存 MAC 设置');
   await wait("document.querySelector('.source-mac-settings').textContent.includes('MAC 建议设置已保存')");
+  await evaluate("document.querySelectorAll('.source-mac-settings summary')[1].click()");
+  await wait("!!document.querySelector('.source-mac-settings + .source-mac-settings input[type=checkbox]')");
+  await evaluate("document.querySelector('.source-mac-settings + .source-mac-settings input[type=checkbox]').click()");
+  await click('保存观测设置');
+  await wait("document.body.textContent.includes('观测设置已保存')");
+  await control({ seed_observations: true });
+  await click('刷新观测');
+  await wait("document.querySelector('.source-device-group .source-observation')?.textContent.includes('本地管理 MAC')");
+  assert(await evaluate("document.querySelector('.source-device-group-head > a').textContent==='电视'"));
   await control({ mac_shared: true });
   await click('查看 MAC', '.source-device-group');
   await wait("document.querySelector('.source-mac-lookup')?.textContent.includes('可能由网关、代理或多个 IPv4 地址共用')");

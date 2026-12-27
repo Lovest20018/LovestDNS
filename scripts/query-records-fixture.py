@@ -194,6 +194,10 @@ server.source_device_groups = source_catalog
 @server.app.post('/fixture/query-control')
 def query_control():
     body = request.get_json()
+    if body.get('seed_observations'):
+        recorder.observations.remember([{'source_ip': ip, 'observed_at': time.time() - 2}
+                                        for ip in ('192.0.2.20', '2001:db8::21')])
+        recorder.observations.collect()
     if body.get('packet_loss'):
         recorder.count('kernel_drops', 7)
         recorder.count('discarded_pending', 3)

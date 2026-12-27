@@ -19,7 +19,7 @@ from runtime.ipc_server import BoundedUnixStreamServer
 from runtime.query_capture import PacketSocket, local_addresses
 from runtime.query_store import MAX_AGE, Store
 from runtime.query_wire import Correlator, MAX_PENDING, MAX_STREAMS, WAIT_SECONDS
-from runtime import source_neighbors
+from runtime import source_neighbors, source_observations
 from runtime.source_devices import (BINDING_REVISION, DEVICE_CHANGED, DEVICE_ID, SourceConflict, address_owners,
                                     catalog_revision as _catalog_revision, read_catalog, read_devices_and_interfaces,
                                     read_database, source_ip, trusted_interfaces)
@@ -184,6 +184,7 @@ class Recorder:
         self.summary_flights = {}
         self.neighbor_lock = threading.Lock()
         self.neighbor_cache = None
+        self.observations = source_observations.Sampler(self)
 
     def stop(self):
         self.stopped.set()
@@ -201,6 +202,7 @@ class Recorder:
             atomic_json(self.settings, {'enabled': enabled})
             if self.enabled != enabled:
                 self.generation += 1
+                self.observations.active.clear()
                 self.summary_cache.clear()
                 self.core_events.session = None
             self.enabled = enabled
@@ -240,9 +242,11 @@ class Recorder:
                     self.generation += 1
                     self.summary_cache.clear()
                     self.core_events.session = None
+                    self.observations.active.clear()
                     self.clearing = True
                 try:
                     self.store.clear()
+                    source_observations.clear(self.state)
                 finally:
                     with self.lock:
                         self.clearing = False
@@ -428,6 +432,7 @@ class Recorder:
                         self.store.append(events)
                         with self.lock:
                             self.counters['stored_events'] += len(events)
+                            self.observations.remember(events)
             except queue.Empty:
                 pass
             except (OSError, ValueError, sqlite3.Error):
@@ -567,6 +572,8 @@ def main():
     recorder.core_events.start()
     writer = threading.Thread(target=recorder.write_loop, daemon=True)
     capture = threading.Thread(target=recorder.capture_loop, daemon=True)
+    observer = threading.Thread(target=recorder.observations.run, daemon=True)
+    observer.start()
     writer.start()
     capture.start()
 
@@ -599,6 +606,7 @@ def main():
             service.serve_forever(poll_interval=.2)
     finally:
         recorder.stop()
+        observer.join()
         writer.join()
         capture.join()
         recorder.store.close()

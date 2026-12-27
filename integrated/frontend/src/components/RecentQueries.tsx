@@ -16,7 +16,10 @@ import { dnsAddress } from '../dnsListeners';
 import { filterLabels } from '../filterApi';
 import { useFilterView } from '../filterContext';
 import { navigationPosition, restoreQueryPosition, useQueryHistory } from '../queryHistory';
-import { sourceAddressKey, useSourceDevices } from '../sourceDevices';
+import { ObservationInfo } from './SourceObservations';
+import { useSourceObservations } from '../useSourceObservations';
+import type { Observation } from '../sourceDevices';
+import { observationLabel, sourceAddressKey, useSourceDevices } from '../sourceDevices';
 import { useMediaQuery } from '../useMediaQuery';
 import { SourceAddress, SourceDeviceEditor } from './SourceDevices';
 import './RecentQueries.css';
@@ -88,6 +91,7 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
   const route = { ...inputRoute, snapshot: inputRoute.snapshot ?? memory.restoration?.payload.snapshot ?? null,
     deviceRevision: inputRoute.deviceRevision || (inputRoute.deviceId ? memory.restoration?.payload.deviceRevision : undefined) };
   const instanceId = caps?.instance_id ?? '';
+  const observed = useSourceObservations(caps?.features.query_recording ? instanceId : '');
   const pageSize = useMediaQuery('(max-width: 640px)') ? 20 : 50;
   const params = queryRecordParams(route, pageSize).toString();
   const dataKey = `${instanceId}:${params}`;
@@ -159,6 +163,7 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
         } : {}) } } : old);
         setConfirmClear(false);
         if (clear) {
+          observed.reload();
           setDeviceDraft(null);
           memory.write({ expanded: '' });
           memory.dismissRestoration();
@@ -198,7 +203,8 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
   const status = data?.status;
   const sourceLink = (event: QueryEvent) => <a aria-label={`筛选来源 ${event.source_ip}`}
     data-query-focus={`record-source:${event.id}`} href={diagnosticHash({ ...route, source: event.source_ip, before: null })}>
-    <SourceAddress ip={event.source_ip} name={owners[sourceAddressKey(event.source_ip)]?.name} /></a>;
+    <SourceAddress ip={event.source_ip} name={observationLabel(observed.byIp.get(sourceAddressKey(event.source_ip)),
+      owners[sourceAddressKey(event.source_ip)]?.name, event.observed_at)} /></a>;
   const open = (event: QueryEvent) => expanded === event.id;
   const expandButton = (event: QueryEvent) => <button type="button" className="query-record-expand"
     data-query-focus={`record:${event.id}`} aria-expanded={open(event)}
@@ -208,7 +214,7 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
     memory.write({ ...memory.value, expanded: open(event) ? '' : event.id });
   };
   // Keep an open device note draft when the expanded row changes layout.
-  const details = (event: QueryEvent) => <QueryDetails id="query-record-expanded" event={event} route={route} deviceEditor={{
+  const details = (event: QueryEvent) => <QueryDetails id="query-record-expanded" event={event} route={route} observation={observed.byIp.get(sourceAddressKey(event.source_ip))} deviceEditor={{
     draft: deviceDraft?.dataKey === dataKey && deviceDraft.eventId === event.id ? deviceDraft.name : null,
     setDraft: name => setDeviceDraft(current => name !== null ? { dataKey, eventId: event.id, name }
       : current?.dataKey === dataKey && current.eventId === event.id ? null : current),
@@ -315,7 +321,7 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
       {status && <><div className="query-recording-status"><div><strong>{PHASE[status.phase]}</strong><span>{status.retained_rows.toLocaleString()} 条 · 数据库 {(status.database_bytes / 1048576).toFixed(1)} MiB</span></div><div className="suite-button-row"><button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void change()}>{status.enabled ? '关闭记录' : '开启记录'}</button><button className="btn btn-danger btn-sm" disabled={busy || !status.retained_rows} onClick={() => setConfirmClear(true)}>清空记录</button></div></div>
         {!status.enabled && <Notice>开启后会保存来源 IP 和查询域名。关闭记录会保留已有记录，仍按保留期限清理。</Notice>}
         {status.phase === 'unavailable' && <Notice tone="warning">当前 DNS 入口的记录不可用。请检查 DNS 入口、采集服务及权限。</Notice>}
-        {confirmClear && <Notice tone="warning"><p>清空全部查询记录及等待中的采集事件？</p><div className="suite-button-row"><button className="btn btn-danger btn-sm" disabled={busy} onClick={() => void change(true)}>确认清空记录</button><button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => setConfirmClear(false)}>取消</button></div></Notice>}
+        {confirmClear && <Notice tone="warning"><p>清空全部查询记录、等待中的采集事件和自动观测历史？人工备注及已确认绑定会保留。</p><div className="suite-button-row"><button className="btn btn-danger btn-sm" disabled={busy} onClick={() => void change(true)}>确认清空记录</button><button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => setConfirmClear(false)}>取消</button></div></Notice>}
       </>}
       <p className="suite-note">来源为 DNS 入口看到的 IP，路由器代转时可能只显示路由器。UDP 与 TCP 查询分别计数。MosDNS 事件记录核心处理时间，报文采集记录请求与应答之间的间隔。</p>
       <p className="suite-note">最多保留 24 小时及 100,000 条，数据库上限 31 MiB，总存储预算 64 MiB。每条最多展示 4 个 A / AAAA 地址。</p>
@@ -327,7 +333,7 @@ export default memo(RecentQueries);
 
 type DeviceEditor = { draft: string | null; setDraft: (name: string | null) => void };
 
-export function QueryDetails({ id, event, route, deviceEditor }: { id?: string; event: QueryEvent; route: DiagnosticRoute; deviceEditor?: DeviceEditor }) {
+export function QueryDetails({ id, event, route, deviceEditor, observation }: { observation?: Observation; id?: string; event: QueryEvent; route: DiagnosticRoute; deviceEditor?: DeviceEditor }) {
   const { caps } = useSuiteConfig();
   const { apply, task, state: filter, error: filterError } = useFilterView();
   const { owners, allowed } = useSourceDevices();
@@ -384,8 +390,10 @@ export function QueryDetails({ id, event, route, deviceEditor }: { id?: string; 
         deviceRevision: device.binding_revision, before: null })}>筛选此设备</a>}
       <span>端口 {event.source_port}</span>
       {allowed && <button type="button" className="btn btn-secondary btn-sm" aria-expanded={draft !== null}
-        onClick={() => setDraft(draft === null ? deviceName ?? '' : null)}>{deviceName ? '编辑备注' : '添加备注'}</button>}
+        onClick={() => setDraft(draft === null ? deviceName ?? observation?.name?.split('.')[0] ?? '' : null)}>{deviceName ? '编辑备注' : '添加备注'}</button>}
     </div>
+    {observation && <><span className="suite-note">当前地址观测 · 历史查询时的设备可能不同</span>
+      <ObservationInfo item={observation} manual={deviceName} /></>}
     {draft !== null && <SourceDeviceEditor address={event.source_ip} name={deviceName} onClose={() => setDraft(null)}
       draft={{ value: draft, onChange: setDraft }} />}
     {notice && <Notice tone={error ? 'error' : undefined}>{notice}</Notice>}

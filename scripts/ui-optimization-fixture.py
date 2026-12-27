@@ -17,7 +17,7 @@ if not fixture.is_relative_to((ROOT / '.build').resolve()):
 sys.path[:0] = [str(ROOT / 'integrated/backend'), str(ROOT / 'integrated')]
 mimetypes.add_type('application/javascript', '.js')
 os.environ.update(DATA_DIR=str(fixture / 'data'), SUITE_STATE_DIR=str(fixture / 'state'),
-                  SUITE_RUN_DIR=str(fixture / 'run'), SUITE_DIST_DIR=str(ROOT / '.build/integrated-web/dist'),
+                  SUITE_RUN_DIR=str(fixture / 'run'), SUITE_DIST_DIR=os.environ.get('LOVESTDNS_TEST_DIST', str(ROOT / '.build/integrated-web/dist')),
                   LOVESTDNS_SYSTEMD='1')
 import server
 from browser_auth import reset_password, database

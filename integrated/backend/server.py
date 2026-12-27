@@ -25,7 +25,7 @@ from software_update import register as register_software_update
 app = base.app
 if os.environ.get("SUITE_DIST_DIR"):
     app.static_folder = os.environ["SUITE_DIST_DIR"]
-VERSION = "1.0.1-rc.1"
+VERSION = "1.1.0-rc.1"
 STATE_DIR = Path(os.environ.get("SUITE_STATE_DIR", "/var/lib/lovestdns"))
 RUN_DIR = Path(os.environ.get("SUITE_RUN_DIR", "/run/lovestdns"))
 history = History(STATE_DIR)
@@ -98,6 +98,7 @@ source_devices_list = bind(devices.source_devices_list)
 source_devices_write = bind(devices.source_devices_write)
 source_device_groups = bind(devices.source_device_groups)
 source_mac_settings = bind(devices.source_mac_settings)
+source_observations = bind(devices.source_observations)
 dns_filter_status = filtering.dns_filter_status
 dns_filter_check = filtering.dns_filter_check
 dns_filter_action = filtering.dns_filter_action

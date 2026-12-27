@@ -3,6 +3,9 @@ import { Network } from 'lucide-react';
 import { diagnosticHash, parseDiagnosticRoute } from '../diagnosticRoute';
 import { pendingSources, sourceAddressKey, useSourceDevices } from '../sourceDevices';
 import type { DeviceAction, PendingSources, SourceDevice, SourceMacSettings } from '../sourceDevices';
+import { useSourceObservations } from '../useSourceObservations';
+import { ObservationInfo, ObservationPanel } from './SourceObservations';
+import type { Observation } from '../sourceDevices';
 import { ApiError, errorText, when } from '../suiteApi';
 import { useSuiteConfig } from '../suiteContext';
 import { Empty, Notice, Section } from './SuiteUI';
@@ -100,7 +103,7 @@ export function SourceDeviceEditor({ address, name = '', onClose, draft: control
 type PendingPosition = { page: PendingSources; offset: number };
 const pageSize = 25;
 
-function PendingList({ instance, macRevision }: { instance: string; macRevision?: string }) {
+function PendingList({ instance, macRevision, observations }: { instance: string; macRevision?: string; observations: Map<string, Observation> }) {
   const { groups, catalogRevision, loaded, change, reload } = useSourceDevices();
   const [hours, setHours] = useState(1);
   const [draft, setDraft] = useState('');
@@ -148,6 +151,12 @@ function PendingList({ instance, macRevision }: { instance: string; macRevision?
     catch (reason) { setBindingError(errorText(reason)); }
     finally { setBinding(''); }
   };
+  const adopt = async (ip: string, name: string) => {
+    setBinding(ip); setBindingError('');
+    try { await change({ action: 'create', ip, name, allow_duplicate: false, previous_device_id: null }); }
+    catch (reason) { setBindingError(errorText(reason)); }
+    finally { setBinding(''); }
+  };
   return <div className="source-device-section">
     <h3>待备注来源</h3>
     <form className="source-device-editor" onSubmit={event => { event.preventDefault(); setSearch(draft.trim()); firstPage(); }}>
@@ -167,12 +176,19 @@ function PendingList({ instance, macRevision }: { instance: string; macRevision?
         {page.coverage === 'partial' ? ' · 部分覆盖' : page.coverage === 'unknown' ? ' · 覆盖未知' : ' · 覆盖完整'}</p>
       {!page.status.enabled && <Notice>查询记录已关闭。<a href="#/diagnostics?tab=records&manage=1">管理采集</a></Notice>}
       {page.history_changed && <p className="suite-note">该时段的较早记录可能已清理，可以刷新来源重查。</p>}
-      {page.items.length ? <ul className="source-device-list">{page.items.map(item => <li key={item.ip}>
+      {page.items.length ? <ul className="source-device-list">{page.items.map(item => {
+        const observation = observations.get(sourceAddressKey(item.ip));
+        const suggested = observation?.name?.split('.')[0];
+        return <li key={item.ip}>
         <div><a href={diagnosticHash({ ...recordRoute, source: item.ip, start: page.start, end: page.end, snapshot: page.snapshot })}>
           <code>{item.ip}</code></a>
           <span className="suite-note">{item.count.toLocaleString()} 次查询 · 最近 {when(item.last_seen)}</span></div>
         <button type="button" className="btn btn-secondary btn-sm" aria-expanded={editing === item.ip} disabled={!showingCurrent}
           onClick={() => setEditing(editing === item.ip ? '' : item.ip)}>添加备注</button>
+        <ObservationInfo item={observation} />
+        {suggested && !item.mac_hint && !observation?.changed && !observation?.confirmed_name && <button type="button"
+          className="btn btn-secondary btn-sm" disabled={!showingCurrent || !!binding}
+          onClick={() => void adopt(item.ip, suggested)}>采用「{suggested}」</button>}
         {item.mac_hint && <div className="source-mac-hint">
           <span>可能属于「{item.mac_hint.name}」</span>
           <MacEvidenceText value={item.mac_hint} />
@@ -184,7 +200,7 @@ function PendingList({ instance, macRevision }: { instance: string; macRevision?
             : <span className="suite-note">等设备再次查询后刷新来源。</span>}
         </div>}
         {editing === item.ip && <SourceDeviceEditor address={item.ip} revalidating={!showingCurrent} onClose={() => setEditing('')} />}
-      </li>)}</ul> : <Empty title={search ? '没有匹配的待备注来源' : '当前时段暂无待备注来源'} />}
+      </li>; })}</ul> : <Empty title={search ? '没有匹配的待备注来源' : '当前时段暂无待备注来源'} />}
       {(pageOffset > 0 || page.next_offset !== null) && <div className="suite-button-row">
         <button type="button" className="btn btn-secondary btn-sm" disabled={!showingCurrent || pageOffset === 0}
           onClick={() => { setEditing(''); setPosition({ page, offset: Math.max(0, pageOffset - pageSize) }); }}>上一页</button>
@@ -195,7 +211,9 @@ function PendingList({ instance, macRevision }: { instance: string; macRevision?
   </div>;
 }
 
-function DeviceRow({ device, instance, macEnabled }: { device: SourceDevice; instance: string; macEnabled: boolean }) {
+function DeviceRow({ device, instance, macEnabled, observations }: {
+  device: SourceDevice; instance: string; macEnabled: boolean; observations: Map<string, Observation>;
+}) {
   const { change } = useSourceDevices();
   const [panel, setPanel] = useState<'rename' | 'bind' | 'delete' | null>(null);
   const [draft, setDraft] = useState(device.name);
@@ -227,6 +245,7 @@ function DeviceRow({ device, instance, macEnabled }: { device: SourceDevice; ins
         onClick={() => void submit({ action: 'unbind', ip, device_id: deviceId })}>解绑</button>
       {macEnabled && <button type="button" className="btn btn-secondary btn-sm" aria-expanded={inspectIp === ip} disabled={busy}
         onClick={() => { setError(''); setInspectIp(inspectIp === ip ? '' : ip); }}>查看 MAC</button>}
+      <ObservationInfo item={observations.get(sourceAddressKey(ip))} manual={device.name} />
       {macEnabled && inspectIp === ip && <SourceMacLookup key={ip} instance={instance} ip={ip} busy={busy}
         onConfirm={evidence => void submit({ action: 'confirm_mac', device_id: deviceId, ip,
           scope: evidence.scope, mac: evidence.mac })} />}
@@ -274,6 +293,7 @@ export default function SourceDevices() {
   const [page, setPage] = useState(1);
   const [macSettings, setMacSettings] = useState<SourceMacSettings>();
   const instance = caps?.instance_id ?? '';
+  const observed = useSourceObservations(caps?.features.query_recording ? instance : '', macSettings?.revision);
   const macEnabled = macSettings?.instance_id === instance && macSettings.available && !!macSettings.interfaces.length;
   const term = search.trim().toLowerCase();
   const matches = useMemo(() => term ? groups.filter(device => device.name.toLowerCase().includes(term)
@@ -287,7 +307,9 @@ export default function SourceDevices() {
     {error && <Notice tone="error">{error} <button type="button" className="btn btn-secondary btn-sm" onClick={reload}>重试</button></Notice>}
     {caps?.features.query_recording && <>
       <SourceMacSettingsPanel key={'settings-' + instance} instance={instance} onSettings={setMacSettings} />
-      <PendingList key={instance} instance={instance} macRevision={macSettings?.revision} />
+      <ObservationPanel key={instance} instance={instance} settings={observed.value?.settings} hasLinks={macEnabled}
+        error={observed.error} reload={observed.reload} />
+      <PendingList observations={observed.byIp} key={'pending-' + instance} instance={instance} macRevision={macSettings?.revision} />
     </>}
     <div className="source-device-section">
       <h3>已备注设备</h3>
@@ -295,7 +317,7 @@ export default function SourceDevices() {
       <label className="source-device-search">搜索备注、IP 或 MAC<input type="search" className="form-input" value={search}
         onChange={event => { setSearch(event.target.value); setPage(1); }} /></label>
       {matches.length ? <ul className="source-device-list">{matches.slice(pagination.start, pagination.end).map(device => <DeviceRow key={device.device_id} device={device}
-        instance={instance} macEnabled={macEnabled} />)}</ul>
+        instance={instance} macEnabled={macEnabled} observations={observed.byIp} />)}</ul>
         : <Empty title={loaded ? term ? '没有匹配的来源设备' : '尚无来源设备备注' : '正在读取来源设备'} />}
       <ListPagination window={pagination} onPage={setPage} label="已备注设备分页" />
     </div>

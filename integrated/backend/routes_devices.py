@@ -128,3 +128,19 @@ def source_mac_settings(server):
             return server.jsonify({'instance_id': instance, **inventory, **source_devices.mac_configuration(db)})
     except source_devices.SourceConflict as exc:
         return server.jsonify({'error': str(exc)}), 409
+
+
+def source_observations(server):
+    from api_v1 import instance_identity
+    from runtime import source_observations as observations
+    instance = instance_identity(server.STATE_DIR)
+    try:
+        if request.method == 'PUT':
+            observations.configure(server.STATE_DIR, request.get_json())
+        return server.jsonify({'instance_id': instance, **observations.snapshot(server.STATE_DIR)})
+    except source_devices.SourceConflict as exc:
+        return server.jsonify({'error': str(exc)}), 409
+    except ValueError as exc:
+        return server.jsonify({'error': str(exc)}), 400
+    except (OSError, sqlite3.Error):
+        return server.jsonify({'error': '自动观测暂不可用'}), 503

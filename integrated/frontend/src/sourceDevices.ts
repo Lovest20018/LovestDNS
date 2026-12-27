@@ -181,3 +181,37 @@ export function useSourceDevices() {
     },
   };
 }
+
+export type ObservationSettings = { enabled: boolean; server: string; port: number; revision: number };
+export type Observation = {
+  ip: string; mac: string | null; scope: string | null; local_admin: boolean; vendor: string | null;
+  name: string | null; confirmed_name: string | null; first_seen: number; last_seen: number;
+  pending: boolean; changed: boolean; history: { mac: string; at: number }[];
+};
+export type Observations = { instance_id: string; settings: ObservationSettings; items: Observation[] };
+
+export async function readObservations(instance: string, init?: RequestInit) {
+  const value = await suiteFetch<Observations>('/api/v1/source-devices/observations', init);
+  const cfg = value.settings;
+  if (value.instance_id !== instance || !cfg || typeof cfg.enabled !== 'boolean' || typeof cfg.server !== 'string'
+    || !Number.isSafeInteger(cfg.revision) || !Number.isInteger(cfg.port) || cfg.port < 1 || cfg.port > 65535
+    || !Array.isArray(value.items) || value.items.length > 512 || !value.items.every(row => row && typeof row.ip === 'string'
+      && (row.mac === null ? row.scope === null : macPattern.test(row.mac) && scopePattern.test(row.scope ?? ''))
+      && [row.name, row.vendor, row.confirmed_name].every(x => x === null || typeof x === 'string')
+      && [row.changed, row.pending, row.local_admin].every(x => typeof x === 'boolean')
+      && number(row.first_seen) && number(row.last_seen) && Array.isArray(row.history) && row.history.length <= 10
+      && row.history.every(x => x && macPattern.test(x.mac) && number(x.at)))) {
+    throw new Error('来源观测响应无效或实例已变化');
+  }
+  return value;
+}
+
+export function observationLabel(item?: Observation, manual?: string, at?: number) {
+  if (!item) return manual;
+  const since = item.history[0]?.at ?? item.first_seen;
+  if (at !== undefined && at < since) return item.history.length ? '历史地址 · 身份待核对' : manual;
+  if (item.pending) return manual ? manual + ' · 变化待确认' : 'MAC 变化待确认';
+  if (item.changed) return manual ? manual + ' · MAC 已变更' : 'MAC 已变更';
+  const suggestion = item.confirmed_name || item.name || (item.local_admin ? '本地管理 MAC' : item.vendor);
+  return manual || (suggestion ? '观测 · ' + suggestion : undefined);
+}

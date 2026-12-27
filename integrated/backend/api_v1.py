@@ -53,6 +53,8 @@ OPERATIONS = [
     ("/source-devices/groups", "GET", "source_device_groups_list", "source_device_groups", "读取设备、绑定地址与绑定版本"),
     ("/source-devices/groups", "POST", "source_device_groups_change", "source_device_groups", "新建、改名、删除设备或调整地址归属"),
     ("/source-devices/pending", "GET", "source_device_pending", "source_device_pending", "按保留的入口查询列出待备注来源"),
+    ("/source-devices/observations", "GET", "source_observations_read", "source_observations", "读取来源自动观测与变化记录"),
+    ("/source-devices/observations", "PUT", "source_observations_write", "source_observations", "保存来源自动观测与局域网 PTR 设置"),
     ("/source-devices/mac", "GET", "source_mac_settings_read", "source_mac_settings", "读取 MAC 建议支持和已选 LAN 接口"),
     ("/source-devices/mac", "PUT", "source_mac_settings_write", "source_mac_settings", "保存 MAC 建议使用的 LAN 接口"),
     ("/source-devices/mac/evidence", "GET", "source_mac_evidence", "source_mac_evidence", "读取实际 DNS 来源当前的邻居证据"),

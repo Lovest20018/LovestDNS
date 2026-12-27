@@ -10,7 +10,7 @@
 
 <div align="center">
 
-[下载 v1.0.0](https://github.com/Lovest20018/LovestDNS/releases/tag/v1.0.0) · [部署与运维指南](docs/lovestdns-native-deployment.md) · [发行说明](docs/releases/v1.0.0.md) · [与 PaoPaoDNS 的区别](docs/paopaodns-comparison.md) · [v1.0.1-rc.1 候选说明](docs/releases/v1.0.1-rc.1.md) · [全部文档](docs/README.md)
+[下载 v1.0.0](https://github.com/Lovest20018/LovestDNS/releases/tag/v1.0.0) · [部署与运维指南](docs/lovestdns-native-deployment.md) · [发行说明](docs/releases/v1.0.0.md) · [与 PaoPaoDNS 的区别](docs/paopaodns-comparison.md) · [v1.1.0-rc.1 候选说明](docs/releases/v1.1.0-rc.1.md) · [全部文档](docs/README.md)
 
 </div>
 

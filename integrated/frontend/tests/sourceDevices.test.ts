@@ -78,3 +78,18 @@ test('serializes writes and retains the last valid snapshot after a rejected pay
   assert.equal(result.catalogRevision, revision);
   assert.equal(result.owners['192.0.2.9'].name, 'Second');
 });
+
+test('automatic hints never replace manual labels or assign a new MAC to historical queries', async t => {
+  const item = { ip: group.addresses[0], scope: null, mac: null, local_admin: false, vendor: null, name: 'tv.lan',
+    confirmed_name: null, first_seen: 10, last_seen: 50, pending: false, changed: false, history: [] };
+  const payload = { instance_id: 'instance', settings: { enabled: true, server: '', port: 53, revision: 1 }, items: [item] };
+  t.mock.method(globalThis, 'fetch', async () => apiResponse(payload));
+  assert.deepEqual(await devices.readObservations('instance'), payload);
+  await assert.rejects(devices.readObservations('other'), /实例已变化/);
+  assert.equal(devices.observationLabel(item, 'TV', 22), 'TV');
+  assert.equal(devices.observationLabel(item, undefined, 22), '观测 · tv.lan');
+  assert.equal(devices.observationLabel(item, undefined, 5), undefined);
+  const changed = { ...item, changed: true, history: [{ mac: '02:00:00:00:00:01', at: 30 }] };
+  assert.match(devices.observationLabel(changed, 'TV', 22)!, /历史地址/);
+  assert.match(devices.observationLabel(changed, 'TV', 40)!, /MAC 已变更/);
+});

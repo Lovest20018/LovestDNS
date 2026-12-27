@@ -216,6 +216,8 @@ sudo rm -rf /opt/lovestdns /etc/lovestdns /var/lib/lovestdns
 
 ## 来源设备的 MAC 建议
 
+[v1.1.0-rc.1](releases/v1.1.0-rc.1.md) 新增可选的来源自动观测、离线厂商和局域网反向查询。请先阅读[设备自动观测与 RouterOS 配置](source-observations.md)，了解采集、保留和清除方式。
+
 在 **系统设置 → 来源设备 → MAC 关联建议** 中选择终端直连的受信任 LAN 接口（默认未开启）。开启查询记录后，可在已备注设备的 IP 旁点击 **查看 MAC** 核对邻居信息并 **确认此 MAC**；后续在同一接口作用域下观察到同一 MAC 的新 IPv4/IPv6 来源时，可在 **待备注来源** 一键确认关联。
 
 - 依赖宿主机 ARP / IPv6 邻居缓存，仅适用于终端直连 LovestDNS 的局域网场景；经路由器 NAT 或代理转发时入口地址为转发设备地址。

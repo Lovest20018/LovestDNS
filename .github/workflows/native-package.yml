@@ -109,7 +109,7 @@ jobs:
         shell: bash
         env:
           REVIEWED_DNSCRYPT: ${{ inputs.reviewed_dnscrypt }}
-          candidate_version: "1.0.1-rc.1"
+          candidate_version: "1.1.0-rc.1"
         run: |
           extra=()
           if [[ "$REVIEWED_DNSCRYPT" == true ]]; then
