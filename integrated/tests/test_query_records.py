@@ -554,7 +554,8 @@ def test_full_legacy_database_recovers_schema_after_space_is_freed(tmp_path, mon
             for index in range(128):
                 with db:
                     insert_legacy_event(db, kept if not index else dict(kept, observed_at=now - 100))
-        assert error.value.sqlite_errorcode == sqlite3.SQLITE_FULL
+        assert (error.value.sqlite_errorcode == sqlite3.SQLITE_FULL
+                if hasattr(sqlite3, 'SQLITE_FULL') else 'database or disk is full' in str(error.value).lower())
         assert db.execute('PRAGMA page_count').fetchone() == (32,)
         assert db.execute('PRAGMA freelist_count').fetchone() == (0,)
 
@@ -562,7 +563,8 @@ def test_full_legacy_database_recovers_schema_after_space_is_freed(tmp_path, mon
         # Adding a nullable column can fit even in a dense SQLite file. Inject
         # FULL after the first ALTER to exercise rollback of a partial migration.
         error = sqlite3.OperationalError('database or disk is full')
-        error.sqlite_errorcode = sqlite3.SQLITE_FULL
+        if hasattr(sqlite3, 'SQLITE_FULL'):
+            error.sqlite_errorcode = sqlite3.SQLITE_FULL
         raise error
 
     class MigrationConnection(sqlite3.Connection):
@@ -896,7 +898,8 @@ def test_disabling_recording_waits_for_in_flight_write(tmp_path, monkeypatch):
                 assert append_entered.wait(2)
                 disabling = calls.submit(disable)
                 assert disable_started.wait(2)
-                with pytest.raises(TimeoutError):
+                from concurrent.futures import TimeoutError as FutureTimeoutError
+                with pytest.raises((TimeoutError, FutureTimeoutError)):
                     disabling.result(timeout=.2)
                 status = calls.submit(recorder.status).result(timeout=1)
                 assert status['enabled'] and status['retained_rows'] == 0

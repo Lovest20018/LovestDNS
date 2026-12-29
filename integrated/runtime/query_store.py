@@ -12,6 +12,14 @@ from runtime.filter_events import ROUTE_GROUPS
 from runtime.source_devices import address_owners, observed_ip
 
 SLOW_THRESHOLD_MS = 1000
+SQLITE_FULL = getattr(sqlite3, 'SQLITE_FULL', 13)
+
+
+def _is_sqlite_full(exc):
+    code = getattr(exc, 'sqlite_errorcode', None)
+    if code is not None:
+        return code == SQLITE_FULL
+    return 'database or disk is full' in str(exc).lower()
 MAX_ROWS = 100000
 MAX_AGE = 24 * 3600
 # Room for a day at ~65k observed events, including the time and block indexes.
@@ -176,7 +184,7 @@ class Store:
             with self._transaction(db):
                 db.execute(statement)
         except sqlite3.Error as exc:
-            if getattr(exc, 'sqlite_errorcode', None) != sqlite3.SQLITE_FULL:
+            if not _is_sqlite_full(exc):
                 raise
             return False
         return True
@@ -197,7 +205,7 @@ class Store:
                         if name not in columns:
                             db.execute(f'ALTER TABLE events ADD COLUMN {name} {definition}')
             except sqlite3.Error as exc:
-                if getattr(exc, 'sqlite_errorcode', None) != sqlite3.SQLITE_FULL:
+                if not _is_sqlite_full(exc):
                     raise
             else:
                 self.has_typed_columns = True
@@ -214,7 +222,7 @@ class Store:
                                   WHERE schema_ver=0 AND json_extract(payload,'$.filter.action') IN ('block','allow','pass')""")
                     db.execute(BLOCK_INDEX)
             except sqlite3.Error as exc:
-                if getattr(exc, 'sqlite_errorcode', None) != sqlite3.SQLITE_FULL:
+                if not _is_sqlite_full(exc):
                     raise
             else:
                 self.has_block_index = True
@@ -301,7 +309,7 @@ class Store:
             try:
                 insert()
             except sqlite3.Error as exc:
-                if getattr(exc, 'sqlite_errorcode', None) != sqlite3.SQLITE_FULL:
+                if not _is_sqlite_full(exc):
                     raise
                 # FULL rolls back the batch. Bounded eviction+one retry avoids
                 # growth, a retry loop, and any dependency on the DNS process.

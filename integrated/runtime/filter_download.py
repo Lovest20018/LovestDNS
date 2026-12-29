@@ -62,7 +62,11 @@ def resolve(hostname, deadline):
     except RuntimeError:
         DNS_SLOTS.release()
         raise
-    addresses = list(dict.fromkeys(answer[4][0] for answer in result.result(timeout=min(5, remaining(deadline)))))
+    try:
+        resolved = result.result(timeout=min(5, remaining(deadline)))
+    except concurrent.futures.TimeoutError:
+        raise TimeoutError from None
+    addresses = list(dict.fromkeys(answer[4][0] for answer in resolved))
     if not addresses or not all(public_address(address) for address in addresses):
         raise ValueError('订阅目标必须解析到公网地址')
     return addresses[:8]

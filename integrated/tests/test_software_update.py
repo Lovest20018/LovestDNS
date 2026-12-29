@@ -169,7 +169,8 @@ def test_status_waits_for_a_live_queue_to_publish_its_request(updates, monkeypat
             assert publishing.wait(2)
             status = pool.submit(observe)
             assert observed.wait(2)
-            with pytest.raises(TimeoutError):
+            from concurrent.futures import TimeoutError as FutureTimeoutError
+            with pytest.raises((TimeoutError, FutureTimeoutError)):
                 status.result(timeout=.1)
         finally:
             finish.set()

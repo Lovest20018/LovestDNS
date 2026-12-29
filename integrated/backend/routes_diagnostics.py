@@ -1,5 +1,5 @@
 """Bounded DNS diagnostic resolution and diagnostic handlers."""
-from concurrent.futures import Future
+from concurrent.futures import Future, TimeoutError as FutureTimeoutError
 import ipaddress
 import os
 import socket
@@ -76,7 +76,7 @@ def _diagnostic_addresses(server, host, port, kind, deadline):
         raise OSError('DNS server address resolution could not start') from None
     try:
         addresses = result.result(timeout=min(server.DNS_RESOLUTION_TIMEOUT, deadline - time.monotonic()))
-    except TimeoutError:
+    except (TimeoutError, FutureTimeoutError):
         raise TimeoutError('DNS server address lookup timed out') from None
     for _, _, _, _, address in addresses:
         _validate_diagnostic_address(ipaddress.ip_address(address[0]))
