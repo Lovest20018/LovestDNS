@@ -50,7 +50,7 @@ RestrictRealtime=true
 SystemCallArchitectures=native'''
 
 DNS_KEYS = {'TZ', 'CNAUTO', 'CNFALL', 'CN_TRACKER', 'USE_HOSTS', 'IPV6', 'SOCKS5', 'SERVER_IP',
-            'CUSTOM_FORWARD', 'CUSTOM_FORWARD_TTL', 'AUTO_FORWARD', 'AUTO_FORWARD_CHECK', 'USE_MARK_DATA',
+            'CUSTOM_FORWARD', 'CUSTOM_FORWARD_TTL', 'AUTO_FORWARD', 'AUTO_FORWARD_CHECK', 'AUTO_CHECK_TIMEOUT_MS', 'STALE_WAIT_MS', 'USE_MARK_DATA',
             'RULES_TTL', 'HTTP_FILE', 'QUERY_TIME', 'ADDINFO', 'SHUFFLE', 'EXPIRED_FLUSH', 'SAFEMODE', 'UPDATE',
             'DNS_SERVERNAME', 'INTERNAL_PORT_BASE', 'REDIS_MAXMEMORY_MB'}
 # Legacy keys are discarded on upgrade. Rollback retains the original service.env.
@@ -61,7 +61,7 @@ DEFAULTS = {'SUITE_INSTANCE_NAME': 'LovestDNS',
             'MEMORY_MAX_MB': '6144', 'CACHE_BUDGET_MB': '4096', 'TZ': 'Asia/Shanghai', 'UPDATE': 'weekly',
             'CNAUTO': 'yes', 'CNFALL': 'yes', 'CN_TRACKER': 'yes', 'USE_HOSTS': 'no', 'IPV6': 'no',
             'SOCKS5': 'IP:PORT', 'SERVER_IP': 'none', 'CUSTOM_FORWARD': 'IP:PORT', 'CUSTOM_FORWARD_TTL': '0',
-            'AUTO_FORWARD': 'no', 'AUTO_FORWARD_CHECK': 'yes', 'USE_MARK_DATA': 'yes', 'RULES_TTL': '0',
+            'AUTO_FORWARD': 'no', 'AUTO_FORWARD_CHECK': 'yes', 'AUTO_CHECK_TIMEOUT_MS': '0', 'STALE_WAIT_MS': '1800', 'USE_MARK_DATA': 'yes', 'RULES_TTL': '0',
             'HTTP_FILE': 'no', 'QUERY_TIME': '2000ms', 'ADDINFO': 'no', 'SHUFFLE': 'no', 'EXPIRED_FLUSH': 'yes',
             'DNS_SERVERNAME': 'LovestDNS'}
 

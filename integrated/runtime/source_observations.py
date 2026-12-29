@@ -148,12 +148,18 @@ def snapshot(state, now=None):
         vendor = vendors().get(mac.replace(':', '')[:6].upper()) if mac and not local else None
         owner = owners.get(ip)
         expected = {m['mac'] for m in owner['macs'] if m['scope'] == scope} if owner else set()
-        changed = bool(mac and (mac not in expected if expected else item['history']))
+        profile = owner.get('profile_macs', {}).get(ip) if owner else None
+        changed = bool(mac and ((profile and profile != mac) or
+                       (mac not in expected if expected else not profile and item['history'])))
+        hint = item.get('late_hint')
+        if hint and (hint['scope'].split('@')[0] not in links or
+                     not 0 <= now - hint['at'] <= source_neighbors.QUERY_MAX_AGE):
+            hint = None
         match = known.get((scope, mac)) if 0 <= now - item['last_seen'] <= source_neighbors.QUERY_MAX_AGE else None
         result.append({'ip': ip, 'mac': mac, 'scope': scope, 'local_admin': local, 'vendor': vendor,
                        'name': name, 'confirmed_name': match['name'] if match and not item['candidate'] else None,
                        'first_seen': item['first_seen'], 'last_seen': item['last_seen'],
-                       'pending': bool(item['candidate']), 'changed': changed, 'history': item['history']})
+                       'late_hint': hint, 'pending': bool(item['candidate']), 'changed': changed, 'history': item['history']})
     return {'settings': settings, 'items': result}
 
 
@@ -165,6 +171,8 @@ def observe(previous, stamp, evidence):
         previous = None
     item = dict(previous or {'first_seen': stamp, 'last_seen': stamp, 'mac': None, 'scope': None,
                              'name': None, 'expires': 0, 'candidate': None, 'history': []})
+    if evidence:
+        item.pop('late_hint', None)
     if mac and item['mac'] and item['mac'] != mac:
         if item['candidate'] != mac or stamp - item['last_seen'] > source_neighbors.QUERY_MAX_AGE:
             item.update(candidate=mac, name=None, expires=0, last_seen=stamp)
@@ -233,16 +241,23 @@ class Sampler:
             if old and old['scope'] and old['scope'].split('@')[0] not in links:
                 old = None
             status, evidence = inventory.lookup(ip, stamp) if inventory else ('no_evidence', None)
+            allow_ptr = server and ip != server and private(ip)
             if not evidence or not evidence['confirmable']:
-                evidence = None
-                if (old and old['scope']) or status in {'ambiguous_interface', 'shared_or_gateway'}:
+                if status in {'ambiguous_interface', 'shared_or_gateway'}:
                     continue
-            if not evidence and not (server and private(ip) and ip != server):
-                continue
-            item = observe(old, stamp, evidence)
+                hint = inventory.late_hint(ip, stamp) if status == 'query_before_neighbor' else None
+                if not hint and not allow_ptr:
+                    continue
+                # A PTR refresh must not refresh the timestamp of an old MAC or
+                # count as a second observation following a lease change.
+                item = dict(old) if old and old['scope'] else observe(old, stamp, None)
+                if hint:
+                    item['late_hint'] = hint
+            else:
+                item = observe(old, stamp, evidence)
             if item != old:
                 updates[ip] = item
-            if server and ip != server and private(ip) and not item['candidate'] and item['expires'] <= now:
+            if allow_ptr and not item['candidate'] and item['expires'] <= now:
                 due.append((item['expires'], ip, item))
         # Limit the work per pass. Network waits hold neither database nor recorder locks.
         for _, ip, item in sorted(due)[:MAX_LOOKUPS]:

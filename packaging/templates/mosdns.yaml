@@ -208,6 +208,8 @@ plugins:
 #autoforward-yes#autoforward-check    args:
 #autoforward-yes#autoforward-check        - exec: drop_resp
 #autoforward-yes#autoforward-check        - exec: $forward_unbound
+#check-budget        - matches: suite_check_timeout {AUTO_CHECK_TIMEOUT_MS}
+#check-budget          exec: goto f_force_forward_list
 #addinfo#autoforward-yes#autoforward-check        - exec: addinfo AUTO_FORWARD_CHECK forward_unbound PRIVATE
 #autoforward-yes#autoforward-check        - matches: resp_ip_mmdb $cnip PRIVATE
 #autoforward-yes#autoforward-check          exec: goto accept

@@ -66,6 +66,17 @@ def _addresses(db, device_id):
     return [row[0] for row in db.execute('SELECT ip FROM device_addresses WHERE device_id=? ORDER BY ip', (device_id,))]
 
 
+def _profiles(db):
+    # Optional, additive table. A pre-import v2 database is still readable by the recorder.
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='device_profiles'").fetchone():
+        yield from db.execute('''SELECT p.device_id,p.ip,p.mac FROM device_profiles p
+                                 JOIN device_addresses a ON a.ip=p.ip AND a.device_id=p.device_id ORDER BY p.ip''')
+
+
+def _mac_revision(macs, profiles):
+    return _revision([macs, profiles] if profiles else macs)
+
+
 def catalog(db):
     devices = {}
     for device_id, name, legacy_ip, ip in db.execute('''SELECT g.id,g.name,g.legacy_ip,a.ip
@@ -77,9 +88,11 @@ def catalog(db):
     if db.execute('PRAGMA user_version').fetchone()[0] >= 2:
         for device_id, scope, mac in db.execute('SELECT device_id,scope,mac FROM device_macs ORDER BY scope,mac'):
             devices[device_id]['macs'].append({'scope': scope, 'mac': mac})
+    for owner, ip, mac in _profiles(db):
+        devices[owner].setdefault('profile_macs', {})[ip] = mac
     for device in devices.values():
         device['binding_revision'] = binding_revision(device['addresses'])
-        device['mac_revision'] = _revision(device['macs'])
+        device['mac_revision'] = _mac_revision(device['macs'], device.get('profile_macs'))
     return sorted(devices.values(), key=lambda device: (device['name'].casefold(), device['device_id']))
 
 
@@ -158,12 +171,16 @@ def _projection(db):
 
 def migrate(db):
     version = db.execute('PRAGMA user_version').fetchone()[0]
-    if version == 2:
-        return
+    if version not in (0, 1, 2):
+        raise sqlite3.DatabaseError('Unsupported source devices schema')
     if version == 0:
         _migrate_legacy(db)
-    elif version != 1:
-        raise sqlite3.DatabaseError('Unsupported source devices schema')
+    db.execute('''CREATE TABLE IF NOT EXISTS device_profiles (
+        ip TEXT PRIMARY KEY REFERENCES device_addresses(ip) ON DELETE CASCADE,
+        device_id TEXT NOT NULL REFERENCES device_groups(id) ON DELETE CASCADE,
+        mac TEXT NOT NULL)''')
+    if version == 2:
+        return
     db.execute('CREATE TABLE source_mac_interfaces (name TEXT PRIMARY KEY NOT NULL)')
     db.execute('''CREATE TABLE device_macs (scope TEXT NOT NULL, mac TEXT NOT NULL,
                 device_id TEXT NOT NULL REFERENCES device_groups(id) ON DELETE CASCADE,
@@ -231,6 +248,8 @@ def _assign(db, ip, device_id, previous):
     if _owner(db, ip) == device_id:
         return
     _check_owner(db, ip, previous)
+    if previous:
+        db.execute('DELETE FROM device_profiles WHERE ip=?', (ip,))
     db.execute('INSERT INTO device_addresses VALUES (?,?) ON CONFLICT(ip) DO UPDATE SET device_id=excluded.device_id',
                (ip, device_id))
     if legacy_ip is not None and observed_ip(legacy_ip) == ip:
@@ -249,6 +268,7 @@ ACTION_FIELDS = {
     'confirm_mac': ('device_id', 'ip', 'scope', 'mac'),
     'accept_mac': ('device_id', 'ip', 'scope', 'mac'),
     'forget_mac': ('device_id', 'scope', 'mac'),
+    'forget_profile': ('device_id', 'ip', 'mac'),
 }
 MAC_CONFIRMATIONS = {'confirm_mac', 'accept_mac'}
 
@@ -304,12 +324,20 @@ def mutate(db, value):
         _group(db, device_id)
         macs = [{'scope': scope, 'mac': mac} for scope, mac in db.execute(
             'SELECT scope,mac FROM device_macs WHERE device_id=? ORDER BY scope,mac', (device_id,))]
+        profiles = {ip: mac for owner, ip, mac in _profiles(db) if owner == device_id}
         if (binding_revision(_addresses(db, device_id)) != value['binding_revision']
-                or ((macs or 'mac_revision' in value) and value.get('mac_revision') != _revision(macs))):
+                or ((macs or profiles or 'mac_revision' in value)
+                    and value.get('mac_revision') != _mac_revision(macs, profiles))):
             raise SourceConflict(DEVICE_CHANGED)
         db.execute('DELETE FROM device_addresses WHERE device_id=?', (device_id,))
         db.execute('DELETE FROM device_macs WHERE device_id=?', (device_id,))
         db.execute('DELETE FROM device_groups WHERE id=?', (device_id,))
+    elif action == 'forget_profile':
+        _check_owner(db, ip, device_id)
+        if not db.execute('DELETE FROM device_profiles WHERE ip=? AND device_id=? AND mac=?',
+                          (ip, device_id, value['mac'])).rowcount:
+            raise SourceConflict(DEVICE_CHANGED)
+        return
     elif action == 'discard_legacy':
         _, legacy_ip = _group(db, device_id)
         if legacy_ip != value['legacy_ip']:

@@ -14,8 +14,10 @@ from runtime.source_devices import address_owners, observed_ip
 SLOW_THRESHOLD_MS = 1000
 MAX_ROWS = 100000
 MAX_AGE = 24 * 3600
-DATABASE_BYTES = 31 * 1024 * 1024
-STORAGE_BYTES = 64 * 1024 * 1024
+# Room for a day at ~65k observed events, including the time and block indexes.
+# Keep a second database-sized budget for a full transaction in WAL mode.
+DATABASE_BYTES = 96 * 1024 * 1024
+STORAGE_BYTES = 200 * 1024 * 1024
 PAGE_BYTES = 4096
 WAL_FRAME_BYTES = PAGE_BYTES + 24
 WAL_HEADER_BYTES = 32
@@ -351,9 +353,13 @@ class Store:
             has_typed = self.has_typed_columns
             has_block = self.has_block_index
             has_retention = self.has_retention
+            has_time_index = self.has_time_index
             db.execute('BEGIN')
             latest = db.execute("SELECT seq FROM sqlite_sequence WHERE name='events'").fetchone()
             lost_before = self.lost_before(db, cutoff, has_retention)
+            # A full legacy database can lack the time index. Avoid a scan on page refresh.
+            oldest = (db.execute('SELECT min(observed) FROM events WHERE observed>=?', (cutoff,)).fetchone()[0]
+                      if has_time_index else None)
             if min_elapsed_ms is not None:
                 elapsed = self._event_column('elapsed_ms', 'elapsed_ms', has_typed)
                 outcome = self._event_column('outcome', 'outcome', has_typed)
@@ -391,6 +397,7 @@ class Store:
             table = 'events INDEXED BY blocked_seq' if use_block_index else 'events'
             rows = db.execute(f'SELECT seq,payload FROM {table} WHERE ' + ' AND '.join(clauses) + ' ORDER BY seq DESC LIMIT ?', (*args, limit + 1)).fetchall()
         return {'events': [dict(json.loads(payload), sequence=seq) for seq, payload in rows[:limit]],
+                'oldest_retained': oldest, 'history_trimmed': lost_before > cutoff,
                 'snapshot': snapshot if snapshot is not None else (latest[0] if latest else 0),
                 'next_before': rows[limit - 1][0] if len(rows) > limit else None,
                 'history_changed': snapshot is not None and start is not None and start < lost_before}
@@ -626,7 +633,7 @@ class Store:
         # lets status remain responsive while SQLite is writing the next batch.
         return {'retained_rows': self.row_count, 'database_bytes': self.path.stat().st_size,
                 'limits': {'retention_seconds': self.max_age, 'rows': self.max_rows,
-                           'storage_bytes': STORAGE_BYTES, 'database_bytes': DATABASE_BYTES}}
+                           'storage_bytes': STORAGE_BYTES, 'database_bytes': self.max_bytes}}
 
 
 def rank(counts):

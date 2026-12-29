@@ -82,10 +82,13 @@ func (f Failure) Store(ctx *query_context.Context, start time.Time) {
 }
 
 type resolution struct {
-	Trigger    string   `json:"trigger,omitempty"`
-	Failure    *Failure `json:"failure,omitempty"`
-	Route      string   `json:"route"`
-	UpstreamMS *float64 `json:"upstream_ms,omitempty"`
+	AutoCheckMS  *float64 `json:"auto_check_ms,omitempty"`
+	PreferIPv4MS *float64 `json:"prefer_ipv4_ms,omitempty"`
+	CheckTimeout bool     `json:"check_timeout,omitempty"`
+	Trigger      string   `json:"trigger,omitempty"`
+	Failure      *Failure `json:"failure,omitempty"`
+	Route        string   `json:"route"`
+	UpstreamMS   *float64 `json:"upstream_ms,omitempty"`
 }
 
 type evidence struct {
@@ -207,6 +210,12 @@ func selected(ctx *query_context.Context, response *dns.Msg) *resolution {
 		} else if response == nil || ev.response != response {
 			return nil
 		}
+	}
+	if raw, ok := ctx.GetValue(phaseKey); ok {
+		phases := raw.(phaseTimes)
+		ev.result.AutoCheckMS = phases.check
+		ev.result.PreferIPv4MS = phases.prefer
+		ev.result.CheckTimeout = phases.timeout
 	}
 	return &ev.result
 }

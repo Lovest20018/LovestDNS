@@ -31,7 +31,8 @@ export const failureResults = { nxdomain: '域名不存在（NXDOMAIN）', empty
 const channels = { ...resolutionLabels, multiple: '多个通道', unknown: '通道未知' };
 type Reason = keyof typeof failureReasons;
 type Failure = { reason: Exclude<Reason, 'unknown'>; channel: keyof typeof channels; code?: number };
-type Resolution = { route: Route; upstream_ms?: number; trigger?: Trigger; failure?: Failure };
+type Resolution = { route: Route; upstream_ms?: number; trigger?: Trigger; failure?: Failure;
+  auto_check_ms?: number; prefer_ipv4_ms?: number; check_timeout?: true };
 
 export function failureLabel(trace: Resolution) {
   const f = trace.failure;
@@ -84,6 +85,8 @@ export interface QueryRecording {
 export interface QueryRecords {
   instance_id: string; status: QueryRecording; events: QueryEvent[]; next_before: number | null;
   history_changed?: boolean;
+  oldest_retained?: number | null;
+  history_trimmed?: boolean;
   snapshot?: number;
   device_revision?: string;
 }
@@ -120,7 +123,10 @@ export function validResolution(value: unknown) {
       || (f.code !== undefined && (f.reason !== 'rejected' || !number(f.code) || !Number.isInteger(f.code) || f.code > 4095))) return false;
   }
   return object(value) && routeName(value.route)
-    && Object.keys(value).every(k => ['route', 'upstream_ms', 'failure', 'trigger'].includes(k))
+    && Object.keys(value).every(k => ['route', 'upstream_ms', 'failure', 'trigger', 'auto_check_ms', 'prefer_ipv4_ms', 'check_timeout'].includes(k))
+    && (value.auto_check_ms === undefined || duration(value.auto_check_ms))
+    && (value.prefer_ipv4_ms === undefined || duration(value.prefer_ipv4_ms))
+    && (value.check_timeout === undefined || value.check_timeout === true && duration(value.auto_check_ms))
     && (value.trigger === undefined || !noUpstream(value.route) && typeof value.trigger === 'string' && Object.hasOwn(triggerLabels, value.trigger))
     && (noUpstream(value.route) ? value.upstream_ms === undefined : duration(value.upstream_ms));
 }
@@ -137,6 +143,8 @@ export async function recentQueries(params: URLSearchParams, signal: AbortSignal
   const value = await suiteFetch<QueryRecords>(`/api/v1/query-records?${params}`, { signal });
   if (typeof value.instance_id !== 'string' || !recordingValid(value.status) || !Array.isArray(value.events) || value.events.length > 100
     || !(value.next_before === null || number(value.next_before))
+    || (value.oldest_retained != null && !number(value.oldest_retained))
+    || (value.history_trimmed !== undefined && typeof value.history_trimmed !== 'boolean')
     || (params.has('device_id') && !revision(value.device_revision))
     || !value.events.every(e => object(e) && typeof e.id === 'string' && number(e.sequence) && number(e.observed_at)
       && typeof e.domain === 'string' && typeof e.source_ip === 'string' && typeof e.entry_address === 'string'

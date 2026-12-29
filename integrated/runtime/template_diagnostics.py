@@ -10,13 +10,16 @@ MIB = 1024 ** 2
 MAX_BYTES = 2 * MIB
 # Both the original defaults and the adapted native copies are known defaults.
 LEGACY = {
-    "mosdns.yaml": {"177068d6704a820100b248f8e7662caa0a45fb506b5e375fe897adbf51a2acc9",
+    "mosdns.yaml": {"96b75b07b0493bd9b6276b00bccc49ee962efcbb63c5e3a83ec9d8563a4aa315",
+                    "177068d6704a820100b248f8e7662caa0a45fb506b5e375fe897adbf51a2acc9",
                     "3454c47126682d077279771e16b51dee17e93889fce136e714d40d1540839fe5"},
     # Rendered copies with a fixed maxmemory are user settings, even if only that line differs.
     "redis.conf": {"23fc798d2495ca929b9d6b57b004ffc4b4be57880d2d5c5439dc6b359c1959c2"},
     "dnscrypt.toml": {"4070d906fcbaef126c43a89e2b2e6331400b833ed41412e3dafc65660acd9ee3",
-                      "de0d9301e352f2d0b64b95e23a46663170264e6a5fa837fc2bb2cbf1b5696345"},
-    "unbound.conf": {"55718fa7e43229f1692f08dcfd208b3228a3282d411aec975657c454aa5cc6fb",
+                      "de0d9301e352f2d0b64b95e23a46663170264e6a5fa837fc2bb2cbf1b5696345",
+                      "7d65abec76c34462231d62399e495cffd7d7594edf1a4ddda185aa044c077d42"},
+    "unbound.conf": {"8ab357359e82c2cb23621595747512e7f74ee9a45d3cfc7f949ff15a76869242",
+                     "55718fa7e43229f1692f08dcfd208b3228a3282d411aec975657c454aa5cc6fb",
                      "7629d762ca9541e11e115cc00dea17aa02cd0c840d6992c4ac9414bda09d48f6",
                      "29d410221cfb98e6f3bed217d194731a6957f60d0ab4ad7f7a06f71888fd6bd6"},
 }

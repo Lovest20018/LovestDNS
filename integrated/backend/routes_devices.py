@@ -4,7 +4,7 @@ import sqlite3
 
 from flask import request
 import runtime_client
-from runtime import source_devices
+from runtime import source_devices, source_import
 from state_database import create_database_inode, database_inode
 
 _source_device_inodes = {}
@@ -79,7 +79,13 @@ def source_device_groups(server):
     from runtime.query_recorder import QueryRetry
     instance = instance_identity(server.STATE_DIR)
     try:
-        action = source_devices.validate_action(request.get_json()) if request.method == 'POST' else None
+        body = request.get_json() if request.method == 'POST' else None
+        importing = isinstance(body, dict) and body.get('action') == 'import'
+        if importing:
+            rows = source_import.parse(body)
+            action = None
+        else:
+            action = source_devices.validate_action(body) if request.method == 'POST' else None
     except ValueError as exc:
         return server.jsonify({'error': str(exc)}), 400
     try:
@@ -91,11 +97,15 @@ def source_device_groups(server):
             if (not evidence or not evidence['confirmable']
                     or (evidence['scope'], evidence['mac']) != (action['scope'], action['mac'])):
                 raise source_devices.SourceConflict(source_devices.MAC_CHANGED)
-        with _source_device_db(server, write=action is not None) as db:
+        with _source_device_db(server, write=action is not None or (importing and body['token'] is not None)) as db:
             if action is not None:
                 source_devices.mutate(db, action)
             elif not db.in_transaction:
                 db.execute('BEGIN')
+            if importing:
+                preview = source_import.process(db, body, rows, instance)
+                if preview is not None:
+                    return server.jsonify(preview)
             groups = source_devices.catalog(db)
         return server.jsonify({'instance_id': instance, 'groups': groups, 'catalog_revision': source_devices.catalog_revision(groups)})
     except source_devices.SourceConflict as exc:

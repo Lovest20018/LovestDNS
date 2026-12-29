@@ -12,8 +12,15 @@ export type SourceMacSettings = { instance_id: string; available: boolean; links
 export type MacLookup = { instance_id: string; status: 'recording_off' | 'no_interfaces' | 'no_recent_query' | 'unavailable'
   | 'no_evidence' | 'ambiguous_interface' | 'shared_or_gateway' | 'query_before_neighbor' | 'observed'; evidence: MacEvidence | null };
 export type SourceDevice = { device_id: string; name: string; addresses: string[]; binding_revision: string;
-  legacy_ip: string | null; macs: SourceMac[]; mac_revision: string };
+  legacy_ip: string | null; macs: SourceMac[]; mac_revision: string; profile_macs?: Record<string, string> };
+export type ImportOptions = { text: string; overwrite: boolean; fill_mac: boolean };
+export type ImportPreview = { instance_id: string; token: string; rows: {
+  line: number; ip: string; name: string; mac: string; current: string;
+  status: 'create' | 'fill' | 'rename' | 'skip' | 'conflict'; error?: string; save_mac?: boolean;
+}[] };
 export type DeviceAction =
+  | ({ action: 'import'; token: string } & ImportOptions)
+  | { action: 'forget_profile'; device_id: string; ip: string; mac: string }
   | { action: 'create'; ip: string; name: string; previous_device_id: string | null; allow_duplicate: boolean }
   | { action: 'bind'; ip: string; device_id: string; previous_device_id: string | null }
   | { action: 'rename'; device_id: string; name: string }
@@ -76,12 +83,33 @@ async function request(instance: string, init?: RequestInit): Promise<Snapshot> 
     || !result.groups.every(group => group && idPattern.test(group.device_id) && typeof group.name === 'string'
       && revisionPattern.test(group.binding_revision) && (group.legacy_ip === null || typeof group.legacy_ip === 'string')
       && Array.isArray(group.addresses) && group.addresses.every(ip => typeof ip === 'string')
+      && (!group.profile_macs || Object.entries(group.profile_macs).every(([ip, mac]) =>
+        group.addresses.includes(ip) && macPattern.test(mac)))
       && revisionPattern.test(group.mac_revision) && Array.isArray(group.macs) && group.macs.every(macValid))) {
     throw new Error('来源设备响应无效或实例已变化');
   }
   return { groups: result.groups,
     owners: Object.fromEntries(result.groups.flatMap(group => group.addresses.map(ip => [ip, group]))),
     catalogRevision: result.catalog_revision, error: '', loaded: true };
+}
+
+export async function previewImport(instance: string, options: ImportOptions) {
+  const value = await suiteFetch<ImportPreview>('/api/v1/source-devices/groups', {
+    method: 'POST', body: JSON.stringify({ ...options, action: 'import', token: null }),
+  });
+  if (value.instance_id !== instance || !revisionPattern.test(value.token) || !Array.isArray(value.rows)) {
+    throw new Error('导入预览无效或实例已变化');
+  }
+  return value;
+}
+
+export function deviceCsv(groups: SourceDevice[]) {
+  const quote = (cell: string) => '"' + cell.replace(/^['=+@-]/, "'$&").replaceAll('"', '""') + '"';
+  const rows = groups.flatMap(group => group.addresses.map(ip => {
+    const confirmed = group.macs.length === 1 && group.addresses.length === 1 ? group.macs[0].mac : '';
+    return [ip, group.profile_macs?.[ip] ?? confirmed, group.name].map(quote).join(',');
+  }));
+  return '\ufeffIP,MAC,备注\r\n' + rows.join('\r\n');
 }
 
 export async function pendingSources(instance: string, params: URLSearchParams, signal: AbortSignal): Promise<PendingSources> {
@@ -184,6 +212,7 @@ export function useSourceDevices() {
 
 export type ObservationSettings = { enabled: boolean; server: string; port: number; revision: number };
 export type Observation = {
+  late_hint?: (SourceMac & { at: number }) | null;
   ip: string; mac: string | null; scope: string | null; local_admin: boolean; vendor: string | null;
   name: string | null; confirmed_name: string | null; first_seen: number; last_seen: number;
   pending: boolean; changed: boolean; history: { mac: string; at: number }[];
@@ -197,6 +226,7 @@ export async function readObservations(instance: string, init?: RequestInit) {
     || !Number.isSafeInteger(cfg.revision) || !Number.isInteger(cfg.port) || cfg.port < 1 || cfg.port > 65535
     || !Array.isArray(value.items) || value.items.length > 512 || !value.items.every(row => row && typeof row.ip === 'string'
       && (row.mac === null ? row.scope === null : macPattern.test(row.mac) && scopePattern.test(row.scope ?? ''))
+      && (!row.late_hint || (macValid(row.late_hint) && number(row.late_hint.at)))
       && [row.name, row.vendor, row.confirmed_name].every(x => x === null || typeof x === 'string')
       && [row.changed, row.pending, row.local_admin].every(x => typeof x === 'boolean')
       && number(row.first_seen) && number(row.last_seen) && Array.isArray(row.history) && row.history.length <= 10
@@ -214,4 +244,37 @@ export function observationLabel(item?: Observation, manual?: string, at?: numbe
   if (item.changed) return manual ? manual + ' · MAC 已变更' : 'MAC 已变更';
   const suggestion = item.confirmed_name || item.name || (item.local_admin ? '本地管理 MAC' : item.vendor);
   return manual || (suggestion ? '观测 · ' + suggestion : undefined);
+}
+
+export function recentMacs(observations: ReadonlyMap<string, Observation>, now = Date.now() / 1000) {
+  const index = new Map<string, Observation[]>();
+  for (const item of observations.values()) {
+    if (!item.mac || item.pending || item.late_hint || now < item.last_seen || now - item.last_seen > 120) continue;
+    const list = index.get(item.mac) ?? [];
+    list.push(item);
+    index.set(item.mac, list);
+  }
+  return index;
+}
+
+export function summarizeDevice(device: SourceDevice, observations: ReadonlyMap<string, Observation>,
+  byMac = recentMacs(observations)) {
+  const items = device.addresses.map(ip => observations.get(sourceAddressKey(ip)))
+    .filter((item): item is Observation => !!item).sort((a, b) => b.last_seen - a.last_seen);
+  const profiles = Object.values(device.profile_macs ?? {});
+  const moved = [...new Set([...profiles, ...device.macs.map(m => m.mac)])].flatMap(mac =>
+    (byMac.get(mac) ?? []).filter(item => !device.addresses.includes(item.ip)
+      && (profiles.includes(mac) || device.macs.some(m => m.scope === item.scope && m.mac === mac))));
+  const warning = items.some(item => item.changed) ? 'MAC 已变化'
+    : moved.length ? '发现新地址'
+    : items.some(item => item.late_hint) ? 'MAC 待复核'
+    : items.some(item => item.pending) ? 'MAC 待确认'
+    : items.some(item => item.confirmed_name && !device.macs.some(link => link.scope === item.scope && link.mac === item.mac)) ? '归属待核对'
+    : device.legacy_ip ? '旧地址待确认' : '';
+  const names = [...new Set(items.map(item => item.name).filter(Boolean))];
+  const vendors = [...new Set(items.map(item => item.local_admin ? '本地管理 MAC' : item.vendor).filter(Boolean))];
+  const searchable = [device.name, device.legacy_ip, ...device.addresses, ...device.macs.map(item => item.mac),
+    ...names, ...vendors, ...profiles, ...moved.map(item => item.ip),
+    ...items.flatMap(item => [item.mac, item.late_hint?.mac])].join(' ').toLowerCase();
+  return { device, warning, names, vendors, searchable, moved, profiles };
 }

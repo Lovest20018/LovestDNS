@@ -1,7 +1,7 @@
 import { cacheRates, componentTitle, hitRate, runtimeWarnings } from '../runtimePresentation';
 import { Disclosure } from './ui';
 import type { ReactNode } from 'react';
-import { Activity, AlertTriangle, Database, Network, RefreshCw } from 'lucide-react';
+import { Activity, AlertTriangle, Database, Network, RefreshCw, ShieldCheck } from 'lucide-react';
 import { dnsAddress, entryListeners } from '../dnsListeners';
 import { cacheSaveSummary, componentSummary, CORE } from '../runtimePresentation';
 import { RULE_UPDATE_PHASES, RULE_UPDATE_STEPS, ruleUpdateSummary } from '../overviewState';
@@ -14,6 +14,24 @@ import CompatibilityTemplates from './CompatibilityTemplates';
 import ConfigState from './ConfigState';
 import '../pages/HomeWorkflow.css';
 
+const RESOLVER_SOURCE_LABELS: Record<string, string> = {
+  'download.dnscrypt.info': 'download.dnscrypt.info',
+  'raw.githubusercontent.com': 'GitHub Raw',
+  'cdn.jsdelivr.net': 'jsDelivr',
+  'bundled-seed': '安装包内置清单',
+  'local-disk': '本地磁盘清单',
+  'last-known-good': '最近验证快照',
+};
+
+const RESOLVER_RESULT_LABELS: Record<string, string> = {
+  updated: '已更新到新版',
+  up_to_date: '已是最新',
+  repaired: '已自动恢复到较新版本',
+  rollback_blocked: '已拦截旧版本回退',
+  failed: '刷新失败（已保留上次验证版本）',
+  unmanaged: '自定义模板托管中',
+};
+
 export default function RuntimeStatus({ tasks }: { tasks?: ReactNode }) {
   const { caps, runtime, samples, paused, runtimeStale, error, runtimeError } = useSuite();
   if (!caps) return null;
@@ -23,6 +41,7 @@ export default function RuntimeStatus({ tasks }: { tasks?: ReactNode }) {
   const auxiliary = Object.keys(runtime?.components ?? {}).filter(name => !CORE.includes(name));
   const cacheSave = cacheSaveSummary(runtime?.redis);
   const update = runtime?.rule_update;
+  const resolvers = runtime?.dnscrypt_resolvers;
   const historical = paused || runtimeStale || !!error || !!runtimeError;
   const ruleAlert = ruleUpdateSummary(update, {
     historical,
@@ -31,6 +50,11 @@ export default function RuntimeStatus({ tasks }: { tasks?: ReactNode }) {
   });
   const updateTone = !update ? 'neutral' : update.recovery_pending ? (update.phase === 'failed' || update.failed_step === 'recovery' ? 'error' : 'warning')
     : update.phase === 'succeeded' ? 'good' : update.phase === 'failed' || update.phase === 'interrupted' ? 'warning' : 'neutral';
+  const resolverAlerts = resolvers?.resolver_alerts;
+  const resolverBadge = !resolvers ? null
+    : !resolvers.service_healthy ? { tone: 'error' as const, label: '加密上游不可用' }
+      : (resolverAlerts?.total ?? 0) > 0 ? { tone: 'warning' as const, label: `服务正常 · ${resolverAlerts?.total} 条节点校验告警` }
+        : { tone: 'good' as const, label: resolvers.live_servers != null ? `服务正常 · ${resolvers.live_servers} 个可用节点` : '服务正常' };
   return <div className="suite-page suite-runtime-status">
     <div className="suite-toolbar"><p className="suite-muted">{historical && runtime ? `旧快照 · 采样于 ${when(runtime.sampled_at)}` : `更新于 ${when(runtime?.sampled_at)}`} · {paused ? '自动刷新已暂停' : runtimeStale || error || runtimeError ? '连接中断或数据过期' : '每 5 秒刷新'}</p></div>
     {runtimeWarnings(runtime).filter(item => item.id !== 'templates').map(item => <Notice key={item.id} tone="warning">
@@ -53,6 +77,27 @@ export default function RuntimeStatus({ tasks }: { tasks?: ReactNode }) {
       <div className="suite-local-links">
         <a href="#/system?tab=logs&component=updater">查看更新日志</a>
         {update.recovery_pending && <a href="#/settings?tab=service&section=commands">主机维护命令</a>}
+      </div>
+    </Section>}
+    {resolvers && resolverBadge && <Section title="DNSCrypt 节点清单与校验" icon={resolvers.service_healthy ? ShieldCheck : AlertTriangle}
+      actions={<Status value={resolverBadge.tone} label={resolverBadge.label} />}>
+      <dl className="suite-kpi-list suite-detail-list">
+        <div><dt>节点清单签名时间</dt><dd>{when(resolvers.public_resolvers?.signed_at ?? undefined)}</dd></div>
+        <div><dt>最近更新时间</dt><dd>{when(resolvers.public_resolvers?.updated_at ?? resolvers.last_check_at ?? undefined)}</dd></div>
+        <div><dt>清单来源</dt><dd>{resolvers.public_resolvers?.source_host ? (RESOLVER_SOURCE_LABELS[resolvers.public_resolvers.source_host] ?? resolvers.public_resolvers.source_host) : '未采集'}</dd></div>
+        <div><dt>防回退保护</dt><dd>{resolvers.managed ? (resolvers.rollback_blocked_count > 0 ? `已开启 · 已拦截 ${resolvers.rollback_blocked_count} 次旧版回退` : '已开启') : '自定义模板（未接管）'}</dd></div>
+        {resolvers.relays?.signed_at && <div><dt>中继清单签名时间</dt><dd>{when(resolvers.relays.signed_at)}</dd></div>}
+        {resolvers.last_result && <div><dt>最近检查结果</dt><dd>{RESOLVER_RESULT_LABELS[resolvers.last_result] ?? resolvers.last_result}</dd></div>}
+      </dl>
+      {!resolvers.service_healthy && <Notice tone="error">加密上游进程未就绪或无可用节点，请检查 DNSCrypt 日志与外网连接。</Notice>}
+      {resolvers.service_healthy && (resolverAlerts?.total ?? 0) > 0 && <Notice tone="warning">
+        最近一轮节点证书刷新检测到 {resolverAlerts?.total} 条公网节点校验告警（签名错误 {resolverAlerts?.signature_failures ?? 0} · 证书指纹不匹配 {resolverAlerts?.cert_hash_failures ?? 0} · 即将过期 {resolverAlerts?.cert_expiring ?? 0}）
+        {!!resolverAlerts?.recent_resolvers?.length && <>：{resolverAlerts.recent_resolvers.join('、')}</>}。
+        单个公网节点校验失败会被自动跳过，当前仍有 {resolvers.live_servers ?? '多个'} 个可用节点，不代表本地 DNS 服务故障。
+      </Notice>}
+      <div className="suite-local-links">
+        <a href="#/system?tab=logs&component=dnscrypt">查看 DNSCrypt 日志</a>
+        <a href="#/system?tab=logs&component=updater">查看更新日志</a>
       </div>
     </Section>}
     <Section title="核心组件" subtitle="按当前进程状态显示" icon={Activity}><div className="suite-home-components">{CORE.map((name) => <Component key={name} name={name} runtime={runtime} />)}</div></Section>

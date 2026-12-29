@@ -38,6 +38,20 @@ def resolution(value):
     """Only accept fixed local route labels and bounded exchange durations."""
     if not isinstance(value, dict):
         raise ValueError("invalid_resolution")
+    if {'auto_check_ms', 'prefer_ipv4_ms', 'check_timeout'}.intersection(value):
+        value = value.copy()
+        phases = {}
+        for key in ('auto_check_ms', 'prefer_ipv4_ms'):
+            if key in value:
+                ms = value.pop(key)
+                if type(ms) not in (int, float) or not 0 <= ms <= 30000:
+                    raise ValueError("invalid_resolution")
+                phases[key] = round(ms, 3)
+        if 'check_timeout' in value:
+            if value.pop('check_timeout') is not True or 'auto_check_ms' not in phases:
+                raise ValueError("invalid_resolution")
+            phases['check_timeout'] = True
+        return {**resolution(value), **phases}
     route = value.get("route")
     if route in (*CACHE_ROUTES, *LOCAL_ROUTES) and set(value) == {"route"}:
         return {"route": route}

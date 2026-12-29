@@ -14,7 +14,7 @@ HOME = Path('/opt/lovestdns-lifecycle')
 DATA = Path('/var/lib/lovestdns-lifecycle/data')
 CTL = '/usr/local/sbin/lovestdns-lifecyclectl'
 ASSET = 'lovestdns-native-debian-amd64.tar.gz'
-CANDIDATE = '1.1.0-rc.1'
+CANDIDATE = '1.1.0'
 
 
 def run(*args):

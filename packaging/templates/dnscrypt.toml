@@ -11,7 +11,8 @@ odoh_servers = true
 require_dnssec = true
 require_nolog = false
 require_nofilter = true
-disabled_server_names = [ 'adfilter-adl', 'adfilter-per', 'adfilter-syd', 'ahadns-doh-la', 'ahadns-doh-nl', 'ams-ads-doh-nl', 'ams-dnscrypt-nl', 'ams-doh-nl', 'bebasdns-family', 'brahma-world', 'dct-at', 'dct-nl', 'dct-ru', 'dns.b33.network-dnscrypt', 'dnslow.me', 'doh-ibksturm', 'doh.tiar.app', 'doh.tiar.app-doh', 'doh.tiarap.org', 'ibksturm', 'jp.tiar.app', 'jp.tiar.app-doh', 'jp.tiarap.org', 'sby-doh-limotelu', 'sby-limotelu', 'sth-ads-doh-se', 'sth-dnscrypt-se', 'sth-doh-se', 'tirapan-doh-ipv4', 'wevpn-singapore' ]
+# Quarantine resolvers with repeated provider signature failures. Keep verification enabled.
+disabled_server_names = [ 'dnscry.pt-copenhagen-ipv4', 'dnscry.pt-lisbon02-ipv4', 'adfilter-adl', 'adfilter-per', 'adfilter-syd', 'ahadns-doh-la', 'ahadns-doh-nl', 'ams-ads-doh-nl', 'ams-dnscrypt-nl', 'ams-doh-nl', 'bebasdns-family', 'brahma-world', 'dct-at', 'dct-nl', 'dct-ru', 'dns.b33.network-dnscrypt', 'dnslow.me', 'doh-ibksturm', 'doh.tiar.app', 'doh.tiar.app-doh', 'doh.tiarap.org', 'ibksturm', 'jp.tiar.app', 'jp.tiar.app-doh', 'jp.tiarap.org', 'sby-doh-limotelu', 'sby-limotelu', 'sth-ads-doh-se', 'sth-dnscrypt-se', 'sth-doh-se', 'tirapan-doh-ipv4', 'wevpn-singapore' ]
 force_tcp = false
 http3 = false
 timeout = 5000
@@ -46,14 +47,16 @@ format = 'tsv'
 [allowed_ips]
 [schedules]
 [sources]
+  # LovestDNS manages verified anti-rollback updates for public-resolvers.md and relays.md.
+  # Keep urls empty here so dnscrypt-proxy never overwrites them from a stale mirror.
   [sources.public-resolvers]
-    urls = ['https://raw.githubusercontent.com/DNSCrypt/dnscrypt-resolvers/master/v3/public-resolvers.md', 'https://cdn.jsdelivr.net/gh/DNSCrypt/dnscrypt-resolvers/v3/public-resolvers.md','https://cdn.statically.io/gh/DNSCrypt/dnscrypt-resolvers/master/v3/public-resolvers.md', 'https://dnsr.evilvibes.com/v3/public-resolvers.md', 'https://download.dnscrypt.info/resolvers-list/v3/public-resolvers.md']
+    urls = []
     cache_file = 'public-resolvers.md'
     minisign_key = 'RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3'
     refresh_delay = 72
     prefix = ''
   [sources.relays]
-    urls = ['https://raw.githubusercontent.com/DNSCrypt/dnscrypt-resolvers/master/v3/relays.md', 'https://cdn.jsdelivr.net/gh/DNSCrypt/dnscrypt-resolvers/v3/relays.md','https://cdn.statically.io/gh/DNSCrypt/dnscrypt-resolvers/master/v3/relays.md', 'https://dnsr.evilvibes.com/v3/relays.md', 'https://download.dnscrypt.info/resolvers-list/v3/relays.md']
+    urls = []
     cache_file = 'relays.md'
     minisign_key = 'RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3'
     refresh_delay = 72

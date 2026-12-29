@@ -28,7 +28,8 @@ REQUEST_SECONDS = 15
 PERIODS = {"daily": 86400, "weekly": 7 * 86400, "monthly": 30 * 86400}
 STATUS_NAME = "rule-update.json"
 RULE_HOSTS = {"raw.githubusercontent.com", "cdn.jsdelivr.net", "api.github.com",
-              "objects.githubusercontent.com", "release-assets.githubusercontent.com", "github.com", "www.internic.net"}
+              "objects.githubusercontent.com", "release-assets.githubusercontent.com", "github.com", "www.internic.net",
+              "download.dnscrypt.info"}
 
 
 class RuleUpdateFailed(RuntimeError):
@@ -417,6 +418,20 @@ def update(home, env, actions=None, downloader=fetch):
               f"recovery={report.get('recovery', 'no active files changed')}", flush=True)
         raise RuleUpdateFailed(report["error"]) from error
     finally:
+        # Refresh managed DNSCrypt resolver lists independently so GitHub
+        # outages never block download.dnscrypt.info, and vice versa.
+        if env.get("CNAUTO") != "no" and (core.run / "ready").exists():
+            try:
+                from native import dnscrypt_resolvers
+                dnscrypt_status = dnscrypt_resolvers.refresh(
+                    core, home, env, time.monotonic() + 90, downloader)
+                if dnscrypt_status is not None:
+                    report["dnscrypt_resolvers"] = {
+                        "managed": dnscrypt_status.get("managed"),
+                        "last_result": dnscrypt_status.get("last_result"),
+                    }
+            except Exception as exc:
+                print(f"DNSCrypt resolver refresh error ({type(exc).__name__}); kept previous list", flush=True)
         write(status_path, json.dumps(report, ensure_ascii=False).encode())
 
 

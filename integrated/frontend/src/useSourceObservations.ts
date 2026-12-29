@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { readObservations, sourceAddressKey } from './sourceDevices';
-import type { Observations } from './sourceDevices';
+import type { Observations, SourceDevice } from './sourceDevices';
 import { errorText } from './suiteApi';
 
-export function useSourceObservations(instance: string, dependency?: string) {
+export function useSourceObservations(instance: string, dependency?: string, catalog?: readonly SourceDevice[]) {
   const [result, setResult] = useState<Observations>();
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
@@ -30,7 +30,7 @@ export function useSourceObservations(instance: string, dependency?: string) {
       window.removeEventListener('lovestdns-auth-restored', reload);
       controller.abort(); clearTimeout(timer);
     };
-  }, [instance, refresh, reload, dependency]);
+  }, [instance, refresh, reload, dependency, catalog]);
   const byIp = useMemo(() => new Map(value?.items.map(item => [sourceAddressKey(item.ip), item])), [value]);
   return { value, byIp, reload, error };
 }

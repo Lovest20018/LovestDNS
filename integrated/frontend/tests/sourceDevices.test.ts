@@ -14,6 +14,20 @@ const group = {
   legacy_ip: null, macs: [], mac_revision: revision,
 };
 
+test('exports only bound addresses with offline profiles and spreadsheet-safe fields', () => {
+  const mac = '02:00:00:00:00:09';
+  const saved = { ...group, name: '=SUM(1,2)"', profile_macs: { '192.0.2.9': mac } };
+  assert.equal(devices.deviceCsv([saved, { ...group, addresses: [] }]),
+    '\ufeffIP,MAC,备注\r\n"192.0.2.9","02:00:00:00:00:09","\'=SUM(1,2)"""');
+  const observation = { ip: '192.0.2.10', mac, scope: 'lan0@001122334455', name: null, vendor: null,
+    local_admin: true, confirmed_name: null, first_seen: 1, last_seen: Date.now() / 1000,
+    pending: false, changed: false, history: [] };
+  const summary = devices.summarizeDevice(saved, new Map([[observation.ip, observation]]));
+  assert.equal(summary.warning, '发现新地址');
+  assert.ok(summary.searchable.includes(mac));
+  assert.deepEqual(saved.macs, []);
+});
+
 test('normalizes IPv4, IPv6 and IPv4-mapped source identities', () => {
   for (const [address, expected] of [
     [' 192.0.2.9 ', '192.0.2.9'], ['2001:0DB8:0000:0:0:0:0:0001', '2001:db8::1'],
@@ -92,4 +106,25 @@ test('automatic hints never replace manual labels or assign a new MAC to histori
   const changed = { ...item, changed: true, history: [{ mac: '02:00:00:00:00:01', at: 30 }] };
   assert.match(devices.observationLabel(changed, 'TV', 22)!, /历史地址/);
   assert.match(devices.observationLabel(changed, 'TV', 40)!, /MAC 已变更/);
+});
+
+test('device summary searches both address families and distinguishes manual MAC ownership from names', () => {
+  const confirmed = { mac: '00:11:22:33:44:55', scope: 'lan0@aaaaaaaaaaaa' };
+  const device = { ...group, addresses: [...group.addresses, '2001:db8::9'], macs: [confirmed] };
+  const first = { ...confirmed, ip: group.addresses[0], local_admin: false, vendor: 'Example', name: 'TV.lan',
+    confirmed_name: 'Previous name', first_seen: 10, last_seen: 50, pending: false, changed: false, history: [] };
+  const other = { ...first, ip: '2001:db8::9', mac: '02:00:00:00:00:09', local_admin: true, last_seen: 60,
+    confirmed_name: null, vendor: null };
+  const summary = devices.summarizeDevice(device, new Map([[first.ip, first], [other.ip, other]]));
+  assert.deepEqual(summary.names, ['TV.lan']);
+  assert.deepEqual(summary.vendors, ['本地管理 MAC', 'Example']);
+  for (const term of ['tv.lan', 'example', '2001:db8::9', first.mac, other.mac, 'test device']) {
+    assert.ok(summary.searchable.includes(term));
+  }
+  assert.equal(summary.warning, '');
+  const conflict = { ...other, confirmed_name: device.name };
+  assert.equal(devices.summarizeDevice(device, new Map([[other.ip, conflict]])).warning, '归属待核对');
+  assert.equal(devices.summarizeDevice(device, new Map([[other.ip, { ...other, pending: true }]])).warning, 'MAC 待确认');
+  assert.equal(devices.summarizeDevice(device, new Map([[other.ip, { ...other, changed: true }]])).warning, 'MAC 已变化');
+  assert.equal(devices.summarizeDevice({ ...device, legacy_ip: '192.0.2.11' }, new Map()).warning, '旧地址待确认');
 });

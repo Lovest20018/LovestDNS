@@ -2,7 +2,7 @@ import { componentLabel } from '../runtimePresentation';
 import { Fragment, memo, useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useSuiteConfig } from '../suiteContext';
-import { ApiError, suiteFetch, errorText } from '../suiteApi';
+import { ApiError, suiteFetch, errorText, when } from '../suiteApi';
 import { failureLabel, isCacheRoute, isLocalRoute, recentQueries, recordingValid, resolutionLabels, routeFilterLabels, triggerLabels } from '../queryRecords';
 import type { QueryEvent, QueryRecords, QueryRecording } from '../queryRecords';
 import { captureView, observationNote, queryAnswer, responseLabel, unobserved } from '../queryCapture';
@@ -159,7 +159,7 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
       if (!recordingValid(status)) throw new Error('记录状态响应格式无效');
       if (!controller.signal.aborted) {
         setStored(old => old ? { key: old.key, value: { ...old.value, status, ...(clear ? {
-          events: [], next_before: null, history_changed: route.snapshot !== null,
+          events: [], next_before: null, history_changed: route.snapshot !== null, oldest_retained: null, history_trimmed: true,
         } : {}) } } : old);
         setConfirmClear(false);
         if (clear) {
@@ -248,6 +248,8 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
         navigate({ deviceId: undefined, deviceRevision: undefined, before: null });
       }}>清除设备筛选</button>
     </div>}
+    {data?.history_trimmed && !data.history_changed && !!data.status.retained_rows && <Notice tone="warning">保留期内有记录因手动清空或达到容量上限被提前清理。
+      {data.oldest_retained != null && '当前全库最早记录为 ' + when(data.oldest_retained)}</Notice>}
     {data?.history_changed && <Notice tone="warning">此统计窗口的部分记录可能已过期、清空或达到容量上限。<a href="#/">返回解析概览</a></Notice>}
     {missing && <Notice tone="warning">原查询记录可能已按保留规则清理。
       <button type="button" className="btn btn-secondary btn-sm" data-query-focus="records-recent" onClick={() => recent(true)}>返回最近记录</button>
@@ -324,7 +326,9 @@ function RecentQueries({ route: inputRoute, navigate }: { route: DiagnosticRoute
         {confirmClear && <Notice tone="warning"><p>清空全部查询记录、等待中的采集事件和自动观测历史？人工备注及已确认绑定会保留。</p><div className="suite-button-row"><button className="btn btn-danger btn-sm" disabled={busy} onClick={() => void change(true)}>确认清空记录</button><button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => setConfirmClear(false)}>取消</button></div></Notice>}
       </>}
       <p className="suite-note">来源为 DNS 入口看到的 IP，路由器代转时可能只显示路由器。UDP 与 TCP 查询分别计数。MosDNS 事件记录核心处理时间，报文采集记录请求与应答之间的间隔。</p>
-      <p className="suite-note">最多保留 24 小时及 100,000 条，数据库上限 31 MiB，总存储预算 64 MiB。每条最多展示 4 个 A / AAAA 地址。</p>
+      {status && data && <p className="suite-note">最多保留 {status.limits.retention_seconds / 3600} 小时或 {status.limits.rows.toLocaleString()} 条，
+        数据库上限 {status.limits.database_bytes / 1048576} MiB，总存储预算 {status.limits.storage_bytes / 1048576} MiB。
+        {data.oldest_retained != null && '全库最早记录为 ' + when(data.oldest_retained) + '。'}每条最多展示 4 个 A / AAAA 地址。</p>}
     </details>
   </section>;
 }
@@ -419,6 +423,8 @@ export function QueryDetails({ id, event, route, deviceEditor, observation }: { 
         {trace?.route === 'forward_failed' && <div><dt>失败原因与通道</dt><dd>{failureLabel(trace)}</dd></div>}
         {!blocked && !cache && !(trace && isLocalRoute(trace.route)) && <div><dt>分流触发依据</dt><dd>{trace?.trigger ? triggerLabels[trace.trigger] : '未知'}</dd></div>}
         {trace?.upstream_ms !== undefined && <div><dt>转发耗时</dt><dd>{trace.upstream_ms} ms <small>upstream_ms</small></dd></div>}
+        {trace?.auto_check_ms !== undefined && <div><dt>自动转发前检查</dt><dd>{trace.auto_check_ms} ms{trace.check_timeout && ' · 超时转发'}</dd></div>}
+        {trace?.prefer_ipv4_ms !== undefined && <div><dt>IPv4 优先处理</dt><dd>{trace.prefer_ipv4_ms} ms <small>包含并行解析，耗时有重叠</small></dd></div>}
         {event.same_key_packets > 1 && <div><dt>同键请求</dt><dd>{event.same_key_packets} 次</dd></div>}
       </dl>
       <dl><div><dt>应答</dt><dd>{queryAnswer(event)}{event.truncated && " · 报文截断"}{event.outcome === 'no_response_observed' && <> · {observationNote}</>}</dd></div>

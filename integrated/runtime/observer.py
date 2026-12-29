@@ -224,6 +224,135 @@ def advertised_ip(value):
     return str(ip)
 
 
+ALLOWED_RESOLVER_HOSTS = frozenset({
+    "download.dnscrypt.info", "raw.githubusercontent.com", "cdn.jsdelivr.net",
+    "bundled-seed", "local-disk", "last-known-good",
+})
+RESOLVER_RESULTS = frozenset({"updated", "up_to_date", "repaired", "rollback_blocked", "failed", "unmanaged"})
+RESOLVER_SIG_RE = re.compile(r"\[WARNING\]\s+\[([A-Za-z0-9._-]{1,80})\]\s+Incorrect signature\b")
+RESOLVER_HASH_RE = re.compile(r"\[(?:CRITICAL|WARNING|ERROR)\]\s+\[([A-Za-z0-9._-]{1,80})\]\s+Certificate hash\b")
+RESOLVER_EXPIRE_RE = re.compile(r"\[WARNING\]\s+\[([A-Za-z0-9._-]{1,80})\]\s+certificate is about to expire\b")
+RESOLVER_LIVE_RE = re.compile(r"\blive servers:\s*(\d+)\b")
+
+
+def _parse_dnscrypt_log(state):
+    path = state / "logs/dnscrypt.log"
+    result = {
+        "live_servers": None,
+        "resolver_alerts": {
+            "total": 0, "signature_failures": 0, "cert_hash_failures": 0,
+            "cert_expiring": 0, "recent_resolvers": [],
+        },
+    }
+    try:
+        if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
+            return result
+        with path.open("rb") as stream:
+            stream.seek(0, 2)
+            start = max(0, stream.tell() - 64 * 1024)
+            stream.seek(start)
+            text = stream.read(64 * 1024).decode("utf-8", errors="replace")
+            if start:
+                text = text.partition("\n")[2]
+    except OSError:
+        return result
+    lines = text.splitlines()
+    start_idx = 0
+    for idx, line in enumerate(lines):
+        if "dnscrypt-proxy 2." in line or "Source [public-resolvers] loaded" in line:
+            start_idx = idx
+    since_start = lines[start_idx:]
+    live_indices = []
+    live_servers = None
+    for idx, line in enumerate(since_start):
+        match = RESOLVER_LIVE_RE.search(line)
+        if match:
+            live_indices.append(idx)
+            live_servers = int(match.group(1))
+    result["live_servers"] = live_servers
+    # Inspect the latest completed refresh cycle plus any in-progress refresh warnings.
+    window = since_start[live_indices[-2] + 1:] if len(live_indices) >= 2 else since_start
+    sig_fail = hash_fail = expiring = 0
+    recent = []
+    seen = set()
+    for line in window:
+        matched_name = None
+        if m := RESOLVER_SIG_RE.search(line):
+            sig_fail += 1
+            matched_name = m.group(1)
+        elif m := RESOLVER_HASH_RE.search(line):
+            hash_fail += 1
+            matched_name = m.group(1)
+        elif m := RESOLVER_EXPIRE_RE.search(line):
+            expiring += 1
+            matched_name = m.group(1)
+        if matched_name and matched_name not in seen and len(recent) < 12:
+            seen.add(matched_name)
+            recent.append(matched_name)
+    result["resolver_alerts"] = {
+        "total": sig_fail + hash_fail + expiring,
+        "signature_failures": sig_fail,
+        "cert_hash_failures": hash_fail,
+        "cert_expiring": expiring,
+        "recent_resolvers": recent,
+    }
+    return result
+
+
+def dnscrypt_resolver_status(state, states, env):
+    """Expose verified DNSCrypt resolver list status and bounded log alert counts."""
+    if env.get("CNAUTO") == "no":
+        return None
+    status_path = state / "dnscrypt-resolvers.json"
+    meta = None
+    try:
+        if not status_path.is_symlink() and status_path.is_file():
+            with status_path.open("rb") as stream:
+                raw = stream.read(65537)
+            if len(raw) <= 65536:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict) and parsed.get("schema_version") == 1:
+                    meta = parsed
+    except (OSError, ValueError, RecursionError):
+        meta = None
+
+    log_info = _parse_dnscrypt_log(state)
+    dnscrypt_running = states.get("dnscrypt", {}).get("statename") == "RUNNING"
+    live_servers = log_info["live_servers"]
+    if meta is None and live_servers is None and log_info["resolver_alerts"]["total"] == 0:
+        return None
+
+    def clean_list(key):
+        entry = (meta.get("lists") or {}).get(key) if isinstance(meta, dict) else None
+        if not isinstance(entry, dict):
+            return None
+        signed_at = entry.get("signed_at")
+        updated_at = entry.get("updated_at")
+        source_host = entry.get("source_host")
+        count = entry.get("resolver_count")
+        return {
+            "signed_at": signed_at if type(signed_at) is int and 0 < signed_at < 253402300800 else None,
+            "updated_at": updated_at if type(updated_at) in (int, float) and 0 < updated_at < 253402300800 else None,
+            "source_host": source_host if source_host in ALLOWED_RESOLVER_HOSTS else None,
+            "resolver_count": count if type(count) is int and 0 <= count <= 100000 else None,
+        }
+
+    last_check_at = meta.get("last_check_at") if isinstance(meta, dict) else None
+    last_result = meta.get("last_result") if isinstance(meta, dict) else None
+    blocked = meta.get("rollback_blocked_count") if isinstance(meta, dict) else 0
+    return {
+        "managed": bool(meta.get("managed")) if isinstance(meta, dict) else False,
+        "service_healthy": dnscrypt_running and (live_servers is None or live_servers > 0),
+        "live_servers": live_servers,
+        "last_check_at": last_check_at if type(last_check_at) in (int, float) and 0 < last_check_at < 253402300800 else None,
+        "last_result": last_result if last_result in RESOLVER_RESULTS else None,
+        "rollback_blocked_count": blocked if type(blocked) is int and 0 <= blocked <= 1000000 else 0,
+        "public_resolvers": clean_list("public-resolvers.md"),
+        "relays": clean_list("relays.md"),
+        "resolver_alerts": log_info["resolver_alerts"],
+    }
+
+
 def rule_update_status(state, running):
     """Expose only aggregate updater state, never asset URLs, errors or host paths."""
     path = state / 'rule-update.json'
@@ -294,10 +423,14 @@ def collect(previous=None):
     sample["forward_listener_warning"] = forward_listener_warning(dns, states, env)
     sample['_monotonic_at'] = sampled_monotonic
     if os.environ.get('SUITE_STATE_DIR'):
+        state_dir = Path(os.environ['SUITE_STATE_DIR'])
         running = states.get('updater', {}).get('statename') in ('STARTING', 'RUNNING')
-        update = rule_update_status(Path(os.environ['SUITE_STATE_DIR']), running)
+        update = rule_update_status(state_dir, running)
         if update:
             sample['rule_update'] = update
+        resolvers = dnscrypt_resolver_status(state_dir, states, env)
+        if resolvers:
+            sample['dnscrypt_resolvers'] = resolvers
     for layer, component, path in [("recursive", "unbound-raw", "/tmp/uc_raw.sock"),
                                     ("forward", "unbound-forward", "/tmp/uc_forward.sock")]:
         if states.get(component, {}).get("statename") != "RUNNING":

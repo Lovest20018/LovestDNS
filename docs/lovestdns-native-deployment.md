@@ -8,8 +8,8 @@
 
 | 发行版（amd64） | 系统 Python | 本轮验证范围 |
 | --- | --- | --- |
-| Debian 12 | 3.11 | v1.0.0 正式版已在独立 systemd 环境验证新装、重启、升级和回退 |
-| Debian 13 | 3.13 | v1.0.0 正式版已在独立 systemd 环境验证新装、重启、升级和回退 |
+| Debian 12 | 3.11 | v1.1.0 正式版在独立 systemd 环境验证新装、重启、升级和回退 |
+| Debian 13 | 3.13 | v1.1.0 正式版在独立 systemd 环境验证新装、重启、升级和回退 |
 | Ubuntu 22.04 LTS | 3.10 | 单测与官方 Ubuntu Base 中的离线 venv |
 | Ubuntu 24.04 LTS | 3.12 | 单测与官方 Ubuntu Base 中的离线 venv |
 | Ubuntu 26.04 LTS | 3.14 | 单测与官方 Ubuntu Base 中的离线 venv |
@@ -30,17 +30,17 @@
 
 ```sh
 set -e
-curl -fL https://github.com/Lovest20018/LovestDNS/releases/download/v1.0.0/install.py -o install.py
-curl -fL https://github.com/Lovest20018/LovestDNS/releases/download/v1.0.0/install.py.sha256 -o install.py.sha256
+curl -fL https://github.com/Lovest20018/LovestDNS/releases/download/v1.1.0/install.py -o install.py
+curl -fL https://github.com/Lovest20018/LovestDNS/releases/download/v1.1.0/install.py.sha256 -o install.py.sha256
 sha256sum -c install.py.sha256
-curl -fL https://raw.githubusercontent.com/Lovest20018/LovestDNS/v1.0.0/.env.native.example -o lovestdns-install.env
+curl -fL https://raw.githubusercontent.com/Lovest20018/LovestDNS/v1.1.0/.env.native.example -o lovestdns-install.env
 chmod 600 lovestdns-install.env
 vi lovestdns-install.env
-sudo python3 install.py --version 1.0.0 --config ./lovestdns-install.env
+sudo python3 install.py --version 1.1.0 --config ./lovestdns-install.env
 sudo lovestdnsctl health
 ```
 
-根目录在线安装器 `install.py` 默认选择 `1.0.0`，按精确标签从 GitHub Release 下载 `lovestdns-native-debian-amd64.tar.gz` 及同名 `.sha256`，核对归档、清单和载荷后再调用包内安装器。可通过 `--version` 指定不含 `v` 的其他已发布版本。
+根目录在线安装器 `install.py` 默认选择 `1.1.0`，按精确标签从 GitHub Release 下载 `lovestdns-native-debian-amd64.tar.gz` 及同名 `.sha256`，核对归档、清单和载荷后再调用包内安装器。可通过 `--version` 指定不含 `v` 的其他已发布版本。
 
 仅下载并校验、不执行安装：
 
@@ -50,7 +50,7 @@ python3 install.py --download-only ./verified-release
 
 ### 离线安装
 
-从 [v1.0.0 发行页](https://github.com/Lovest20018/LovestDNS/releases/tag/v1.0.0) 下载 `install.py`、`lovestdns-native-debian-amd64.tar.gz` 及各自的 `.sha256`，复制到同一个空目录。首次安装还需带上已编辑的[同版配置样例](https://raw.githubusercontent.com/Lovest20018/LovestDNS/v1.0.0/.env.native.example)，保存为 `lovestdns-install.env`。先确认上述系统基础包已备齐。
+从 [v1.1.0 发行页](https://github.com/Lovest20018/LovestDNS/releases/tag/v1.1.0) 下载 `install.py`、`lovestdns-native-debian-amd64.tar.gz` 及各自的 `.sha256`，复制到同一个空目录。首次安装还需带上已编辑的[同版配置样例](https://raw.githubusercontent.com/Lovest20018/LovestDNS/v1.1.0/.env.native.example)，保存为 `lovestdns-install.env`。先确认上述系统基础包已备齐。
 
 ```sh
 set -e
@@ -75,7 +75,7 @@ sudo lovestdnsctl health
 ```sh
 sha256sum -c lovestdns-native-debian-amd64.tar.gz.sha256
 tar -xzf lovestdns-native-debian-amd64.tar.gz
-cd lovestdns-1.0.0
+cd lovestdns-1.1.0
 cp native.env.example /root/lovestdns-install.env
 chmod 600 /root/lovestdns-install.env
 vi /root/lovestdns-install.env
@@ -91,7 +91,7 @@ sudo python3 install.py install --config /root/lovestdns-install.env
 使用**根目录在线安装器**部署命名实例（无需 `install` 子命令）：
 
 ```sh
-sudo python3 install.py --version 1.0.0 --instance validation --config /path/to/private-test.env
+sudo python3 install.py --version 1.1.0 --instance validation --config /path/to/private-test.env
 sudo lovestdns-validationctl health
 ```
 
@@ -212,13 +212,17 @@ sudo systemctl daemon-reload
 sudo rm -rf /opt/lovestdns /etc/lovestdns /var/lib/lovestdns
 ```
 
-参见 [v1.0.0 发行说明](releases/v1.0.0.md) 和[已知限制](roadmap.md)。
+参见 [v1.1.0 发行说明](releases/v1.1.0.md) 和[已知限制](roadmap.md)。
+
+## 查询记录和转发前检查
+
+[v1.1.0](releases/v1.1.0.md) 新增受管 DNSCrypt 节点清单防回退更新与校验状态展示，并将查询记录主库上限调整为 96 MiB（含 WAL 预算 200 MiB）。请先阅读[回退到小容量版本的注意事项](releases/v1.1.0-rc.3.md)。默认不改变自动转发等待。可在自定义转发设置中选择检查超时后转发，开启前请确认自定义 DNS 可以接收未验证的域名。
 
 ## 来源设备的 MAC 建议
 
-[v1.1.0-rc.1](releases/v1.1.0-rc.1.md) 新增可选的来源自动观测、离线厂商和局域网反向查询。请先阅读[设备自动观测与 RouterOS 配置](source-observations.md)，了解采集、保留和清除方式。
+[v1.1.0-rc.2](releases/v1.1.0-rc.2.md) 将来源设备分为已备注设备、待备注来源和识别设置。自动观测和局域网反向查询仍需手动开启。请先阅读[设备自动观测与 RouterOS 配置](source-observations.md)，了解采集、保留和清除方式。
 
-在 **系统设置 → 来源设备 → MAC 关联建议** 中选择终端直连的受信任 LAN 接口（默认未开启）。开启查询记录后，可在已备注设备的 IP 旁点击 **查看 MAC** 核对邻居信息并 **确认此 MAC**；后续在同一接口作用域下观察到同一 MAC 的新 IPv4/IPv6 来源时，可在 **待备注来源** 一键确认关联。
+在 **系统设置 → 来源设备 → 识别设置 → MAC 关联建议** 中选择终端直连的受信任 LAN 接口（默认未开启）。开启查询记录后，在 **已备注设备** 中展开 **管理**，点击 IP 旁的 **查看 MAC** 核对邻居信息并 **确认此 MAC**；后续在同一接口作用域下观察到同一 MAC 的新 IPv4/IPv6 来源时，可在 **待备注来源** 一键确认关联。
 
 - 依赖宿主机 ARP / IPv6 邻居缓存，仅适用于终端直连 LovestDNS 的局域网场景；经路由器 NAT 或代理转发时入口地址为转发设备地址。
 - 子网重叠、网关或共享 MAC 会阻止自动确认；静态或陈旧邻居条目仅供查看；IPv6 链路本地地址可继续手工备注。确认后的绑定作为手工绑定保存，且设备在暂时无绑定 IP 时可保留已确认的 MAC。

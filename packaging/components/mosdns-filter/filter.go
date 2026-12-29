@@ -310,11 +310,24 @@ type evaluation struct {
 // Begin runs before MosDNS executes its entry sequence (including cache).
 // A synthetic response skips the entire sequence and its cache writes.
 func (f *Filter) Begin(q *dns.Msg) (evaluation, *dns.Msg) {
-	if f == nil || q.Response || q.Opcode != dns.OpcodeQuery || len(q.Question) != 1 {
+	if q.Response || q.Opcode != dns.OpcodeQuery || len(q.Question) != 1 {
 		return evaluation{}, nil
+	}
+	// Negotiate before filtering, cache lookup or forwarding. BADVERS is
+	// extended RCODE 16 and must carry an OPT advertising EDNS version zero.
+	var badVersion *dns.Msg
+	if opt := q.IsEdns0(); opt != nil && opt.Version() != 0 {
+		badVersion = reply(q, dns.RcodeBadVers)
+		badVersion.SetEdns0(1232, opt.Do())
+	}
+	if f == nil {
+		return evaluation{}, badVersion
 	}
 	p := f.active.Load()
 	g := f.grant.Load()
+	if badVersion != nil {
+		return evaluation{start: time.Now(), grant: g}, badVersion
+	}
 	if !p.Enabled && g == nil && p.probeEnd.IsZero() {
 		return evaluation{}, nil
 	}
@@ -379,6 +392,19 @@ func (p *policy) blockReply(q *dns.Msg) *dns.Msg {
 		Serial: 1, Refresh: 3600, Retry: 600, Expire: 86400, Minttl: p.BlockTTL,
 	}}
 	return r
+}
+
+// A plugin may strip OPT while retaining an extended upstream RCODE.
+// Without OPT the response cannot be serialized. Never truncate it to NOERROR.
+func WireResponse(q, r *dns.Msg) *dns.Msg {
+	if r == nil || r.Rcode < 16 || r.IsEdns0() != nil {
+		return r
+	}
+	if opt := q.IsEdns0(); opt != nil {
+		r.SetEdns0(1232, opt.Do())
+		return r
+	}
+	return reply(q, dns.RcodeServerFailure)
 }
 
 func reply(q *dns.Msg, code int) *dns.Msg {

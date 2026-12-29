@@ -58,8 +58,10 @@ def request(name, qtype=1, ident=451):
     return struct.pack('!6H', ident, 256, 1, 0, 0, 0) + question + b'\0' + struct.pack('!HH', qtype, 1)
 
 
-def exchange(port, name, transport='udp', qtype=1, source='127.0.0.1'):
+def exchange(port, name, transport='udp', qtype=1, source='127.0.0.1', *, edns_version=None):
     wire = request(name, qtype)
+    if edns_version is not None:
+        wire = wire[:10] + struct.pack('!H', 1) + wire[12:] + struct.pack('!BHHIH', 0, 41, 1232, edns_version << 16, 0)
     tcp = transport == 'tcp'
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM) as sock:
         sock.bind((source, 0))
@@ -159,6 +161,68 @@ plugins:
       listen: 127.0.0.1:{port}
 ''', encoding='utf-8')
     return file
+
+
+def check_deadlines(binary):
+    """Real UDP/TCP server, two private upstreams, no network dependencies."""
+    class Probe(Authority):
+        def handle(self):
+            wire, sock = self.request
+            query = dns_message(wire)
+            if query['domain'] == 'slow.example.test.':
+                time.sleep(.75)
+            if query['domain'] == 'negative.example.test.':
+                self.server.calls[query['domain']] += 1
+                sock.sendto(struct.pack('!6H', query['dns_id'], 0x8183, 1, 0, 0, 0) + wire[12:], self.client_address)
+                return
+            super().handle()
+
+    with (tempfile.TemporaryDirectory(prefix='ldcheck-') as directory,
+          socketserver.ThreadingUDPServer(('127.0.0.1', 0), Probe) as probe,
+          socketserver.UDPServer(('127.0.0.1', 0), Authority) as target):
+        work = Path(directory)
+        for server in (probe, target):
+            server.calls = Counter()
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            for budget in (0, 300, 500):
+                port = free_port()
+                config = config_file(work, port, probe.server_address[1])
+                text = config.read_text()
+                rule = (f'      - matches: suite_check_timeout {budget}\n        exec: goto f_force_forward_list\n'
+                        if budget else '')
+                text = text[:text.index('  - tag: check_cache')] + f"""  - tag: force_forward
+    type: forward
+    args:
+      upstreams:
+        - addr: udp://127.0.0.1:{target.server_address[1]}
+  - tag: f_force_forward_list
+    type: sequence
+    args:
+      - exec: $force_forward
+  - tag: try_auto_check
+    type: sequence
+    args:
+      - exec: $forward_unbound
+{rule}""" + text[text.index('  - tag: udp_server'):]
+                config.write_text(text.replace('tag: upstream', 'tag: forward_unbound').replace(
+                    'entry: check_cache', 'entry: try_auto_check'), encoding='utf-8')
+                target.calls.clear()
+                with start(binary, config, work, work, port):
+                    for transport in ('udp', 'tcp'):
+                        assert exchange(port, 'version.example.test', transport, edns_version=1)['rcode'] == 16
+                        assert exchange(port, 'negative.example.test', transport)['rcode'] == 3
+                        assert exchange(port, 'normal.example.test', transport)['answer_count'] == 1
+                    assert not probe.calls['version.example.test.'] and not target.calls
+                    start_time = time.monotonic()
+                    assert exchange(port, 'slow.example.test')['answer_count'] == 1
+                    ms = round(1000 * (time.monotonic() - start_time))
+                    assert target.calls['slow.example.test.'] == int(bool(budget))
+                    assert ms >= (budget or 750) - 10
+                    print(f'PASS UDP/TCP BADVERS, NXDOMAIN, normal answer, check budget={budget}, elapsed={ms}ms')
+        finally:
+            probe.shutdown()
+            target.shutdown()
 
 
 def simulate(manager, action, **payload):
@@ -605,7 +669,13 @@ def main():
     parser.add_argument('--adguard-home', type=Path)
     parser.add_argument('--queries', type=int, default=0)
     parser.add_argument('--benchmark-cache', action='store_true', help='Run only the isolated cold/warm cache benchmark')
+    parser.add_argument('--check-deadlines', action='store_true', help='Test EDNS negotiation and check timeouts on loopback')
     args = parser.parse_args()
+    if args.check_deadlines:
+        if not args.mosdns:
+            parser.error('Supply --mosdns')
+        check_deadlines(args.mosdns.resolve())
+        return
     if args.benchmark_cache:
         if not args.mosdns or not 100 <= args.queries <= 100000:
             parser.error('Cache benchmark requires --mosdns and --queries between 100 and 100000')

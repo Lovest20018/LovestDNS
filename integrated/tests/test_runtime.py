@@ -29,6 +29,56 @@ def test_rule_update_status_reports_interruption_without_exporting_private_data(
     assert observer.rule_update_status(tmp_path, False) is None
 
 
+def test_dnscrypt_resolver_status_separates_node_warnings_from_service_health(tmp_path):
+    logs = tmp_path / 'logs'
+    logs.mkdir()
+    (logs / 'dnscrypt.log').write_text(
+        '[2026-12-28 10:29:49] [NOTICE] dnscrypt-proxy 2.1.22\n'
+        '[2026-12-28 10:29:50] [NOTICE] Server with the lowest initial latency: old (rtt: 40ms), live servers: 170\n'
+        '[2026-12-28 14:30:49] [WARNING] [old-ignored] Incorrect signature for provider name: [2.dnscrypt-cert.old.]\n'
+        '[2026-12-28 14:31:00] [NOTICE] Server with the lowest initial latency: prev (rtt: 41ms), live servers: 168\n'
+        '[2026-12-28 18:32:49] [WARNING] [dct-de2] Incorrect signature for provider name: [2.dnscrypt-cert.dct-de2.]\n'
+        '[2026-12-28 18:33:01] [CRITICAL] [yandex] Certificate hash [a817a714] not found\n'
+        '[2026-12-28 18:33:10] [WARNING] [quad9-pri] certificate is about to expire -- tell operator\n'
+        '[2026-12-28 18:33:20] [NOTICE] Server with the lowest initial latency: hk (rtt: 41ms), live servers: 169\n',
+        encoding='utf-8',
+    )
+    (tmp_path / 'dnscrypt-resolvers.json').write_text(json.dumps({
+        'schema_version': 1,
+        'managed': True,
+        'last_check_at': 1798425000,
+        'last_result': 'rollback_blocked',
+        'rollback_blocked_count': 2,
+        'lists': {
+            'public-resolvers.md': {
+                'signed_at': 1797444198, 'updated_at': 1798424999,
+                'source_host': 'download.dnscrypt.info', 'resolver_count': 698,
+            },
+            'relays.md': {
+                'signed_at': 1797444198, 'updated_at': 1798424999,
+                'source_host': 'evil.example.invalid', 'resolver_count': 60,
+            },
+        },
+    }), encoding='utf-8')
+    status = observer.dnscrypt_resolver_status(
+        tmp_path, {'dnscrypt': {'statename': 'RUNNING'}}, {'CNAUTO': 'yes'})
+    assert status['managed'] is True
+    assert status['service_healthy'] is True
+    assert status['live_servers'] == 169
+    assert status['rollback_blocked_count'] == 2
+    assert status['public_resolvers']['source_host'] == 'download.dnscrypt.info'
+    assert status['relays']['source_host'] is None
+    assert status['resolver_alerts'] == {
+        'total': 3, 'signature_failures': 1, 'cert_hash_failures': 1,
+        'cert_expiring': 1, 'recent_resolvers': ['dct-de2', 'yandex', 'quad9-pri'],
+    }
+    stopped = observer.dnscrypt_resolver_status(
+        tmp_path, {'dnscrypt': {'statename': 'FATAL'}}, {'CNAUTO': 'yes'})
+    assert stopped['service_healthy'] is False
+    assert observer.dnscrypt_resolver_status(
+        tmp_path, {'dnscrypt': {'statename': 'RUNNING'}}, {'CNAUTO': 'no'}) is None
+
+
 @pytest.mark.parametrize('nonfinite', [False, True])
 def test_collector_publishes_serialized_snapshot(monkeypatch, nonfinite):
     sample = {'schema_version': 1, 'records': [float('nan') if nonfinite else 7], '_internal': 'private'}

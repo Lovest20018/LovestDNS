@@ -46,7 +46,26 @@ def patch(source):
             # goto/jump use the target's compiled nodes directly. Bind the
             # enclosing sequence once and observe only matched executables.
             text = replace(text, '"context"', '"context"\n\t"github.com/IrineSistiana/mosdns/v5/coremain"')
-            text = replace(text, 'type ChainNode struct {', 'type ChainNode struct {\n\tseq, target string; dnscryptJump, forceList bool')
+            text = replace(text, 'type ChainNode struct {', 'type ChainNode struct {\n\tseq, target string; dnscryptJump, forceList bool; checkBudget int')
+            text = replace(text, 'case len(mc.Tag) > 0:',
+                           'case mc.Type == "suite_check_timeout" && (mc.Args == "300" || mc.Args == "500"):\n'
+                           '\t\tm = MatchFunc(dnsfilter.CheckTimedOut)\n\tcase len(mc.Tag) > 0:')
+            text = replace(text, 's.chain = c', '''for _, n := range c {
+        if n.seq != "try_auto_check" || n.target != "forward_unbound" { continue }
+        for _, rule := range rs {
+            if rule.Type != "goto" || rule.Args != "f_force_forward_list" { continue }
+            for _, match := range rule.Matches {
+                if match.Type == "suite_check_timeout" && !match.Reverse {
+                    switch match.Args { case "300": n.checkBudget = 300; case "500": n.checkBudget = 500 }
+                }
+            }
+        }
+    }
+    s.chain = c''')
+            text = replace(text, 'if err := n.E.Exec(ctx, qCtx); err != nil {',
+                           '''if n.seq == "try_auto_check" && n.target == "forward_unbound" {
+                if err := dnsfilter.RunCheck(ctx, qCtx, n.checkBudget, n.E.Exec); err != nil { return err }
+            } else if err := n.E.Exec(ctx, qCtx); err != nil {''')
             text = replace(text, 'c = append(c, n)',
                            'if bp, ok := bq.(*coremain.BP); ok { n.seq, n.target = bp.Tag(), r.Tag; n.dnscryptJump = r.Type == "goto" && r.Args == "f_force_dnscrypt_list" }\n'
                            'if n.dnscryptJump { for _, m := range r.Matches { if m.Type == "qname" && !m.Reverse && m.Args == "$force_dnscrypt_list" { n.forceList = true } } }\n\t\tc = append(c, n)')
@@ -93,6 +112,10 @@ def patch(source):
         else:
             if text.count(assignment) != 4:
                 raise ValueError('Frozen MosDNS dual selector changed')
+            text = replace(text, 'qCtxRef := qCtx.Copy()', '''if s.prefer == dns.TypeA {
+        defer dnsfilter.PreferDone(qCtx, dnsfilter.ForwardStart(qCtx))
+    }
+    qCtxRef := qCtx.Copy()''')
             text = text.replace(assignment, assignment + '; dnsfilter.LocalResult(qCtx, r, false)')
         path.write_text(text, encoding='utf-8', newline='\n')
     for transport in ('udp', 'tcp'):
@@ -119,6 +142,7 @@ def patch(source):
                        + indent + 'evaluation.Track(qCtx)\n'
                        + indent + 'if filtered != nil {\n' + indent + '\tqCtx.SetResponse(filtered)\n'
                        + indent + '} else ' + serve)
+        text = replace(text, 'r := qCtx.R()', f'r := dnsfilter.WireResponse({query}, qCtx.R())')
         write = f'if _, err := {writer}; err != nil {{' + write_error
         record = f'filter.Record(evaluation, {endpoint}, {query}, r, qCtx)'
         failure = f'filter.Record(evaluation, {endpoint}, {query}, nil, qCtx)'

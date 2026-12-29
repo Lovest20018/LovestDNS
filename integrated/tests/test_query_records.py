@@ -235,6 +235,7 @@ def test_store_retention_literal_filters_pagination_and_restart(tmp_path):
     store.append(events)
     assert store.summary()['retained_rows'] == 3
     first = store.recent(limit=2)
+    assert first['oldest_retained'] == min(item['observed_at'] for item in events[-3:])
     assert len(first['events']) == 2 and first['next_before']
     assert len(store.recent(before=first['next_before'])['events']) == 1
     assert not store.recent(domain='%')['events']
@@ -244,6 +245,7 @@ def test_store_retention_literal_filters_pagination_and_restart(tmp_path):
     assert store.summary()['retained_rows'] == 2
     assert len(Store(tmp_path, max_rows=3).recent()['events']) == 2
     store.clear()
+    assert store.recent()['oldest_retained'] is None and store.recent()['history_trimmed']
     assert not store.recent()['events']
 
 
@@ -1254,3 +1256,14 @@ def test_summary_checks_optional_timing_contract(client, monkeypatch, tmp_path):
                   {'buckets': [{'count': 1, 'slow': 0, 'failed': 2}]}):
         monkeypatch.setattr(server.runtime_client, 'query_records_request', lambda _: {**stats, **patch})
         assert api.get(path, headers=AUTH).status_code == 503
+
+
+def test_phase_evidence_is_bounded_and_optional():
+    base = dict(route='custom_forward', upstream_ms=2, trigger='auto_forward')
+    for row in [base, dict(base, auto_check_ms=302, prefer_ipv4_ms=310, check_timeout=True),
+                dict(route='local_policy', prefer_ipv4_ms=12)]:
+        assert filter_events.resolution(row) == row
+    for extra in [dict(check_timeout=True), dict(auto_check_ms=True), dict(prefer_ipv4_ms=-1),
+                  dict(auto_check_ms=30001), dict(auto_check_ms=300, check_timeout=1)]:
+        with pytest.raises(ValueError):
+            filter_events.resolution(dict(base, **extra))

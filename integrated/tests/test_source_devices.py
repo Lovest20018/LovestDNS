@@ -354,6 +354,12 @@ def test_neighbor_inventory_limits_mac_evidence_to_unambiguous_direct_sources():
 
     v4, v6 = neighbor('192.0.2.8'), neighbor('fd00:1234::8')
     normal = inventory(v4, v6)
+    for delta in (0, 5, 10):
+        previous = v4.updated_at - delta
+        assert normal.lookup(str(v4.ip), previous) == ('query_before_neighbor', None)
+        assert normal.late_hint(str(v4.ip), previous)['mac'] == mac.hex(':')
+    assert normal.late_hint(str(v4.ip), v4.updated_at - 10.01) is None
+    assert inventory(v4, neighbor('192.0.2.9')).late_hint(str(v4.ip), v4.updated_at) is None
     status, found_v4 = normal.lookup(str(v4.ip), query_at)
     _, found_v6 = normal.lookup(str(v6.ip), query_at)
     assert status == 'observed' and found_v4['scope'] == found_v6['scope'] == link.scope
@@ -363,6 +369,7 @@ def test_neighbor_inventory_limits_mac_evidence_to_unambiguous_direct_sources():
     for row in (neighbor(str(v6.ip), age=61), neighbor(str(v6.ip), state=static),
                 neighbor(str(v6.ip), state=0x04), neighbor(str(v6.ip), age=None)):
         assert inventory(row).lookup(str(row.ip), query_at)[1]['confirmable'] is False
+        assert inventory(row).late_hint(str(row.ip), row.updated_at) is None
     duplicated = inventory(v4, neighbor(str(v4.ip), netif=3), links={2: link})
     assert duplicated.lookup(str(v4.ip), query_at) == ('ambiguous_interface', None)
     overlapping = inventory(v4, links={2: link}, addresses=[*local, (3, address('192.0.2.254'), 23)])

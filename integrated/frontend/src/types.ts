@@ -101,6 +101,19 @@ export const ENV_VARS: EnvVar[] = [
     group: 'cn_routing',
   },
   {
+    key: 'STALE_WAIT_MS',
+    label: '过期缓存应答等待',
+    description: 'Unbound 有可用过期缓存时，等待新结果的时间。缩短可减少部分慢查询，也可能更频繁返回旧地址。没有缓存时无效。',
+    defaultValue: '1800',
+    type: 'select',
+    options: [
+      { value: '1800', label: '默认 1800 毫秒' },
+      { value: '1000', label: '1000 毫秒' },
+      { value: '500', label: '500 毫秒' },
+    ],
+    group: 'cn_routing',
+  },
+  {
     key: 'EXPIRED_FLUSH',
     label: '过期缓存清理',
     description: '监测乐观缓存，递归失败后主动回收清除过期记录，提高解析实时性。需 CNAUTO 和 CNFALL 均为 yes。',
@@ -200,6 +213,20 @@ export const ENV_VARS: EnvVar[] = [
     options: [
       { value: 'yes', label: '开启检查' },
       { value: 'no', label: '不检查' },
+    ],
+    requiresCNAUTO: true,
+    group: 'custom_forward',
+  },
+  {
+    key: 'AUTO_CHECK_TIMEOUT_MS',
+    label: '自动检查超时后转发',
+    description: '仅在自动转发和转发前检查均开启时生效。超时会把尚未确认有效的 A / AAAA 查询发给自定义 DNS，可能增加外发查询。',
+    defaultValue: '0',
+    type: 'select',
+    options: [
+      { value: '0', label: '保持原有等待' },
+      { value: '500', label: '500 毫秒' },
+      { value: '300', label: '300 毫秒' },
     ],
     requiresCNAUTO: true,
     group: 'custom_forward',

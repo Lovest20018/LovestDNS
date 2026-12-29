@@ -88,6 +88,34 @@ def test_mac_requires_fresh_evidence_and_never_mutates_manual_notes(client, reco
     assert data(api.get(URL))['settings']['enabled']
 
 
+def test_late_hint_and_ptr_never_refresh_old_mac(client, recorder, monkeypatch):
+    api, _, state = client
+    cfg = data(api.get(MAC_SETTINGS))
+    data(api.put(MAC_SETTINGS, headers=AUTH, json={'interfaces': ['lan0'], 'revision': cfg['revision']}))
+    obs.configure(state, {**CONFIG, 'server': ''})
+    calls = []
+    inventory = SimpleNamespace(lookup=lambda *_: ('query_before_neighbor', None),
+                                late_hint=lambda ip, at: {'scope': EVIDENCE['scope'], 'mac': EVIDENCE['mac'], 'at': at})
+    monkeypatch.setattr(recorder, 'mac_inventory', lambda *_args, **_kw: inventory)
+    def capture(age):
+        recorder.observations.remember([{'source_ip': IP, 'observed_at': time.time() - age}])
+        recorder.observations.collect()
+        return obs.snapshot(state)['items'][0]
+    first = capture(70)
+    assert first['late_hint']['mac'] == EVIDENCE['mac'] and first['mac'] is None
+    assert not first['confirmed_name'] and not first['history']
+    assert obs.snapshot(state, time.time() + 130)['items'][0]['late_hint'] is None
+    inventory.lookup = lambda *_: ('observed', EVIDENCE)
+    second = capture(50)
+    assert second['mac'] and second['late_hint'] is None
+    obs.configure(state, {**CONFIG, 'revision': 1})
+    monkeypatch.setattr(obs, 'reverse_lookup', lambda *args: (calls.append(args) or 'test.lan', 1800))
+    inventory.lookup = lambda *_: ('no_evidence', None)
+    last = capture(2)
+    assert last['name'] == 'test.lan' and calls == [(IP, ROUTER, 53)]
+    assert last['mac'] == second['mac'] and last['last_seen'] == second['last_seen']
+
+
 def test_reverse_cache_and_clear_during_lookup(recorder, monkeypatch):
     obs.configure(recorder.state, CONFIG)
     calls = []

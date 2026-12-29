@@ -315,3 +315,31 @@ def test_dnscrypt_resolvers_directory_permissions_are_tightened(native, monkeypa
     monkeypatch.setattr(b.component.shared, "preserve_dnscrypt_defaults", lambda _path: None)
     b.component.prepare_dnscrypt(False)
     assert (resolvers, 0o700) in chmods
+
+
+@pytest.mark.parametrize('budget', ['0', '300', '500', '100', '300 invalid'])
+def test_auto_check_budget_and_resolver_exclusions(native, budget):
+    b, _ = native
+    env = dict(DEFAULTS, AUTO_FORWARD='yes', AUTO_FORWARD_CHECK='yes', CUSTOM_FORWARD='127.0.0.1:5053',
+               AUTO_CHECK_TIMEOUT_MS=budget)
+    for key in [None, 'AUTO_FORWARD_CHECK', 'AUTO_FORWARD']:
+        config = env if not key else dict(env, **{key: 'no'})
+        raw = b.mosdns(b.template(TEMPLATES, 'mosdns.yaml'), config, b.limits(8192, 8, 1048576, False))
+        plugins = {p['tag']: p.get('args') for p in yaml.safe_load(raw)['plugins']}
+        checks = [r for r in plugins.get('try_auto_check', []) if 'suite_check_timeout' in str(r)]
+        expected = [{'matches': 'suite_check_timeout ' + budget, 'exec': 'goto f_force_forward_list'}]
+        assert checks == (expected if key is None and budget in ('300', '500') else [])
+    for socks in (False, True):
+        crypt = b.dnscrypt(b.template(TEMPLATES, 'dnscrypt.toml'), env, socks)
+        disabled = next(line for line in crypt.splitlines() if line.startswith('disabled_server_names'))
+        assert 'dnscry.pt-copenhagen-ipv4' in disabled and 'dnscry.pt-lisbon02-ipv4' in disabled
+
+
+@pytest.mark.parametrize('wait,expected', [('500', '500'), ('1000', '1000'), ('0', '1800'), ('bad', '1800')])
+def test_stale_wait_is_bounded(native, wait, expected):
+    b, _ = native
+    text = b.template(TEMPLATES, 'unbound.conf')
+    for role in ('raw', 'forward'):
+        conf = b.unbound(TEMPLATES, text, dict(DEFAULTS, STALE_WAIT_MS=wait),
+                         b.limits(512, 1, 1024, True), '192.0.2.5', role)
+        assert re.findall(r'serve-expired-client-timeout: (.*)', conf) == [expected]

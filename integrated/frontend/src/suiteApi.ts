@@ -254,11 +254,37 @@ export async function softwareUpdate(body?: { action: 'check' } | { action: 'app
   return value;
 }
 
+export interface DnscryptResolverListMeta {
+  signed_at: number | null;
+  updated_at: number | null;
+  source_host: string | null;
+  resolver_count: number | null;
+}
+
+export interface DnscryptResolversStatus {
+  managed: boolean;
+  service_healthy: boolean;
+  live_servers: number | null;
+  last_check_at: number | null;
+  last_result: 'updated' | 'up_to_date' | 'repaired' | 'rollback_blocked' | 'failed' | 'unmanaged' | null;
+  rollback_blocked_count: number;
+  public_resolvers: DnscryptResolverListMeta | null;
+  relays: DnscryptResolverListMeta | null;
+  resolver_alerts: {
+    total: number;
+    signature_failures: number;
+    cert_hash_failures: number;
+    cert_expiring: number;
+    recent_resolvers: string[];
+  };
+}
+
 export interface RuntimeSnapshot {
   compatibility_templates?: string[];
   forward_listener_warning?: { code: 'missing_loopback_udp'; port: number } | null;
   rule_update?: { phase: 'running' | 'succeeded' | 'failed' | 'interrupted'; recovery_pending: boolean;
     failed_step?: 'recovery' | 'download' | 'ready' | 'apply' | 'record'; last_success_at?: number; next_attempt_at?: number };
+  dnscrypt_resolvers?: DnscryptResolversStatus;
   schema_version: 1; sampled_at: number; interval_seconds?: number; core_healthy: boolean; ready: boolean;
   error?: string;
   dns?: {

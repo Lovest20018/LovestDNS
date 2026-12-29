@@ -23,20 +23,20 @@
       "sha256": "23773c6a616a3677a7975d8936a681a62807aef895d2b20b6c9ba43a016dccdb"
     },
     "dnscrypt-resolvers/public-resolvers.md": {
-      "source": "https://raw.githubusercontent.com/DNSCrypt/dnscrypt-resolvers/master/v3/public-resolvers.md",
-      "sha256": "d336b45309e974ec32fb8bc96218257939c73e456fc542e77f77c1979f48a27b"
+      "source": "https://download.dnscrypt.info/resolvers-list/v3/public-resolvers.md",
+      "sha256": "4ff3b79526558c4f38e76d1eda8d996fb892cad9c505433e254bf41d5fce8e2c"
     },
     "dnscrypt-resolvers/public-resolvers.md.minisig": {
-      "source": "https://raw.githubusercontent.com/DNSCrypt/dnscrypt-resolvers/master/v3/public-resolvers.md.minisig",
-      "sha256": "69710774d1daa54fba7ad368ba113c843fa9b181adb64303e0217e19ba9f76dd"
+      "source": "https://download.dnscrypt.info/resolvers-list/v3/public-resolvers.md.minisig",
+      "sha256": "a82951bca57184c0f3ca69e73ac2b4ba1a33bec2d01c25b9fbe4c4ebaaabd8c7"
     },
     "dnscrypt-resolvers/relays.md": {
-      "source": "https://raw.githubusercontent.com/DNSCrypt/dnscrypt-resolvers/master/v3/relays.md",
-      "sha256": "50e7eecdfff4366120cb5bf9cdabc186ab34121025d200ee357b9c097bf768c3"
+      "source": "https://download.dnscrypt.info/resolvers-list/v3/relays.md",
+      "sha256": "a11e635f7593cd04488c9d47dfd80b577aee94a2cf93b2659a25582d2bb4ed1a"
     },
     "dnscrypt-resolvers/relays.md.minisig": {
-      "source": "https://raw.githubusercontent.com/DNSCrypt/dnscrypt-resolvers/master/v3/relays.md.minisig",
-      "sha256": "00a660bf7033e0d883ed5d144cc993c1fe22a59803572a8df87651f495a836af"
+      "source": "https://download.dnscrypt.info/resolvers-list/v3/relays.md.minisig",
+      "sha256": "e3dae1ac3f7d22401577be9c38be861b4e5316faabbd22ea7e979844b6a2c58d"
     }
   }
 }

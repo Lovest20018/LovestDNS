@@ -9,7 +9,7 @@ import socket
 import stat
 import subprocess
 
-from native import component, resources
+from native import component, dnscrypt_resolvers, resources
 from native.environment import internal_port_base, validate
 from native.restart import control
 from native.rule_updates import checksum, expand, read, EXPANDED_LIMIT
@@ -74,6 +74,8 @@ def unbound(core, text, env, sizing, address, role):
     flags = ["lowrmem" if sizing["safemem"] else "safemem", "RAWDNS" if raw else "CNAUTO"]
     if values["SERVER_IP"]:
         flags.append("serverip-enable")
+    wait = env.get("STALE_WAIT_MS")
+    values["STALE_WAIT_MS"] = wait if wait in ("500", "1000", "1800") else "1800"
     if sizing["FDLIM"] > 1:
         kind = "r" if raw else "f"
         result = eat(core, "calc", sizing["nofile"], sizing["REALCORES"], kind)
@@ -111,6 +113,10 @@ def mosdns(text, env, sizing):
     if has_port(target) and env.get("AUTO_FORWARD") == "yes":
         flags += ["autoforward-yes", "autoforward-check" if env.get("AUTO_FORWARD_CHECK") == "yes"
                   else "autoforward-nocheck"]
+        budget = env.get("AUTO_CHECK_TIMEOUT_MS")
+        if env.get("AUTO_FORWARD_CHECK") == "yes" and budget in ("300", "500"):
+            flags.append("check-budget")
+            values["AUTO_CHECK_TIMEOUT_MS"] = budget
     else:
         flags.append("autoforward-no")
     for key, flag in (("CN_TRACKER", "cntracker-yes"), ("ADDINFO", "addinfo"),
@@ -275,6 +281,10 @@ def main():
     rules(core, env, set(initial))
     compatibility = render(core, env, sizing)
     atomic_file(run / "bootstrap-meta.json", json.dumps({"compatibility_templates": compatibility}).encode())
+    if env.get("CNAUTO") != "no":
+        dnscrypt_resolvers.reconcile_startup(
+            core, DATA, Path(os.environ["SUITE_STATE_DIR"]),
+            managed="dnscrypt.toml" not in compatibility)
     remember(initial)
     control("start", "redis")
     wait_redis()

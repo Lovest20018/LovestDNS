@@ -82,3 +82,11 @@ test('elapsed filter and explicit hour presets survive the diagnostic URL and pa
   }
   assert.equal(parseDiagnosticRoute(hash.replace('1000', '0')).minMs, 0);
 });
+
+test('phase durations are optional and bounded, timeout requires a check', () => {
+  const base = { route: 'custom_forward', upstream_ms: 5, trigger: 'auto_forward' };
+  assert.equal(validResolution({ ...base, auto_check_ms: 302, check_timeout: true, prefer_ipv4_ms: 312 }), true);
+  assert.equal(validResolution({ ...base, check_timeout: true }), false);
+  assert.equal(validResolution({ ...base, prefer_ipv4_ms: -1 }), false);
+  assert.equal(validResolution({ ...base, auto_check_ms: 30001 }), false);
+});

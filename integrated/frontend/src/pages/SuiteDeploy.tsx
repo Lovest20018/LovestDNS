@@ -39,7 +39,7 @@ export default function SuiteDeploy() {
       <SoftwareUpdate loadedVersion={caps.version} />
       <details className="suite-update-network-panel"><summary>更新通道与代理</summary><SoftwareUpdateNetwork /></details>
       <div className="suite-local-links"><a href="#/settings?tab=service&section=commands">查看主机命令</a></div>
-    </> : tab === 'devices' ? <SourceDevices /> : <>
+    </> : tab === 'devices' ? <SourceDevices key={caps.instance_id} /> : <>
     <div className="suite-deploy-hero"><div><span className="suite-kicker">原生部署（systemd）</span><h2>{caps.name || 'LovestDNS'}</h2><p><code>{caps.version}</code> · DNS 配置端口 <code>{caps.dns_defaults.port}</code></p></div><Server size={46} /></div>
     <Notice tone="info">监听端口变更由主机处理。<a href="#/settings?tab=service&section=commands">查看主机命令</a></Notice>
     <Section title="当前实例" subtitle="实例身份与原生安装信息" icon={Network}><dl className="suite-kpi-list suite-detail-list">

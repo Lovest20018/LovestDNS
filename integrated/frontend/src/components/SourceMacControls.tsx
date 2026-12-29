@@ -7,7 +7,7 @@ import { Notice } from './SuiteUI';
 const STATES = { reachable: '可达', stale: '缓存待刷新', delay: '等待邻居确认', probe: '正在确认', permanent: '静态邻居' };
 const NO_EVIDENCE = {
   recording_off: '开启查询记录后可读取近期来源的 MAC。',
-  no_interfaces: '请先在 网卡地址（MAC）关联建议中选择直连 局域网接口。',
+  no_interfaces: '请在「识别设置」中选择直连局域网接口。',
   no_recent_query: '该 IP 近期没有查询记录。请让设备发起一次 DNS 查询后重试。',
   query_before_neighbor: '邻居记录已更新。请让当前设备发起一次 DNS 查询后重试。',
   unavailable: '当前部署或邻居表暂不提供 MAC 证据。',
@@ -89,15 +89,15 @@ export function SourceMacSettingsPanel({ instance, onSettings }: { instance: str
     } finally { setBusy(false); }
   };
   const links = [...new Set([...(settings?.links ?? []), ...(settings?.interfaces ?? [])])].sort();
-  return <details className="suite-editor-help source-mac-settings">
-    <summary>MAC 关联建议{settings?.interfaces.length ? ' · 已启用' : ''}</summary>
-    <p className="suite-note">仅使用原生 Linux 实例的直连局域网（LAN）的邻居表。选择接口后，可为近期确实发过 DNS 查询的来源提供建议，地址归属由管理员确认。</p>
+  return <section className="source-mac-settings">
+    <h3>MAC 关联建议{settings && <span>{settings.interfaces.length ? '已选择 ' + settings.interfaces.length + ' 个接口' : '未启用'}</span>}</h3>
+    <p className="suite-note">选择终端直连的局域网接口。系统根据邻居表为近期查询的 IP 推荐设备，由你确认关联。路由器代查时，多个终端可能共用同一来源。</p>
     {error && <Notice tone="error">{error}</Notice>}
     {notice && <p role="status">{notice}</p>}
     {settings ? <form onSubmit={event => { event.preventDefault(); void save(); }}>
-      {!settings.available && <p className="suite-note">当前没有可读取的 局域网接口。已选接口仍可取消。</p>}
+      {!settings.available && <p className="suite-note">当前没有可读取的局域网接口。已选接口仍可取消。</p>}
       <fieldset disabled={busy} className="source-mac-interfaces">
-        <legend>受信任的直连 局域网接口</legend>
+        <legend>受信任的局域网接口</legend>
         {links.map(name => {
           const prefixes = Object.hasOwn(settings.link_networks, name) ? settings.link_networks[name] : [];
           return <label key={name}><input type="checkbox" checked={selection.includes(name)} onChange={event =>
@@ -108,7 +108,7 @@ export function SourceMacSettingsPanel({ instance, onSettings }: { instance: str
         {!links.length && <span className="suite-note">暂无可选接口</span>}
       </fieldset>
       <div className="suite-button-row">
-        <button className="btn btn-secondary btn-sm" disabled={busy || [...selection].sort().join() === settings.interfaces.join()}>保存 MAC 设置</button>
+        <button className="btn btn-primary btn-sm" disabled={busy || [...selection].sort().join() === settings.interfaces.join()}>保存 MAC 设置</button>
         <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => {
           setError(''); setNotice(''); setRefresh(value => value + 1);
         }}>刷新接口</button>
@@ -116,5 +116,5 @@ export function SourceMacSettingsPanel({ instance, onSettings }: { instance: str
     </form> : <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
       setError(''); setRefresh(value => value + 1);
     }}>读取接口</button>}
-  </details>;
+  </section>;
 }

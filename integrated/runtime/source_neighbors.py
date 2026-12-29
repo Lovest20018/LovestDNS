@@ -216,7 +216,14 @@ class Inventory:
         self.shared.update(key for key, addresses in active_v4.items() if len(addresses) > 1)
         self.sampled = time.monotonic()
 
-    def lookup(self, ip, last_query):
+    def late_hint(self, ip, last_query):
+        # Only for display after lookup rejected an otherwise eligible neighbor.
+        # Never let this weaker ordering authorize confirm_mac or accept_mac.
+        status, evidence = self.lookup(ip, last_query, hint_only=True)
+        if status == 'late' and evidence:
+            return {'scope': evidence['scope'], 'mac': evidence['mac'], 'at': last_query}
+
+    def lookup(self, ip, last_query, *, hint_only=False):
         rows = self.entries.get(ip, ())
         if not any(row.index in self.links for row in rows):
             return 'no_evidence', None
@@ -236,15 +243,19 @@ class Inventory:
             return 'no_evidence', None
         if row.updated_at is None:
             return 'no_evidence', None
-        if last_query <= row.updated_at:
+        late = last_query <= row.updated_at
+        if late and (not hint_only or row.updated_at - last_query > 10):
             return 'query_before_neighbor', None
         link = self.links[row.index]
         age = row.confirmed_age
         if age is not None:
             age = round(age + max(0, time.monotonic() - self.sampled), 1)
-        return 'observed', {'scope': link.scope, 'interface': link.name, 'mac': row.mac.hex(':'),
+        fresh = row.state == REACHABLE and age is not None and age <= CONFIRMED_MAX_AGE
+        if late and not fresh:
+            return 'no_evidence', None
+        return ('late' if late else 'observed'), {'scope': link.scope, 'interface': link.name, 'mac': row.mac.hex(':'),
                             'state': NUD_NAMES[row.state], 'confirmed_age': age, 'local_admin': bool(row.mac[0] & 2),
-                            'confirmable': row.state == REACHABLE and age is not None and age <= CONFIRMED_MAX_AGE}
+                            'confirmable': fresh and not late}
 
 
 def sample(interfaces):
