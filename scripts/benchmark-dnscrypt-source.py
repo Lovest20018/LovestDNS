@@ -22,7 +22,10 @@ PACING_METHOD = 'kernel-arrival-paced-100qps-v1'
 
 def digest(path):
     with path.open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
+        h = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            h.update(chunk)
+        return h.hexdigest()
 
 
 def source_binary(home, expected_variant=None):

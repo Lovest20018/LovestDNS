@@ -970,7 +970,10 @@ def test_native_environment_keeps_user_rule_variables_and_rejects_execution_over
 
 
 def test_cnauto_internal_ports_render_without_collisions(native_component, monkeypatch, tmp_path):
-    import tomllib
+    try:
+        import tomllib
+    except ModuleNotFoundError:
+        import tomli as tomllib
     import yaml
 
     component = native_component

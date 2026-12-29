@@ -221,8 +221,11 @@ def main():
         (package / 'manifest.json').write_text(json.dumps(manifest, sort_keys=True, indent=2) + '\n', encoding='utf-8', newline='\n')
         args.output.parent.mkdir(parents=True, exist_ok=True)
         write_archive(package, args.output)
+        h = hashlib.sha256()
         with args.output.open('rb') as source:
-            digest = hashlib.file_digest(source, 'sha256').hexdigest()
+            for chunk in iter(lambda: source.read(1024 * 1024), b''):
+                h.update(chunk)
+        digest = h.hexdigest()
         args.output.with_suffix(args.output.suffix + '.sha256').write_text(digest + '  ' + args.output.name + '\n', encoding='utf-8', newline='\n')
         print(json.dumps({'package': str(args.output.resolve()), 'sha256': digest, 'version': version, 'files': len(files)}))
 

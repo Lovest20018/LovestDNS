@@ -415,7 +415,10 @@ def routing_cases(binary, work, recorder, upstream):
                 assert exchange(port, name, qtype=16 if seq == 'not_a_aaaa' else 1)['rcode'] == 0
                 trace = wait(lambda: recorder.store.recent(exact=name)['events'])[0]['resolution']
                 assert trace['route'] == route and trace.get('trigger') == trigger, (seq, trace)
-                assert set(trace) == {'route', 'trigger', 'upstream_ms'}
+                expected_keys = {'route', 'trigger', 'upstream_ms'}
+                if seq == 'try_auto_check':
+                    expected_keys.add('auto_check_ms')
+                assert set(trace) == expected_keys, (seq, trace)
                 samples.append(trace)
             (work / 'dns-filter.sock').unlink(missing_ok=True)
         return samples
