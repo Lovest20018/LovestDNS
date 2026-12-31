@@ -1,11 +1,12 @@
 # LovestDNS 文档目录
 
-当前源码版本（`v1.1.0`）为正式版，详见[发行说明](releases/v1.1.0.md)，面向 Debian 12 / 13 amd64。可从 [GitHub Releases](https://github.com/Lovest20018/LovestDNS/releases/tag/v1.1.0) 下载安装器、原生包和校验文件。
+当前源码版本（`v1.1.1`）为正式版，详见[发行说明](releases/v1.1.1.md)，面向 Debian 12 / 13 amd64。可从 [GitHub Releases](https://github.com/Lovest20018/LovestDNS/releases/tag/v1.1.1) 下载安装器、原生包和校验文件。
 
 ## 安装与运维
 
 - [Debian 原生部署与运维](lovestdns-native-deployment.md)：系统要求、在线/离线安装、命名实例、端口分配、`lovestdnsctl` 命令速查、升级回退、卸载与规则自动更新。
 - [来源设备导入、自动观测与可选的 RouterOS 配置](source-observations.md)
+- [v1.1.1 发行说明](releases/v1.1.1.md)：国内并发解析 NXDOMAIN 共识、阶梯并发与尾延迟优化。
 - [v1.1.0 发行说明](releases/v1.1.0.md)：主要更新、升级注意事项与验证入口。
 - [v1.0.0 发行说明](releases/v1.0.0.md)：1.0 初始版本功能、全新安装与迁移入口。
 - [已知限制与后续方向](roadmap.md)：当前适用范围、恢复边界与后续规划。

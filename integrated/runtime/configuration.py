@@ -14,7 +14,8 @@ from runtime.atomic_io import read_regular
 MAX_BYTES = 2 * 1024 * 1024
 MARKERS = ("zones_dns", "zones_seq", "zones_qname_top", "zones_qname_top6", "zones_qname_list", "swaps_match")
 TEMPLATE_ENV = {"CNAUTO", "CNFALL", "IPV6", "CUSTOM_FORWARD", "CUSTOM_FORWARD_TTL", "AUTO_FORWARD",
-                "AUTO_FORWARD_CHECK", "AUTO_CHECK_TIMEOUT_MS", "STALE_WAIT_MS", "CN_TRACKER", "USE_HOSTS", "USE_MARK_DATA", "RULES_TTL", "HTTP_FILE",
+                "AUTO_FORWARD_CHECK", "AUTO_CHECK_TIMEOUT_MS", "STALE_WAIT_MS", "RAW_STALE_WAIT_MS",
+                "FORWARD_STALE_WAIT_MS", "RAW_STALE_MAX_AGE", "CN_TRACKER", "USE_HOSTS", "USE_MARK_DATA", "RULES_TTL", "HTTP_FILE",
                 "ADDINFO", "SHUFFLE", "EXPIRED_FLUSH", "SOCKS5", "DNSPORT", "DNS_SERVERNAME", "SERVER_IP",
                 "SAFEMODE", "UPDATE", "TZ"}
 ENV_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")

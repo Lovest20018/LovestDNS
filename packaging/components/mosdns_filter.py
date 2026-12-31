@@ -45,12 +45,26 @@ def patch(source):
         if plugin == 'sequence':
             # goto/jump use the target's compiled nodes directly. Bind the
             # enclosing sequence once and observe only matched executables.
-            text = replace(text, '"context"', '"context"\n\t"github.com/IrineSistiana/mosdns/v5/coremain"')
-            text = replace(text, 'type ChainNode struct {', 'type ChainNode struct {\n\tseq, target string; dnscryptJump, forceList bool; checkBudget int')
+            text = replace(text, '"context"', '"context"\n\t"net"\n\t"github.com/IrineSistiana/mosdns/v5/coremain"\n\t"github.com/IrineSistiana/mosdns/v5/plugin/data_provider"')
+            text = replace(text, 'type ChainNode struct {', 'type ChainNode struct {\n\tseq, target string; dnscryptJump, forceList, privateAccept, shadowCNAAAA bool; checkBudget int')
             text = replace(text, 'case len(mc.Tag) > 0:',
                            'case mc.Type == "suite_check_timeout" && (mc.Args == "300" || mc.Args == "500"):\n'
                            '\t\tm = MatchFunc(dnsfilter.CheckTimedOut)\n\tcase len(mc.Tag) > 0:')
-            text = replace(text, 's.chain = c', '''for _, n := range c {
+            text = replace(text, 'case len(rc.Type) > 0:',
+                           'case rc.Type == "suite_mark_cn":\n'
+                           '\t\texec = ExecutableFunc(dnsfilter.MarkCN)\n\tcase len(rc.Type) > 0:')
+            text = replace(text, 's.chain = c', '''if bp, ok := bq.(*coremain.BP); ok && bp.Tag() == "main_sequence" {
+        if p, ok := bq.M().GetPlugin("cnip").(data_provider.MmdbMatcherProvider); ok {
+            if reader := p.GetMmdbMatcher(); reader != nil {
+                dnsfilter.BindCNCountryLookup(func(ip net.IP) string {
+                    rec, err := reader.Country(ip)
+                    if err != nil || rec == nil { return "" }
+                    return rec.Country.IsoCode
+                })
+            }
+        }
+    }
+    for _, n := range c {
         if n.seq != "try_auto_check" || n.target != "forward_unbound" { continue }
         for _, rule := range rs {
             if rule.Type != "goto" || rule.Args != "f_force_forward_list" { continue }
@@ -67,12 +81,12 @@ def patch(source):
                 if err := dnsfilter.RunCheck(ctx, qCtx, n.checkBudget, n.E.Exec); err != nil { return err }
             } else if err := n.E.Exec(ctx, qCtx); err != nil {''')
             text = replace(text, 'c = append(c, n)',
-                           'if bp, ok := bq.(*coremain.BP); ok { n.seq, n.target = bp.Tag(), r.Tag; n.dnscryptJump = r.Type == "goto" && r.Args == "f_force_dnscrypt_list" }\n'
+                           'if bp, ok := bq.(*coremain.BP); ok { n.seq, n.target = bp.Tag(), r.Tag; n.dnscryptJump = r.Type == "goto" && r.Args == "f_force_dnscrypt_list"; n.privateAccept = n.seq == "try_auto_check" && r.Type == "goto" && r.Args == "accept"; n.shadowCNAAAA = n.seq == "main_sequence" && r.Type == "prefer_ipv4" }\n'
                            'if n.dnscryptJump { for _, m := range r.Matches { if m.Type == "qname" && !m.Reverse && m.Args == "$force_dnscrypt_list" { n.forceList = true } } }\n\t\tc = append(c, n)')
             text = replace(text, 'case n.E != nil:',
                            'case n.E != nil:\n\t\t\tdnsfilter.Step(qCtx, n.seq, n.target)')
             text = replace(text, 'case n.RE != nil:',
-                           'case n.RE != nil:\n\t\t\tif n.dnscryptJump { dnsfilter.DNSCryptJump(qCtx, n.seq, n.forceList) }')
+                           'case n.RE != nil:\n\t\t\tif n.dnscryptJump { dnsfilter.DNSCryptJump(qCtx, n.seq, n.forceList) }\n\t\t\tif n.privateAccept { dnsfilter.SetCheckResult(qCtx, "private") }\n\t\t\tif n.shadowCNAAAA { dnsfilter.ShadowCheckCNAAAA(ctx, qCtx) }')
         elif plugin == 'cache':
             text = replace(text, 'qCtx.SetResponse(cachedResp)',
                            'qCtx.SetResponse(cachedResp)\n\t\tdnsfilter.CacheResult(qCtx, cachedResp, lazyHit)')
@@ -80,9 +94,23 @@ def patch(source):
             text = replace(text, 'type Forward struct {', 'type Forward struct {\n\ttag string')
             text = replace(text, 'f := &Forward{', 'f := &Forward{\n\t\ttag: opt.MetricsTag,')
             text = replace(text, 'queryTimeout := defaultQueryTimeout',
-                           'started := dnsfilter.ForwardStart(qCtx)\n\tqueryTimeout := defaultQueryTimeout')
+                           '''if f.tag == "cn_test" {
+		upstreams := make([]dnsfilter.CNUpstream, 0, len(us))
+		for u := range us {
+			u := u
+			upstreams = append(upstreams, dnsfilter.CNUpstream{
+				Addr: u.cfg.Addr,
+				Exchange: func(exCtx context.Context, m *dns.Msg) (*dns.Msg, error) {
+					return u.ExchangeContext(exCtx, m)
+				},
+			})
+		}
+		return dnsfilter.RunCNForward(ctx, qCtx, upstreams, f.args.QTime, defaultQueryTimeout, f.args.Flush > 0, f.flushDomain)
+	}
+	started := dnsfilter.ForwardStart(qCtx)
+	queryTimeout := defaultQueryTimeout''')
             text = replace(text, 'return r, nil',
-                           'dnsfilter.ForwardResult(qCtx, started, r, f.tag, u.cfg.Addr)\n\t\t\t\treturn r, nil')
+                           'if f.tag == "local_unbound" && r.Rcode == dns.RcodeSuccess { dnsfilter.ObserveCNAEvidence(qCtx, r) }\n\t\t\t\tdnsfilter.ForwardResult(qCtx, started, r, f.tag, u.cfg.Addr)\n\t\t\t\treturn r, nil')
             text = replace(text, 'es := new(utils.Errors)', 'var failure dnsfilter.Failure\n\tes := new(utils.Errors)')
             text = replace(text, 'es.Append(&upstreamErr{',
                            'failure.Add(started, f.tag, u.cfg.Addr, nil, err)\n\t\t\t\tes.Append(&upstreamErr{')
@@ -92,6 +120,14 @@ def patch(source):
                 raise ValueError('Frozen MosDNS forward failure paths changed')
             text = text.replace('return nil, es', 'failure.Store(qCtx, started); return nil, es')
         path.write_text(text, encoding='utf-8', newline='\n')
+    flushd = source / 'plugin/server/flushd_server/flushd_server.go'
+    ftext = flushd.read_text(encoding='utf-8')
+    ftext = replace(ftext, '"github.com/IrineSistiana/mosdns/v5/coremain"',
+                    '"github.com/IrineSistiana/mosdns/v5/coremain"\n\t"github.com/IrineSistiana/mosdns/v5/pkg/dnsfilter"')
+    if ftext.count('dns.Exchange(m, dnsServer)') != 2:
+        raise ValueError('Frozen MosDNS flushd server changed')
+    ftext = ftext.replace('dns.Exchange(m, dnsServer)', 'dns.Exchange(m, dnsfilter.RawDNSAddr())')
+    flushd.write_text(ftext, encoding='utf-8', newline='\n')
     # Bind evidence at the action's response assignment, never at a qtype
     # matcher or on entry to the dual selector (it can pass the original on).
     for plugin, file in (('hosts', 'hosts'), ('sequence', 'built_in'), ('dual_selector', 'dual_selector')):

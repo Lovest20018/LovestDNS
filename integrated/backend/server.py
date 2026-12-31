@@ -25,7 +25,7 @@ from software_update import register as register_software_update
 app = base.app
 if os.environ.get("SUITE_DIST_DIR"):
     app.static_folder = os.environ["SUITE_DIST_DIR"]
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 STATE_DIR = Path(os.environ.get("SUITE_STATE_DIR", "/var/lib/lovestdns"))
 RUN_DIR = Path(os.environ.get("SUITE_RUN_DIR", "/run/lovestdns"))
 history = History(STATE_DIR)

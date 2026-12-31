@@ -15,6 +15,10 @@ SLOW_THRESHOLD_MS = 1000
 SQLITE_FULL = getattr(sqlite3, 'SQLITE_FULL', 13)
 
 
+class CompactionError(sqlite3.OperationalError):
+    """Raised when rows were cleared but physical file compaction did not finish."""
+
+
 def _is_sqlite_full(exc):
     code = getattr(exc, 'sqlite_errorcode', None)
     if code is not None:
@@ -26,6 +30,16 @@ MAX_AGE = 24 * 3600
 # Keep a second database-sized budget for a full transaction in WAL mode.
 DATABASE_BYTES = 96 * 1024 * 1024
 STORAGE_BYTES = 200 * 1024 * 1024
+CAPACITY_TIERS = {
+    'standard': (MAX_ROWS, MAX_AGE, DATABASE_BYTES, STORAGE_BYTES),
+    'large': (200000, 48 * 3600, 192 * 1024 * 1024, 400 * 1024 * 1024),
+    'xlarge': (400000, 72 * 3600, 384 * 1024 * 1024, 800 * 1024 * 1024),
+}
+
+
+def capacity_limits(env=None):
+    tier = ((env or {}).get('QUERY_RECORD_CAPACITY') or '').strip().lower()
+    return CAPACITY_TIERS.get(tier, CAPACITY_TIERS['standard'])
 PAGE_BYTES = 4096
 WAL_FRAME_BYTES = PAGE_BYTES + 24
 WAL_HEADER_BYTES = 32
@@ -75,7 +89,7 @@ def source_literals(addresses):
 
 
 class Store:
-    def __init__(self, directory, max_rows=MAX_ROWS, max_age=MAX_AGE, max_bytes=DATABASE_BYTES):
+    def __init__(self, directory, max_rows=MAX_ROWS, max_age=MAX_AGE, max_bytes=DATABASE_BYTES, storage_bytes=None):
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         if directory.is_symlink():
             raise ValueError('query_directory_is_link')
@@ -86,6 +100,7 @@ class Store:
             raise ValueError('query_database_exceeds_limit')
         self.lock = threading.RLock()
         self.max_rows, self.max_age, self.max_bytes = max_rows, max_age, max_bytes
+        self.storage_bytes = STORAGE_BYTES if storage_bytes is None else storage_bytes
         self.page_limit = max_bytes // PAGE_BYTES
         self.wal_path = self.path.with_suffix('.sqlite-wal')
         self.wal_autocheckpoint = max(1, min(64, self.page_limit // 4))
@@ -94,7 +109,7 @@ class Store:
         # plus space for SQLite's shared-memory WAL index.
         transaction_bytes = WAL_HEADER_BYTES + self.page_limit * WAL_FRAME_BYTES
         self.wal_headroom = min(4 * self.wal_retain_bytes,
-                                STORAGE_BYTES - max_bytes - transaction_bytes - WAL_INDEX_RESERVE)
+                                self.storage_bytes - max_bytes - transaction_bytes - WAL_INDEX_RESERVE)
         if self.wal_headroom < 0:
             raise ValueError('query_database_exceeds_limit')
         self._writer = None
@@ -635,13 +650,28 @@ class Store:
             self.row_count = 0
             self.has_retention = True
             self._ensure_optional_schema(db)
+            # Reclaim freed pages and truncate WAL so clearing allows shrinking
+            # capacity tiers or downgrading without exceeding smaller limits.
+            # Never swallow compaction failures; if a checkpoint is busy while
+            # the database still exceeds the standard limit, fail loudly so
+            # callers know downgrade is not yet safe.
+            try:
+                db.execute('VACUUM')
+                busy, _, _ = db.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()
+            except sqlite3.Error as exc:
+                raise CompactionError('query_database_compact_failed') from exc
+            if busy:
+                if self.path.stat().st_size > min(self.max_bytes, DATABASE_BYTES):
+                    raise CompactionError('query_database_compact_busy')
+                return {'compacted': False, 'compact_reason': 'busy'}
+            return {'compacted': True, 'compact_reason': None}
 
     def summary(self):
         # The writer publishes the count after each commit. Sampling it here
         # lets status remain responsive while SQLite is writing the next batch.
         return {'retained_rows': self.row_count, 'database_bytes': self.path.stat().st_size,
                 'limits': {'retention_seconds': self.max_age, 'rows': self.max_rows,
-                           'storage_bytes': STORAGE_BYTES, 'database_bytes': self.max_bytes}}
+                           'storage_bytes': self.storage_bytes, 'database_bytes': self.max_bytes}}
 
 
 def rank(counts):

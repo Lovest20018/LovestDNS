@@ -29,10 +29,21 @@ export const failureReasons = {
 };
 export const failureResults = { nxdomain: '域名不存在（NXDOMAIN）', empty: '空应答（NOERROR）', missing: '未观察到应答', other: '其他应答' };
 const channels = { ...resolutionLabels, multiple: '多个通道', unknown: '通道未知' };
+export const responseOriginLabels = {
+  upstream: '上游真实应答', policy: '本地策略生成', cache: '内存缓存命中', failure_synthesized: '转发失败兜底',
+};
+export const checkResultLabels = {
+  private: '命中私网地址', forward: '已转自定义上游', negative: '否定或空应答', timeout: '超时提前转发', failed: '检查上游失败',
+};
+export const cnAAAAShadowLabels = {
+  hit: '命中纯国内 A 证据（影子）', miss: '未命中纯国内 A 证据（影子）',
+};
 type Reason = keyof typeof failureReasons;
 type Failure = { reason: Exclude<Reason, 'unknown'>; channel: keyof typeof channels; code?: number };
 type Resolution = { route: Route; upstream_ms?: number; trigger?: Trigger; failure?: Failure;
-  auto_check_ms?: number; prefer_ipv4_ms?: number; check_timeout?: true };
+  auto_check_ms?: number; prefer_ipv4_ms?: number; check_timeout?: true;
+  check_result?: keyof typeof checkResultLabels; response_origin?: keyof typeof responseOriginLabels;
+  cn_negative_votes?: number; raw_wait_ms?: number; cn_aaaa_shadow?: keyof typeof cnAAAAShadowLabels };
 
 export function failureLabel(trace: Resolution) {
   const f = trace.failure;
@@ -123,10 +134,19 @@ export function validResolution(value: unknown) {
       || (f.code !== undefined && (f.reason !== 'rejected' || !number(f.code) || !Number.isInteger(f.code) || f.code > 4095))) return false;
   }
   return object(value) && routeName(value.route)
-    && Object.keys(value).every(k => ['route', 'upstream_ms', 'failure', 'trigger', 'auto_check_ms', 'prefer_ipv4_ms', 'check_timeout'].includes(k))
+    && Object.keys(value).every(k => ['route', 'upstream_ms', 'failure', 'trigger', 'auto_check_ms', 'prefer_ipv4_ms', 'check_timeout', 'check_result', 'response_origin', 'cn_negative_votes', 'raw_wait_ms', 'cn_aaaa_shadow'].includes(k))
     && (value.auto_check_ms === undefined || duration(value.auto_check_ms))
     && (value.prefer_ipv4_ms === undefined || duration(value.prefer_ipv4_ms))
+    && (value.raw_wait_ms === undefined || ['cn_fallback', 'unbound_raw', 'forward_failed'].includes(value.route) && duration(value.raw_wait_ms))
     && (value.check_timeout === undefined || value.check_timeout === true && duration(value.auto_check_ms))
+    && (value.check_result === undefined || typeof value.check_result === 'string' && Object.hasOwn(checkResultLabels, value.check_result) && duration(value.auto_check_ms))
+    && (value.response_origin === undefined || typeof value.response_origin === 'string' && Object.hasOwn(responseOriginLabels, value.response_origin)
+      && (isCacheRoute(value.route) ? value.response_origin === 'cache'
+        : isLocalRoute(value.route) ? value.response_origin === 'policy'
+        : value.route === 'forward_failed' ? ['failure_synthesized', 'upstream'].includes(value.response_origin)
+        : value.response_origin === 'upstream'))
+    && (value.cn_negative_votes === undefined || ['cn_fallback', 'unbound_raw', 'forward_failed'].includes(value.route) && number(value.cn_negative_votes) && Number.isInteger(value.cn_negative_votes) && value.cn_negative_votes >= 1 && value.cn_negative_votes <= 16)
+    && (value.cn_aaaa_shadow === undefined || typeof value.cn_aaaa_shadow === 'string' && Object.hasOwn(cnAAAAShadowLabels, value.cn_aaaa_shadow))
     && (value.trigger === undefined || !noUpstream(value.route) && typeof value.trigger === 'string' && Object.hasOwn(triggerLabels, value.trigger))
     && (noUpstream(value.route) ? value.upstream_ms === undefined : duration(value.upstream_ms));
 }

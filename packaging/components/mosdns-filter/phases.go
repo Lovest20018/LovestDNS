@@ -14,12 +14,52 @@ var phaseKey = query_context.RegKey()
 type phaseTimes struct {
 	check, prefer *float64
 	timeout       bool
+	checkResult   string
+	cnAAAAShadow  string
 }
 
 func phases(q *query_context.Context) phaseTimes {
 	v, _ := q.GetValue(phaseKey)
 	p, _ := v.(phaseTimes)
 	return p
+}
+
+func SetCheckResult(q *query_context.Context, result string) {
+	if q == nil || result == "" {
+		return
+	}
+	if _, tracked := q.GetValue(traceKey); !tracked {
+		return
+	}
+	p := phases(q)
+	p.checkResult = result
+	q.StoreValue(phaseKey, p)
+}
+
+func SetCNAAAAShadow(q *query_context.Context, shadow string) {
+	if q == nil || shadow == "" {
+		return
+	}
+	if _, tracked := q.GetValue(traceKey); !tracked {
+		return
+	}
+	p := phases(q)
+	p.cnAAAAShadow = shadow
+	q.StoreValue(phaseKey, p)
+}
+
+func hasWantedAnswer(q *query_context.Context) bool {
+	r := q.R()
+	if r == nil || len(q.Q().Question) != 1 {
+		return false
+	}
+	qt := q.Q().Question[0].Qtype
+	for _, rr := range r.Answer {
+		if rr.Header().Rrtype == qt {
+			return true
+		}
+	}
+	return false
 }
 
 // This interval includes concurrent A and AAAA work. It is not additive.
@@ -53,6 +93,16 @@ func RunCheck(ctx context.Context, q *query_context.Context, budget int, exec fu
 		if !started.IsZero() {
 			ms := float64(time.Since(started).Microseconds()) / 1000
 			p.check = &ms
+			switch {
+			case timedOut:
+				p.checkResult = "timeout"
+			case q.R() == nil:
+				p.checkResult = "failed"
+			case q.R().Rcode != dns.RcodeSuccess || !hasWantedAnswer(q):
+				p.checkResult = "negative"
+			default:
+				p.checkResult = "forward"
+			}
 		}
 		q.StoreValue(phaseKey, p)
 	}

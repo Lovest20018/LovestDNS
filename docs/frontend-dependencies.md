@@ -11,7 +11,7 @@ LovestDNS 前端源码、严格 TypeScript 配置、`package.json` 与 `package-
 ## 依赖审计策略
 
 - 审计仅放行锁定开发依赖 `picomatch 4.0.7` 对应的 [GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)，且校验所有受影响节点均属于开发依赖、传递链全部源自该公告。构建来源清单的 `accepted_build_advisories` 字段会记录放行情况；上游修复后应升级锁文件并移除例外。
-- 开发工具链通过 `overrides` 将 `minimatch` 固定在 `11.0.10`（配合 `cross-spawn 7.1.2`）以消除 [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249)，同时避免回退 ESLint 与 TypeScript 主版本；待上游工具链自带安全版本后可移除覆盖项。
+- 开发工具链通过 `overrides` 将 `minimatch` 固定在 `11.0.31`（配合 `cross-spawn 7.1.2`）以消除 [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) 等已知构建依赖告警，同时避免回退 ESLint 与 TypeScript 主版本；待上游工具链自带安全版本后可移除覆盖项。
 
 ## 来源清单校验
 

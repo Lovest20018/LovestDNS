@@ -136,7 +136,9 @@ def boot_env(server):
     try:
         values = json.loads((server.RUN_DIR / "core-env.json").read_text())
         visible = base.RUNTIME_ENV_KEYS | {"DNSPORT", "DNS_SERVERNAME", "UPDATE", "SERVER_IP", "SOCKS5",
-            "EXPIRED_FLUSH", "CUSTOM_FORWARD_TTL", "AUTO_FORWARD", "AUTO_FORWARD_CHECK", "AUTO_CHECK_TIMEOUT_MS", "STALE_WAIT_MS", "USE_HOSTS",
+            "EXPIRED_FLUSH", "CUSTOM_FORWARD_TTL", "AUTO_FORWARD", "AUTO_FORWARD_CHECK", "AUTO_CHECK_TIMEOUT_MS",
+            "STALE_WAIT_MS", "RAW_STALE_WAIT_MS", "FORWARD_STALE_WAIT_MS", "RAW_STALE_MAX_AGE",
+            "QUERY_RECORD_CAPACITY", "USE_HOSTS",
             "HTTP_FILE", "SHUFFLE", "ADDINFO", "SAFEMODE", "QUERY_TIME"}
         return {key: values[key] for key in visible if key in values and isinstance(values[key], str)}
     except (OSError, ValueError):

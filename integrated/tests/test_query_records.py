@@ -596,7 +596,10 @@ def test_full_legacy_database_recovers_schema_after_space_is_freed(tmp_path, mon
         assert store.recent(response='REFUSED', decision='block')['events'] == expected
         store.append([kept])
         assert store.recent(decision='block')['events'] == [dict(kept, sequence=total + 1), *expected]
-        assert store.path.stat().st_size == 128 * 1024
+        if operation == 'clear':
+            assert store.path.stat().st_size < 128 * 1024
+        else:
+            assert store.path.stat().st_size == 128 * 1024
         assert sum(path.stat().st_size for path in tmp_path.glob('events.sqlite*')) <= STORAGE_BYTES
 
 
@@ -1263,10 +1266,113 @@ def test_summary_checks_optional_timing_contract(client, monkeypatch, tmp_path):
 
 def test_phase_evidence_is_bounded_and_optional():
     base = dict(route='custom_forward', upstream_ms=2, trigger='auto_forward')
-    for row in [base, dict(base, auto_check_ms=302, prefer_ipv4_ms=310, check_timeout=True),
-                dict(route='local_policy', prefer_ipv4_ms=12)]:
+    for row in [base, dict(base, auto_check_ms=302, prefer_ipv4_ms=310, check_timeout=True, check_result='timeout', response_origin='upstream'),
+                dict(route='cn_fallback', upstream_ms=14, trigger='cn_fallback', response_origin='upstream', cn_negative_votes=2, raw_wait_ms=12.5),
+                dict(route='forward_failed', upstream_ms=2000, trigger='cn_fallback', response_origin='failure_synthesized',
+                     failure={'reason': 'timeout', 'channel': 'multiple'}),
+                dict(route='local_policy', prefer_ipv4_ms=12, response_origin='policy', cn_aaaa_shadow='hit')]:
         assert filter_events.resolution(row) == row
     for extra in [dict(check_timeout=True), dict(auto_check_ms=True), dict(prefer_ipv4_ms=-1),
-                  dict(auto_check_ms=30001), dict(auto_check_ms=300, check_timeout=1)]:
+                  dict(auto_check_ms=30001), dict(auto_check_ms=300, check_timeout=1),
+                  dict(check_result='private'), dict(auto_check_ms=10, check_result='bogus'),
+                  dict(response_origin='unknown'), dict(response_origin='cache'), dict(response_origin='failure_synthesized'),
+                  dict(cn_negative_votes=0), dict(cn_negative_votes=17),
+                  dict(cn_negative_votes=True), dict(raw_wait_ms=-1), dict(cn_aaaa_shadow='maybe')]:
         with pytest.raises(ValueError):
             filter_events.resolution(dict(base, **extra))
+    for bad in [
+        dict(route='mosdns_cache', response_origin='failure_synthesized'),
+        dict(route='mosdns_cache', response_origin='upstream'),
+        dict(route='local_policy', response_origin='upstream'),
+        dict(route='local_policy', raw_wait_ms=1.0),
+        dict(route='mosdns_cache', cn_negative_votes=2),
+        dict(route='dnscrypt', upstream_ms=10, cn_negative_votes=2),
+        dict(route='dnscrypt', upstream_ms=10, raw_wait_ms=5.0),
+        dict(route='forward_failed', upstream_ms=10, response_origin='policy'),
+    ]:
+        with pytest.raises(ValueError):
+            filter_events.resolution(bad)
+
+
+def test_query_store_capacity_tiers_scale_storage_budget(tmp_path):
+    from runtime.query_store import CAPACITY_TIERS, capacity_limits
+    assert capacity_limits({}) == CAPACITY_TIERS['standard']
+    assert capacity_limits({'QUERY_RECORD_CAPACITY': 'unknown'}) == CAPACITY_TIERS['standard']
+    large = capacity_limits({'QUERY_RECORD_CAPACITY': 'large'})
+    assert large == (200000, 48 * 3600, 192 * 1024 * 1024, 400 * 1024 * 1024)
+    with closing(Store(tmp_path / 'large', *large)) as store:
+        limits = store.summary()['limits']
+        assert limits['rows'] == 200000 and limits['retention_seconds'] == 48 * 3600
+        assert limits['database_bytes'] == 192 * 1024 * 1024 and limits['storage_bytes'] == 400 * 1024 * 1024
+    # Enlarging max_bytes without enlarging storage_bytes must still be rejected.
+    with pytest.raises(ValueError, match='query_database_exceeds_limit'):
+        Store(tmp_path / 'bad', max_bytes=192 * 1024 * 1024)
+    # Filling beyond a smaller limit blocks downgrade until clear() compacts the file.
+    shrink_dir = tmp_path / 'shrink'
+    with closing(Store(shrink_dir, max_rows=2000, max_age=3600, max_bytes=256 * 1024, storage_bytes=1024 * 1024)) as store:
+        now = time.time()
+        batch = [dict(id=f'e:{i}', observed_at=now + i * 1e-4, response_at=now + i * 1e-4,
+                      source_ip='192.0.2.1', source_port=50000 + i % 1000, entry_address='192.0.2.2', entry_port=53,
+                      component='mosdns', transport='udp', domain=f'd{i:04d}.example.test.', qtype=1, qclass=1,
+                      record_type='A', same_key_packets=1, outcome='response_observed', rcode='NOERROR',
+                      rcode_value=0, answer_count=1, addresses=['192.0.2.9'], addresses_complete=True,
+                      truncated=False, elapsed_ms=1.0, branch=None, cache_hit=None,
+                      timing_scope='mosdns_entry_processing') for i in range(400)]
+        for offset in range(0, len(batch), 100):
+            store.append(batch[offset:offset + 100])
+        with store._write_connection() as db:
+            db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+        assert store.path.stat().st_size > 128 * 1024
+    with pytest.raises(ValueError, match='query_database_exceeds_limit'):
+        Store(shrink_dir, max_rows=2000, max_age=3600, max_bytes=128 * 1024, storage_bytes=1024 * 1024)
+    with closing(Store(shrink_dir, max_rows=2000, max_age=3600, max_bytes=256 * 1024, storage_bytes=1024 * 1024)) as store:
+        store.clear()
+        assert store.path.stat().st_size < 128 * 1024
+    with closing(Store(shrink_dir, max_rows=2000, max_age=3600, max_bytes=128 * 1024, storage_bytes=1024 * 1024)) as shrunk:
+        assert shrunk.recent()['events'] == []
+
+
+def test_query_store_clear_reports_vacuum_and_checkpoint_busy_failures(tmp_path, monkeypatch):
+    from runtime import query_store
+    from runtime.query_recorder import QueryRetry, Recorder
+    from runtime.query_store import CompactionError
+
+    # 1) Simulated VACUUM failure must raise CompactionError (never silently pass).
+    fail_mode = {'vacuum': True, 'busy': False}
+    real_connect = sqlite3.connect
+
+    class FaultyConnection(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if sql == 'VACUUM' and fail_mode['vacuum']:
+                raise sqlite3.OperationalError('disk full during vacuum')
+            if sql == 'PRAGMA wal_checkpoint(TRUNCATE)' and fail_mode['busy']:
+                return super().execute('SELECT 1, 0, 0')
+            return super().execute(sql, *args)
+
+    monkeypatch.setattr(sqlite3, 'connect', lambda *a, **kw: real_connect(*a, factory=FaultyConnection, **kw))
+    d1 = tmp_path / 'rec1'
+    d1.mkdir()
+    recorder = Recorder(d1, d1)
+    try:
+        with pytest.raises(CompactionError, match='query_database_compact_failed'):
+            recorder.store.clear()
+        with pytest.raises(QueryRetry, match='物理收缩未完成'):
+            recorder.request({'operation': 'clear'})
+        # 2) Busy WAL checkpoint on a small DB reports compacted=False; on an oversized DB
+        #    (> standard limit) it raises CompactionError -> QueryRetry.
+        fail_mode['vacuum'] = False
+        fail_mode['busy'] = True
+        assert recorder.store.clear() == {'compacted': False, 'compact_reason': 'busy'}
+        status_busy = recorder.request({'operation': 'clear'})
+        assert status_busy['compacted'] is False and status_busy['compact_reason'] == 'busy'
+        monkeypatch.setattr(query_store, 'DATABASE_BYTES', 4096)
+        with pytest.raises(CompactionError, match='query_database_compact_busy'):
+            recorder.store.clear()
+        with pytest.raises(QueryRetry, match='物理收缩未完成'):
+            recorder.request({'operation': 'clear'})
+        # 3) Clearing succeeds cleanly and reports compacted=True once transient busy/failure clears.
+        fail_mode['busy'] = False
+        status = recorder.request({'operation': 'clear'})
+        assert status['retained_rows'] == 0 and status['compacted'] is True and status['compact_reason'] is None
+    finally:
+        recorder.store.close()

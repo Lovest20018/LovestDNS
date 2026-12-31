@@ -17,7 +17,7 @@ from runtime.atomic_io import atomic_json
 from runtime.filter_events import CoreEvents, ROUTE_FILTERS, TRIGGERS
 from runtime.ipc_server import BoundedUnixStreamServer
 from runtime.query_capture import PacketSocket, local_addresses
-from runtime.query_store import MAX_AGE, Store
+from runtime.query_store import CompactionError, MAX_AGE, Store, capacity_limits
 from runtime.query_wire import Correlator, MAX_PENDING, MAX_STREAMS, WAIT_SECONDS
 from runtime import source_neighbors, source_observations
 from runtime.source_devices import (BINDING_REVISION, DEVICE_CHANGED, DEVICE_ID, SourceConflict, address_owners,
@@ -175,7 +175,9 @@ class Recorder:
                 raise ValueError('invalid_query_settings')
             settings = json.loads(self.settings.read_text())
             self.enabled = validate_request({'operation': 'configure', **settings})['enabled']
-        self.store = Store(state / 'queries')
+        max_rows, max_age, max_bytes, storage_bytes = capacity_limits(os.environ)
+        self.store = Store(state / 'queries', max_rows=max_rows, max_age=max_age,
+                           max_bytes=max_bytes, storage_bytes=storage_bytes)
         self.core_events = CoreEvents(self)
         self.core_active = False
         self.summary_slot = threading.BoundedSemaphore(1)
@@ -245,11 +247,19 @@ class Recorder:
                     self.observations.active.clear()
                     self.clearing = True
                 try:
-                    self.store.clear()
+                    compact = None
+                    compact_error = None
+                    try:
+                        compact = self.store.clear()
+                    except CompactionError as exc:
+                        compact_error = exc
                     source_observations.clear(self.state)
+                    if compact_error is not None:
+                        raise QueryRetry('查询记录已清空，但数据库物理收缩未完成（可能有活动读取或空间受限），暂不可降档，请稍后重试清空') from compact_error
                 finally:
                     with self.lock:
                         self.clearing = False
+                return {**self.status(), **(compact or {})}
         elif op == 'recent':
             device_id = request.pop('device_id', None)
             if device_id is not None:

@@ -50,7 +50,9 @@ RestrictRealtime=true
 SystemCallArchitectures=native'''
 
 DNS_KEYS = {'TZ', 'CNAUTO', 'CNFALL', 'CN_TRACKER', 'USE_HOSTS', 'IPV6', 'SOCKS5', 'SERVER_IP',
-            'CUSTOM_FORWARD', 'CUSTOM_FORWARD_TTL', 'AUTO_FORWARD', 'AUTO_FORWARD_CHECK', 'AUTO_CHECK_TIMEOUT_MS', 'STALE_WAIT_MS', 'USE_MARK_DATA',
+            'CUSTOM_FORWARD', 'CUSTOM_FORWARD_TTL', 'AUTO_FORWARD', 'AUTO_FORWARD_CHECK', 'AUTO_CHECK_TIMEOUT_MS',
+            'STALE_WAIT_MS', 'RAW_STALE_WAIT_MS', 'FORWARD_STALE_WAIT_MS', 'RAW_STALE_MAX_AGE',
+            'QUERY_RECORD_CAPACITY', 'USE_MARK_DATA',
             'RULES_TTL', 'HTTP_FILE', 'QUERY_TIME', 'ADDINFO', 'SHUFFLE', 'EXPIRED_FLUSH', 'SAFEMODE', 'UPDATE',
             'DNS_SERVERNAME', 'INTERNAL_PORT_BASE', 'REDIS_MAXMEMORY_MB'}
 # Legacy keys are discarded on upgrade. Rollback retains the original service.env.
@@ -242,6 +244,12 @@ def validate_config(config):
     if redis_mb and (not redis_mb.isdigit()
                      or not 16 <= int(redis_mb) <= min(32768, int(config['MEMORY_MAX_MB']) // 2)):
         raise ValueError('Invalid REDIS_MAXMEMORY_MB')
+    qcap = config.get('QUERY_RECORD_CAPACITY', '').strip()
+    if qcap and qcap not in {'standard', 'large', 'xlarge'}:
+        raise ValueError('Invalid QUERY_RECORD_CAPACITY')
+    stale_age = config.get('RAW_STALE_MAX_AGE', '').strip()
+    if stale_age and stale_age != '0' and (not stale_age.isdigit() or not 60 <= int(stale_age) <= 604800):
+        raise ValueError('Invalid RAW_STALE_MAX_AGE')
 
 
 def verify_package(package):

@@ -68,6 +68,8 @@ plugins:
 #cnfall    type: forward
 #cnfall    args:
 #cnfall      concurrent: 3
+#cnfall      qtime: 3
+#flushd_un_yes#cnfall      flush: 1
 #cnfall      upstreams:
 #cnfall        - addr: "udp://127.0.0.1:5301"
 #cnfall        - addr: "udp://223.5.5.5"
@@ -79,14 +81,6 @@ plugins:
       allowcode: 23
       upstreams:
         - addr: "udp://127.0.0.1:5301"
-
-#cnfall  - tag: local_unbound_fall
-#cnfall    type: forward
-#cnfall    args:
-#cnfall      qtime: 3
-#flushd_un_yes#cnfall      flush: 1
-#cnfall      upstreams:
-#cnfall        - addr: "udp://127.0.0.1:5301"
 
 #customforward-seted  - tag: force_forward
 #customforward-seted    type: forward
@@ -196,13 +190,6 @@ plugins:
 #addinfo#ttl_rule_ok        - exec: addinfo force_ttl_rules
 #ttl_rule_ok        - exec: goto accept
 
-#cnfall  - tag: try_cn_fall
-#cnfall    type: sequence
-#cnfall    args:
-#cnfall        - exec: drop_resp
-#cnfall        - exec: $cn_test
-#cnfall#addinfo        - exec: addinfo try_cn_fall
-
 #autoforward-yes#autoforward-check  - tag: try_auto_check
 #autoforward-yes#autoforward-check    type: sequence
 #autoforward-yes#autoforward-check    args:
@@ -285,10 +272,10 @@ plugins:
 #global_mark_yes        - matches: qname $global_mark
 #global_mark_yes          exec: jump f_global_mark
 
+#global_mark_yes#cnfall        - matches: qname $cn_mark
+#global_mark_yes#cnfall          exec: suite_mark_cn
 #nofall        - exec: $local_unbound
-#cnfall        - exec: $local_unbound_fall
-#cnfall        - matches: "!rcode 0"
-#cnfall          exec: jump try_cn_fall
+#cnfall        - exec: $cn_test
 #global_mark_yes#addinfo        - exec: addinfo cn_mark
 #global_mark_yes        - matches: qname $cn_mark
 #global_mark_yes          exec: goto accept
@@ -328,6 +315,7 @@ plugins:
         - exec: cache {MSCACHE}
         - matches: has_wanted_ans
           exec: goto respond
+        - exec: drop_resp
         - exec: jump main_sequence
 
   - tag: udp_server

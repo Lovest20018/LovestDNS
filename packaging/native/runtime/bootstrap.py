@@ -74,8 +74,18 @@ def unbound(core, text, env, sizing, address, role):
     flags = ["lowrmem" if sizing["safemem"] else "safemem", "RAWDNS" if raw else "CNAUTO"]
     if values["SERVER_IP"]:
         flags.append("serverip-enable")
-    wait = env.get("STALE_WAIT_MS")
+    wait_fallback = env.get("STALE_WAIT_MS")
+    wait_key = "RAW_STALE_WAIT_MS" if raw else "FORWARD_STALE_WAIT_MS"
+    wait = env.get(wait_key) or wait_fallback
     values["STALE_WAIT_MS"] = wait if wait in ("500", "1000", "1800") else "1800"
+    if raw:
+        max_age = str(env.get("RAW_STALE_MAX_AGE", "")).strip()
+        if max_age == "0" or (max_age.isdigit() and 60 <= int(max_age) <= 604800):
+            values["STALE_MAX_AGE"] = max_age
+        else:
+            values["STALE_MAX_AGE"] = "86400"
+    else:
+        values["STALE_MAX_AGE"] = "0"
     if sizing["FDLIM"] > 1:
         kind = "r" if raw else "f"
         result = eat(core, "calc", sizing["nofile"], sizing["REALCORES"], kind)

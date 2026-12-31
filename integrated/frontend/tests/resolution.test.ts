@@ -85,8 +85,24 @@ test('elapsed filter and explicit hour presets survive the diagnostic URL and pa
 
 test('phase durations are optional and bounded, timeout requires a check', () => {
   const base = { route: 'custom_forward', upstream_ms: 5, trigger: 'auto_forward' };
-  assert.equal(validResolution({ ...base, auto_check_ms: 302, check_timeout: true, prefer_ipv4_ms: 312 }), true);
+  assert.equal(validResolution({ ...base, auto_check_ms: 302, check_timeout: true, check_result: 'timeout', response_origin: 'upstream', prefer_ipv4_ms: 312 }), true);
+  assert.equal(validResolution({ route: 'cn_fallback', upstream_ms: 14, trigger: 'cn_fallback', response_origin: 'upstream', cn_negative_votes: 2, raw_wait_ms: 11.2 }), true);
+  assert.equal(validResolution({ route: 'local_policy', prefer_ipv4_ms: 12, response_origin: 'policy', cn_aaaa_shadow: 'hit' }), true);
   assert.equal(validResolution({ ...base, check_timeout: true }), false);
+  assert.equal(validResolution({ ...base, check_result: 'timeout' }), false);
+  assert.equal(validResolution({ ...base, response_origin: 'bogus' }), false);
+  assert.equal(validResolution({ ...base, response_origin: 'cache' }), false);
+  assert.equal(validResolution({ route: 'mosdns_cache', response_origin: 'failure_synthesized' }), false);
+  assert.equal(validResolution({ route: 'mosdns_cache', response_origin: 'cache' }), true);
+  assert.equal(validResolution({ route: 'local_policy', response_origin: 'upstream' }), false);
+  assert.equal(validResolution({ route: 'local_policy', raw_wait_ms: 1 }), false);
+  assert.equal(validResolution({ route: 'mosdns_cache', cn_negative_votes: 2 }), false);
+  assert.equal(validResolution({ route: 'dnscrypt', upstream_ms: 10, cn_negative_votes: 2 }), false);
+  assert.equal(validResolution({ route: 'dnscrypt', upstream_ms: 10, raw_wait_ms: 5 }), false);
+  assert.equal(validResolution({ ...base, cn_negative_votes: 0 }), false);
+  assert.equal(validResolution({ ...base, cn_negative_votes: 17 }), false);
+  assert.equal(validResolution({ ...base, raw_wait_ms: -1 }), false);
+  assert.equal(validResolution({ ...base, cn_aaaa_shadow: 'unknown' }), false);
   assert.equal(validResolution({ ...base, prefer_ipv4_ms: -1 }), false);
   assert.equal(validResolution({ ...base, auto_check_ms: 30001 }), false);
 });

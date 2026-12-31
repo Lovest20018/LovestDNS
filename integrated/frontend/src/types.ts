@@ -103,7 +103,7 @@ export const ENV_VARS: EnvVar[] = [
   {
     key: 'STALE_WAIT_MS',
     label: '过期缓存应答等待',
-    description: 'Unbound 有可用过期缓存时，等待新结果的时间。缩短可减少部分慢查询，也可能更频繁返回旧地址。没有缓存时无效。',
+    description: 'Unbound 有可用过期缓存时，等待新结果的时间（同时作为递归与转发实例的默认回退值）。缩短可减少部分慢查询，也可能更频繁返回旧地址。',
     defaultValue: '1800',
     type: 'select',
     options: [
@@ -111,6 +111,43 @@ export const ENV_VARS: EnvVar[] = [
       { value: '1000', label: '1000 毫秒' },
       { value: '500', label: '500 毫秒' },
     ],
+    group: 'cn_routing',
+  },
+  {
+    key: 'RAW_STALE_WAIT_MS',
+    label: '本地递归过期等待（独立覆盖）',
+    description: '仅覆盖本地递归实例（unbound-raw）的过期缓存等待时间；关闭“覆盖”则沿用 STALE_WAIT_MS。不影响境外转发实例。',
+    defaultValue: '1800',
+    type: 'select',
+    options: [
+      { value: '1800', label: '1800 毫秒' },
+      { value: '1000', label: '1000 毫秒' },
+      { value: '500', label: '500 毫秒' },
+    ],
+    group: 'cn_routing',
+  },
+  {
+    key: 'FORWARD_STALE_WAIT_MS',
+    label: '境外转发过期等待（独立覆盖）',
+    description: '仅覆盖境外转发缓存实例（unbound-forward）的过期缓存等待时间；关闭“覆盖”则沿用 STALE_WAIT_MS。',
+    defaultValue: '1800',
+    type: 'select',
+    options: [
+      { value: '1800', label: '1800 毫秒' },
+      { value: '1000', label: '1000 毫秒' },
+      { value: '500', label: '500 毫秒' },
+    ],
+    requiresCNAUTO: true,
+    group: 'cn_routing',
+  },
+  {
+    key: 'RAW_STALE_MAX_AGE',
+    label: '本地递归过期缓存最大有效期（秒）',
+    description: '限制本地递归实例（unbound-raw）允许复用 Redis / 内存过期缓存的最大时长，默认 86400 秒（24 小时）；仅允许 0（不限制）或 60–604800 秒。',
+    defaultValue: '86400',
+    type: 'number',
+    min: 0,
+    max: 604800,
     group: 'cn_routing',
   },
   {

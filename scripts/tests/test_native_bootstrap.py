@@ -270,7 +270,18 @@ def test_private_reverse_and_negative_answers_stop_before_fallback(native):
     b, _ = native
     config = yaml.safe_load(b.mosdns(b.template(TEMPLATES, "mosdns.yaml"), dict(DEFAULTS, CNFALL="yes"), {"MSCACHE": 10}))
     plugins = {p["tag"]: p.get("args") for p in config["plugins"]}
-    assert plugins["local_unbound_fall"]["qtime"] == 3
+    assert plugins["cn_test"]["qtime"] == 3
+    assert plugins["cn_test"]["flush"] == 1
+    assert "local_unbound_fall" not in plugins and "try_cn_fall" not in plugins
+    assert plugins["check_cache"] == [
+        {"exec": "cache 10"},
+        {"matches": "has_wanted_ans", "exec": "goto respond"},
+        {"exec": "drop_resp"},
+        {"exec": "jump main_sequence"},
+    ]
+    main = plugins["main_sequence"]
+    assert {"matches": "qname $cn_mark", "exec": "suite_mark_cn"} in main
+    assert [step for step in main if step.get("exec") == "$cn_test"] == [{"exec": "$cn_test"}]
     seq = plugins["not_a_aaaa"]
     assert seq[0]["exec"] == "$local_unbound"
     assert seq[1] == {"matches": "rcode 3", "exec": "goto accept"}
@@ -343,3 +354,20 @@ def test_stale_wait_is_bounded(native, wait, expected):
         conf = b.unbound(TEMPLATES, text, dict(DEFAULTS, STALE_WAIT_MS=wait),
                          b.limits(512, 1, 1024, True), '192.0.2.5', role)
         assert re.findall(r'serve-expired-client-timeout: (.*)', conf) == [expected]
+        assert re.findall(r'serve-expired-ttl: (.*)', conf) == (['86400'] if role == 'raw' else ['0'])
+
+
+def test_split_raw_and_forward_stale_settings(native):
+    b, _ = native
+    text = b.template(TEMPLATES, 'unbound.conf')
+    env = dict(DEFAULTS, STALE_WAIT_MS='1800', RAW_STALE_WAIT_MS='500',
+               FORWARD_STALE_WAIT_MS='1000', RAW_STALE_MAX_AGE='43200')
+    raw = b.unbound(TEMPLATES, text, env, b.limits(512, 1, 1024, True), '192.0.2.5', 'raw')
+    fwd = b.unbound(TEMPLATES, text, env, b.limits(512, 1, 1024, True), '192.0.2.5', 'forward')
+    assert re.findall(r'serve-expired-client-timeout: (.*)', raw) == ['500']
+    assert re.findall(r'serve-expired-ttl: (.*)', raw) == ['43200']
+    assert re.findall(r'serve-expired-client-timeout: (.*)', fwd) == ['1000']
+    assert re.findall(r'serve-expired-ttl: (.*)', fwd) == ['0']
+    unlimited = b.unbound(TEMPLATES, text, dict(DEFAULTS, RAW_STALE_MAX_AGE='0'),
+                          b.limits(512, 1, 1024, True), '192.0.2.5', 'raw')
+    assert re.findall(r'serve-expired-ttl: (.*)', unlimited) == ['0']

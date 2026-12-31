@@ -45,24 +45,39 @@ def read_name(packet, offset):
 
 
 def parse(packet):
-    identifier, flags, qd, an, _, _ = struct.unpack('!HHHHHH', packet[:12])
+    identifier, flags, qd, an, ns, _ = struct.unpack('!HHHHHH', packet[:12])
     offset = 12
     for _ in range(qd):
         _, offset = read_name(packet, offset)
         offset += 4
-    answers = []
-    for _ in range(an):
-        name, offset = read_name(packet, offset)
-        kind, cls, ttl, size = struct.unpack('!HHIH', packet[offset:offset + 10])
-        offset += 10
-        raw = packet[offset:offset + size]
-        if len(raw) != size:
-            raise ValueError('Truncated DNS answer')
-        value = (socket.inet_ntop(socket.AF_INET if kind == 1 else socket.AF_INET6, raw) if kind in (1, 28)
-                 else read_name(packet, offset)[0] if kind == 5 else raw.hex())
-        answers.append({'name': name, 'type': kind, 'class': cls, 'ttl': ttl, 'value': value})
-        offset += size
-    return {'id': identifier, 'rcode': flags & 15, 'truncated': bool(flags & 0x200), 'answers': answers}
+    def read_rrs(count):
+        nonlocal offset
+        items = []
+        for _ in range(count):
+            name, offset = read_name(packet, offset)
+            kind, cls, ttl, size = struct.unpack('!HHIH', packet[offset:offset + 10])
+            offset += 10
+            raw = packet[offset:offset + size]
+            if len(raw) != size:
+                raise ValueError('Truncated DNS answer')
+            if kind in (1, 28):
+                value = socket.inet_ntop(socket.AF_INET if kind == 1 else socket.AF_INET6, raw)
+            elif kind == 5:
+                value = read_name(packet, offset)[0]
+            elif kind == 6:
+                mname, pos = read_name(packet, offset)
+                rname, pos = read_name(packet, pos)
+                serial, refresh, retry, expire, minimum = struct.unpack('!IIIII', packet[pos:pos + 20])
+                value = {'mname': mname, 'rname': rname, 'serial': serial, 'minimum': minimum}
+            else:
+                value = raw.hex()
+            items.append({'name': name, 'type': kind, 'class': cls, 'ttl': ttl, 'value': value})
+            offset += size
+        return items
+    answers = read_rrs(an)
+    authority = read_rrs(ns)
+    return {'id': identifier, 'rcode': flags & 15, 'truncated': bool(flags & 0x200),
+            'answers': answers, 'authority': authority}
 
 
 def exact(stream, size):
@@ -92,9 +107,23 @@ def query(port, name, *, qtype=1, timeout=2, tcp=False):
     return result
 
 
+def encode_name(name):
+    return b''.join(bytes([len(label)]) + label.encode('ascii') for label in name.rstrip('.').split('.') if label) + b'\0'
+
+
+def soa_record(zone, ttl=60, minimum=60):
+    mname = encode_name('ns1.' + zone)
+    rname = encode_name('hostmaster.' + zone)
+    rdata = mname + rname + struct.pack('!IIIII', 1, 300, 60, 3600, minimum)
+    return encode_name(zone) + struct.pack('!HHIH', 6, 1, ttl, len(rdata)) + rdata
+
+
 class Fixture:
-    def __init__(self, address='192.0.2.10', ttl=120, *, threaded_udp=True, track_questions=False):
+    def __init__(self, address='192.0.2.10', ttl=120, *, threaded_udp=True, track_questions=False,
+                 negative_soa=False, negative_cname_target=None):
         self.address, self.ttl = address, ttl
+        self.negative_soa = negative_soa
+        self.negative_cname_target = negative_cname_target
         self.counts = Counter()
         self.question_counts = Counter() if track_questions else None
         self.lock = threading.Lock()
@@ -147,8 +176,17 @@ class Fixture:
         missing = name.startswith('missing.') or (bool(name) and not name.endswith('.cache.test'))
         truncated = name.startswith('trunc.') and not tcp
         flags = 0x8583 if missing else 0x8780 if truncated else 0x8580
-        answer, answer_count = b'', 0
-        if not missing and not truncated and qtype in (1, 28):
+        answer, answer_count, authority, authority_count = b'', 0, b'', 0
+        if missing and self.negative_soa:
+            zone = '.'.join(name.rstrip('.').split('.')[-2:]) if '.' in name.rstrip('.') else name.rstrip('.')
+            if self.negative_cname_target:
+                target_wire = encode_name(self.negative_cname_target)
+                answer = b'\xc0\x0c' + struct.pack('!HHIH', 5, 1, self.ttl, len(target_wire)) + target_wire
+                answer_count = 1
+                zone = '.'.join(self.negative_cname_target.rstrip('.').split('.')[-2:])
+            authority = soa_record(zone, ttl=self.ttl, minimum=min(self.ttl, 60))
+            authority_count = 1
+        elif not missing and not truncated and qtype in (1, 28):
             value = socket.inet_aton(self.address) if qtype == 1 else socket.inet_pton(socket.AF_INET6, '2001:db8::10')
             ttl = 2 if name.startswith('short.') else self.ttl
             answer = b'\xc0\x0c' + struct.pack('!HHIH', qtype, 1, ttl, len(value)) + value
@@ -158,7 +196,9 @@ class Fixture:
                 answer = (b'\xc0\x0c' + struct.pack('!HHIH', 5, 1, ttl, len(target)) + target
                           + target + struct.pack('!HHIH', qtype, 1, ttl, len(value)) + value)
                 answer_count = 2
-        return struct.pack('!HHHHHH', int.from_bytes(packet[:2], 'big'), flags, 1, answer_count, 0, 0) + packet[12:end + 4] + answer
+        return (struct.pack('!HHHHHH', int.from_bytes(packet[:2], 'big'), flags, 1,
+                            answer_count, authority_count, 0)
+                + packet[12:end + 4] + answer + authority)
 
     def requests(self):
         with self.lock:

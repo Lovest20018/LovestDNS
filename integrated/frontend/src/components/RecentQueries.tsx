@@ -3,7 +3,7 @@ import { Fragment, memo, useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useSuiteConfig } from '../suiteContext';
 import { ApiError, suiteFetch, errorText, when } from '../suiteApi';
-import { failureLabel, isCacheRoute, isLocalRoute, recentQueries, recordingValid, resolutionLabels, routeFilterLabels, triggerLabels } from '../queryRecords';
+import { checkResultLabels, cnAAAAShadowLabels, failureLabel, isCacheRoute, isLocalRoute, recentQueries, recordingValid, resolutionLabels, responseOriginLabels, routeFilterLabels, triggerLabels } from '../queryRecords';
 import type { QueryEvent, QueryRecords, QueryRecording } from '../queryRecords';
 import { captureView, observationNote, queryAnswer, responseLabel, unobserved } from '../queryCapture';
 import { diagnosticHash, queryRecordParams } from '../diagnosticRoute';
@@ -423,8 +423,12 @@ export function QueryDetails({ id, event, route, deviceEditor, observation }: { 
         {trace?.route === 'forward_failed' && <div><dt>失败原因与通道</dt><dd>{failureLabel(trace)}</dd></div>}
         {!blocked && !cache && !(trace && isLocalRoute(trace.route)) && <div><dt>分流触发依据</dt><dd>{trace?.trigger ? triggerLabels[trace.trigger] : '未知'}</dd></div>}
         {trace?.upstream_ms !== undefined && <div><dt>转发耗时</dt><dd>{trace.upstream_ms} ms <small>upstream_ms</small></dd></div>}
-        {trace?.auto_check_ms !== undefined && <div><dt>自动转发前检查</dt><dd>{trace.auto_check_ms} ms{trace.check_timeout && ' · 超时转发'}</dd></div>}
+        {trace?.raw_wait_ms !== undefined && <div><dt>本地递归等待</dt><dd>{trace.raw_wait_ms} ms <small>raw_wait_ms</small></dd></div>}
+        {trace?.response_origin && <div><dt>应答来源</dt><dd>{responseOriginLabels[trace.response_origin]}</dd></div>}
+        {trace?.cn_negative_votes !== undefined && <div><dt>国内否定共识</dt><dd>{trace.cn_negative_votes} 路公共上游一致 NXDOMAIN</dd></div>}
+        {trace?.auto_check_ms !== undefined && <div><dt>自动转发前检查</dt><dd>{trace.auto_check_ms} ms{trace.check_result ? ` · ${checkResultLabels[trace.check_result]}` : trace.check_timeout ? ' · 超时转发' : ''}</dd></div>}
         {trace?.prefer_ipv4_ms !== undefined && <div><dt>IPv4 优先处理</dt><dd>{trace.prefer_ipv4_ms} ms <small>包含并行解析，耗时有重叠</small></dd></div>}
+        {trace?.cn_aaaa_shadow && <div><dt>国内 AAAA 影子观察</dt><dd>{cnAAAAShadowLabels[trace.cn_aaaa_shadow]}</dd></div>}
         {event.same_key_packets > 1 && <div><dt>同键请求</dt><dd>{event.same_key_packets} 次</dd></div>}
       </dl>
       <dl><div><dt>应答</dt><dd>{queryAnswer(event)}{event.truncated && " · 报文截断"}{event.outcome === 'no_response_observed' && <> · {observationNote}</>}</dd></div>

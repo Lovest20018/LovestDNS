@@ -8,8 +8,8 @@
 
 | 发行版（amd64） | 系统 Python | 本轮验证范围 |
 | --- | --- | --- |
-| Debian 12 | 3.11 | v1.1.0 正式版在独立 systemd 环境验证新装、重启、升级和回退 |
-| Debian 13 | 3.13 | v1.1.0 正式版在独立 systemd 环境验证新装、重启、升级和回退 |
+| Debian 12 | 3.11 | v1.1.1 正式版在独立 systemd 环境验证新装、重启、升级和回退 |
+| Debian 13 | 3.13 | v1.1.1 正式版在独立 systemd 环境验证新装、重启、升级和回退 |
 | Ubuntu 22.04 LTS | 3.10 | 单测与官方 Ubuntu Base 中的离线 venv |
 | Ubuntu 24.04 LTS | 3.12 | 单测与官方 Ubuntu Base 中的离线 venv |
 | Ubuntu 26.04 LTS | 3.14 | 单测与官方 Ubuntu Base 中的离线 venv |
@@ -30,17 +30,17 @@
 
 ```sh
 set -e
-curl -fL https://github.com/Lovest20018/LovestDNS/releases/download/v1.1.0/install.py -o install.py
-curl -fL https://github.com/Lovest20018/LovestDNS/releases/download/v1.1.0/install.py.sha256 -o install.py.sha256
+curl -fL https://github.com/Lovest20018/LovestDNS/releases/download/v1.1.1/install.py -o install.py
+curl -fL https://github.com/Lovest20018/LovestDNS/releases/download/v1.1.1/install.py.sha256 -o install.py.sha256
 sha256sum -c install.py.sha256
-curl -fL https://raw.githubusercontent.com/Lovest20018/LovestDNS/v1.1.0/.env.native.example -o lovestdns-install.env
+curl -fL https://raw.githubusercontent.com/Lovest20018/LovestDNS/v1.1.1/.env.native.example -o lovestdns-install.env
 chmod 600 lovestdns-install.env
 vi lovestdns-install.env
-sudo python3 install.py --version 1.1.0 --config ./lovestdns-install.env
+sudo python3 install.py --version 1.1.1 --config ./lovestdns-install.env
 sudo lovestdnsctl health
 ```
 
-根目录在线安装器 `install.py` 默认选择 `1.1.0`，按精确标签从 GitHub Release 下载 `lovestdns-native-debian-amd64.tar.gz` 及同名 `.sha256`，核对归档、清单和载荷后再调用包内安装器。可通过 `--version` 指定不含 `v` 的其他已发布版本。
+根目录在线安装器 `install.py` 默认选择 `1.1.1`，按精确标签从 GitHub Release 下载 `lovestdns-native-debian-amd64.tar.gz` 及同名 `.sha256`，核对归档、清单和载荷后再调用包内安装器。可通过 `--version` 指定不含 `v` 的其他已发布版本。
 
 仅下载并校验、不执行安装：
 
@@ -50,7 +50,7 @@ python3 install.py --download-only ./verified-release
 
 ### 离线安装
 
-从 [v1.1.0 发行页](https://github.com/Lovest20018/LovestDNS/releases/tag/v1.1.0) 下载 `install.py`、`lovestdns-native-debian-amd64.tar.gz` 及各自的 `.sha256`，复制到同一个空目录。首次安装还需带上已编辑的[同版配置样例](https://raw.githubusercontent.com/Lovest20018/LovestDNS/v1.1.0/.env.native.example)，保存为 `lovestdns-install.env`。先确认上述系统基础包已备齐。
+从 [v1.1.1 发行页](https://github.com/Lovest20018/LovestDNS/releases/tag/v1.1.1) 下载 `install.py`、`lovestdns-native-debian-amd64.tar.gz` 及各自的 `.sha256`，复制到同一个空目录。首次安装还需带上已编辑的[同版配置样例](https://raw.githubusercontent.com/Lovest20018/LovestDNS/v1.1.1/.env.native.example)，保存为 `lovestdns-install.env`。先确认上述系统基础包已备齐。
 
 ```sh
 set -e
@@ -75,7 +75,7 @@ sudo lovestdnsctl health
 ```sh
 sha256sum -c lovestdns-native-debian-amd64.tar.gz.sha256
 tar -xzf lovestdns-native-debian-amd64.tar.gz
-cd lovestdns-1.1.0
+cd lovestdns-1.1.1
 cp native.env.example /root/lovestdns-install.env
 chmod 600 /root/lovestdns-install.env
 vi /root/lovestdns-install.env
@@ -91,7 +91,7 @@ sudo python3 install.py install --config /root/lovestdns-install.env
 使用**根目录在线安装器**部署命名实例（无需 `install` 子命令）：
 
 ```sh
-sudo python3 install.py --version 1.1.0 --instance validation --config /path/to/private-test.env
+sudo python3 install.py --version 1.1.1 --instance validation --config /path/to/private-test.env
 sudo lovestdns-validationctl health
 ```
 
@@ -212,7 +212,7 @@ sudo systemctl daemon-reload
 sudo rm -rf /opt/lovestdns /etc/lovestdns /var/lib/lovestdns
 ```
 
-参见 [v1.1.0 发行说明](releases/v1.1.0.md) 和[已知限制](roadmap.md)。
+参见 [v1.1.1 发行说明](releases/v1.1.1.md) 和[已知限制](roadmap.md)。
 
 ## 查询记录和转发前检查
 

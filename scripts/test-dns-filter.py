@@ -415,10 +415,13 @@ def routing_cases(binary, work, recorder, upstream):
                 assert exchange(port, name, qtype=16 if seq == 'not_a_aaaa' else 1)['rcode'] == 0
                 trace = wait(lambda: recorder.store.recent(exact=name)['events'])[0]['resolution']
                 assert trace['route'] == route and trace.get('trigger') == trigger, (seq, trace)
-                expected_keys = {'route', 'trigger', 'upstream_ms'}
+                expected_keys = {'route', 'trigger', 'upstream_ms', 'response_origin'}
                 if seq == 'try_auto_check':
-                    expected_keys.add('auto_check_ms')
+                    expected_keys.update({'auto_check_ms', 'check_result'})
+                if route == 'unbound_raw' and tag == 'cn_test':
+                    expected_keys.add('raw_wait_ms')
                 assert set(trace) == expected_keys, (seq, trace)
+                assert trace['response_origin'] == 'upstream'
                 samples.append(trace)
             (work / 'dns-filter.sock').unlink(missing_ok=True)
         return samples
@@ -650,6 +653,7 @@ def verify(binary, baseline, blocklist, queries):
             report['restart_preserved_version'] = True
             (work / 'dns-filter.sock').unlink(missing_ok=True)
             report['routing_cases'] = routing_cases(binary, work, recorder, server.server_address[1])
+            check_cn_arbitration(binary)
         finally:
             recorder.stop()
             writer.join(timeout=5)
@@ -662,6 +666,241 @@ def verify(binary, baseline, blocklist, queries):
             parsed.pop('issues')
             report['public_list'] = {'sha256': hashlib.sha256(raw).hexdigest(), 'bytes': len(raw), **parsed}
         return report
+
+
+def check_cn_arbitration(binary):
+    """Verify B1 NXDOMAIN consensus, B2 single-Raw stagger, SERVFAIL semantics and cache drop_resp."""
+    from dns_lab import encode_name, parse as parse_wire, soa_record
+
+    def build_reply(wire, rcode, *, addr=None, cname=None, soa_zone=None, soa_class=1):
+        query = dns_message(wire)
+        ident, qtype = query['dns_id'], query['qtype']
+        ans, an, auth, ns = b'', 0, b'', 0
+        if cname:
+            target = encode_name(cname)
+            ans += b'\xc0\x0c' + struct.pack('!HHIH', 5, 1, 60, len(target)) + target
+            an += 1
+        if addr and qtype == 1:
+            raw_ip = socket.inet_pton(socket.AF_INET, addr)
+            ans += b'\xc0\x0c' + struct.pack('!HHIH', 1, 1, 60, len(raw_ip)) + raw_ip
+            an += 1
+        if soa_zone:
+            auth = soa_record(soa_zone, ttl=60, minimum=60)
+            if soa_class != 1:
+                # Patch RR CLASS right after owner wire name and type (2 bytes).
+                owner_len = len(encode_name(soa_zone))
+                auth = auth[:owner_len + 2] + struct.pack('!H', soa_class) + auth[owner_len + 4:]
+            ns = 1
+        return struct.pack('!6H', ident, 0x8180 | rcode, 1, an, ns, 0) + wire[12:] + ans + auth
+
+    class MockServer(socketserver.ThreadingUDPServer):
+        daemon_threads = True
+
+    def make_upstream(handler_fn):
+        class H(socketserver.BaseRequestHandler):
+            def handle(self):
+                wire, sock = self.request
+                q = dns_message(wire)
+                self.server.calls[q['domain']] += 1
+                reply = handler_fn(q, wire)
+                if reply is not None:
+                    try:
+                        sock.sendto(reply, self.client_address)
+                    except OSError:
+                        pass
+        srv = MockServer(('127.0.0.1', 0), H)
+        srv.calls = Counter()
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        return srv
+
+    def raw_handler(q, wire):
+        d = q['domain']
+        if d == 'ready.example.test.' or d == 'fast.cn.test.':
+            return build_reply(wire, 0, addr='192.0.2.10')
+        if d == 'slowraw.cn.test.':
+            time.sleep(.25)
+            return build_reply(wire, 0, addr='192.0.2.10')
+        if d == 'nx.cn.test.':
+            time.sleep(.9)
+            return build_reply(wire, 3, cname='dead.cdn.test.', soa_zone='cdn.test.')
+        if d == 'chsoa.cn.test.':
+            time.sleep(.15)
+            return build_reply(wire, 0, addr='192.0.2.55')
+        if d == 'unmarked.other.test.':
+            time.sleep(.08)
+            return build_reply(wire, 0, addr='192.0.2.44')
+        if d == 'allfail.cn.test.':
+            return build_reply(wire, 2)
+        if d == 'silent.cn.test.':
+            return None
+        if d == 'residual.other.test.':
+            # First query returns NODATA (cached); second returns SERVFAIL (cn_test leaves qCtx.R() untouched).
+            if raw_srv.calls[d] == 1:
+                return build_reply(wire, 0, soa_zone='other.test.')
+            return build_reply(wire, 2)
+        return build_reply(wire, 0, addr='192.0.2.10')
+
+    def pub_handler(q, wire):
+        d = q['domain']
+        if d == 'slowraw.cn.test.':
+            return build_reply(wire, 0, addr='192.0.2.20')
+        if d in ('nx.cn.test.', 'unmarked.other.test.'):
+            time.sleep(.01)
+            return build_reply(wire, 3, cname='dead.cdn.test.', soa_zone='cdn.test.')
+        if d == 'chsoa.cn.test.':
+            time.sleep(.01)
+            return build_reply(wire, 3, soa_zone='cn.test.', soa_class=3)
+        if d == 'allfail.cn.test.':
+            return build_reply(wire, 2)
+        if d == 'silent.cn.test.':
+            return None
+        if d == 'residual.other.test.':
+            return build_reply(wire, 2)
+        return build_reply(wire, 0, addr='192.0.2.20')
+
+    def overseas_handler(q, wire):
+        return build_reply(wire, 0, addr='192.0.2.88')
+
+    raw_srv = make_upstream(raw_handler)
+    pub1 = make_upstream(pub_handler)
+    pub2 = make_upstream(pub_handler)
+    overseas_srv = make_upstream(overseas_handler)
+    old_base = os.environ.get('INTERNAL_PORT_BASE')
+    try:
+        os.environ['INTERNAL_PORT_BASE'] = str(raw_srv.server_address[1])
+        with tempfile.TemporaryDirectory(prefix='ldcn-') as directory:
+            work = Path(directory)
+            port = free_port()
+            cfg = work / 'mosdns.yaml'
+            cfg.write_text(f'''
+log:
+  level: error
+plugins:
+  - tag: cn_mark
+    type: domain_set
+    args:
+      exps:
+        - "domain:cn.test"
+  - tag: cn_test
+    type: forward
+    args:
+      concurrent: 3
+      qtime: 25
+      upstreams:
+        - addr: "udp://127.0.0.1:{raw_srv.server_address[1]}"
+        - addr: "udp://127.0.0.1:{pub1.server_address[1]}"
+        - addr: "udp://127.0.0.1:{pub2.server_address[1]}"
+  - tag: overseas
+    type: forward
+    args:
+      allowcode: 23
+      upstreams:
+        - addr: "udp://127.0.0.1:{overseas_srv.server_address[1]}"
+  - tag: accept
+    type: sequence
+    args:
+      - exec: ok
+  - tag: main_sequence
+    type: sequence
+    args:
+      - matches: qname $cn_mark
+        exec: suite_mark_cn
+      - exec: $cn_test
+      - matches: qname $cn_mark
+        exec: goto accept
+      - matches: rcode 0
+        exec: goto accept
+      - exec: $overseas
+      - exec: goto accept
+  - tag: check_cache
+    type: sequence
+    args:
+      - exec: cache 1024
+      - matches: has_wanted_ans
+        exec: goto accept
+      - exec: drop_resp
+      - exec: jump main_sequence
+  - tag: udp_server
+    type: udp_server
+    args:
+      entry: check_cache
+      listen: 127.0.0.1:{port}
+''', encoding='utf-8')
+
+            def raw_udp_query(name):
+                wire = request(name, 1)
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                    s.settimeout(3)
+                    s.connect(('127.0.0.1', port))
+                    s.send(wire)
+                    return parse_wire(s.recv(4096))
+
+            with start(binary, cfg, work, work, port):
+                # 1. Fast Raw (<25ms): zero public calls!
+                r_fast = raw_udp_query('fast.cn.test')
+                assert r_fast['rcode'] == 0 and raw_srv.calls['fast.cn.test.'] == 1
+                assert pub1.calls['fast.cn.test.'] == 0 and pub2.calls['fast.cn.test.'] == 0
+
+                # 2. Slow Raw (>25ms): Raw sent ONCE, publics win!
+                r_slow = raw_udp_query('slowraw.cn.test')
+                assert r_slow['rcode'] == 0 and r_slow['answers'][0]['value'] == '192.0.2.20'
+                assert raw_srv.calls['slowraw.cn.test.'] == 1
+
+                # 3. CN-marked credible NXDOMAIN consensus early-stops slow Raw and preserves CNAME+SOA!
+                t0 = time.monotonic()
+                r_nx = raw_udp_query('nx.cn.test')
+                elapsed_ms = (time.monotonic() - t0) * 1000
+                assert r_nx['rcode'] == 3 and elapsed_ms < 450, (r_nx, elapsed_ms)
+                assert any(a['type'] == 5 and a['value'] == 'dead.cdn.test' for a in r_nx['answers']), r_nx
+                assert any(a['type'] == 6 and a['name'] == 'cdn.test' for a in r_nx['authority']), r_nx
+
+                # 4. Unmarked domain does NOT early-stop on 2 public NXDOMAIN; waits for Raw NOERROR!
+                r_unmarked = raw_udp_query('unmarked.other.test')
+                assert r_unmarked['rcode'] == 0 and r_unmarked['answers'][0]['value'] == '192.0.2.44', r_unmarked
+
+                # 5. CN-marked total failure returns SERVFAIL (rcode 2), NEVER fake NXDOMAIN!
+                r_fail = raw_udp_query('allfail.cn.test')
+                assert r_fail['rcode'] == 2, r_fail
+
+                # 6. CH-class SOA from publics must NOT early-stop; Raw NOERROR wins!
+                r_ch = raw_udp_query('chsoa.cn.test')
+                assert r_ch['rcode'] == 0 and r_ch['answers'][0]['value'] == '192.0.2.55', r_ch
+
+                # 7. Discriminating cache residual regression: unmarked domain caches NODATA on #1;
+                #    on #2 cn_test fails (leaving qCtx.R() untouched). WITH drop_resp, rcode 0 does NOT
+                #    match stale NODATA so $overseas answers 192.0.2.88; WITHOUT drop_resp it would leak NODATA!
+                r_res1 = raw_udp_query('residual.other.test')
+                assert r_res1['rcode'] == 0 and r_res1['answers'] == [], r_res1
+                r_res2 = raw_udp_query('residual.other.test')
+                assert r_res2['rcode'] == 0 and r_res2['answers'] and r_res2['answers'][0]['value'] == '192.0.2.88', r_res2
+
+            # 8. P0-01 regression: parent entry deadline (4.5s) arriving BEFORE QUERY_TIME=6000ms
+            #    must still return SERVFAIL (rcode 2), NEVER fake NXDOMAIN!
+            old_qt = os.environ.get('QUERY_TIME')
+            os.environ['QUERY_TIME'] = '6000ms'
+            try:
+                with start(binary, cfg, work, work, port):
+                    wire = request('silent.cn.test', 1)
+                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                        s.settimeout(7)
+                        s.connect(('127.0.0.1', port))
+                        s.send(wire)
+                        r_dead = parse_wire(s.recv(4096))
+                    assert r_dead['rcode'] == 2, r_dead
+            finally:
+                if old_qt is None:
+                    os.environ.pop('QUERY_TIME', None)
+                else:
+                    os.environ['QUERY_TIME'] = old_qt
+            print(f'PASS B1/B2 CN arbitration (early NXDOMAIN={elapsed_ms:.1f}ms, CNAME+SOA intact, CH-SOA rejected, cache drop_resp verified, SERVFAIL on total failure & parent deadline)')
+    finally:
+        if old_base is None:
+            os.environ.pop('INTERNAL_PORT_BASE', None)
+        else:
+            os.environ['INTERNAL_PORT_BASE'] = old_base
+        for srv in (raw_srv, pub1, pub2, overseas_srv):
+            srv.shutdown()
+            srv.server_close()
 
 
 def main():
@@ -678,6 +917,7 @@ def main():
         if not args.mosdns:
             parser.error('Supply --mosdns')
         check_deadlines(args.mosdns.resolve())
+        check_cn_arbitration(args.mosdns.resolve())
         return
     if args.benchmark_cache:
         if not args.mosdns or not 100 <= args.queries <= 100000:

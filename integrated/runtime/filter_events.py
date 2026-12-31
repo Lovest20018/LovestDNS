@@ -32,26 +32,66 @@ ROUTE_FILTERS = (*LOCAL_ROUTES, *CACHE_ROUTES, *FORWARD_ROUTES, *ROUTE_GROUPS, '
 
 FAILURE_REASONS = ('timeout', 'transport', 'rejected', 'cancelled', 'mixed')
 FAILURE_CHANNELS = (*FORWARD_ROUTES[:-1], 'multiple', 'unknown')
+RESPONSE_ORIGINS = ('upstream', 'policy', 'cache', 'failure_synthesized')
+CHECK_RESULTS = ('private', 'forward', 'negative', 'timeout', 'failed')
+CN_AAAA_SHADOWS = ('hit', 'miss')
+DIAGNOSTIC_KEYS = {'auto_check_ms', 'prefer_ipv4_ms', 'check_timeout', 'check_result',
+                   'response_origin', 'cn_negative_votes', 'raw_wait_ms', 'cn_aaaa_shadow'}
 
 
 def resolution(value):
     """Only accept fixed local route labels and bounded exchange durations."""
     if not isinstance(value, dict):
         raise ValueError("invalid_resolution")
-    if {'auto_check_ms', 'prefer_ipv4_ms', 'check_timeout'}.intersection(value):
+    if DIAGNOSTIC_KEYS.intersection(value):
         value = value.copy()
-        phases = {}
-        for key in ('auto_check_ms', 'prefer_ipv4_ms'):
+        extras = {}
+        for key in ('auto_check_ms', 'prefer_ipv4_ms', 'raw_wait_ms'):
             if key in value:
                 ms = value.pop(key)
                 if type(ms) not in (int, float) or not 0 <= ms <= 30000:
                     raise ValueError("invalid_resolution")
-                phases[key] = round(ms, 3)
+                extras[key] = round(ms, 3)
         if 'check_timeout' in value:
-            if value.pop('check_timeout') is not True or 'auto_check_ms' not in phases:
+            if value.pop('check_timeout') is not True or 'auto_check_ms' not in extras:
                 raise ValueError("invalid_resolution")
-            phases['check_timeout'] = True
-        return {**resolution(value), **phases}
+            extras['check_timeout'] = True
+        if 'check_result' in value:
+            result = value.pop('check_result')
+            if result not in CHECK_RESULTS or 'auto_check_ms' not in extras:
+                raise ValueError("invalid_resolution")
+            extras['check_result'] = result
+        if 'response_origin' in value:
+            origin = value.pop('response_origin')
+            if origin not in RESPONSE_ORIGINS:
+                raise ValueError("invalid_resolution")
+            extras['response_origin'] = origin
+        if 'cn_negative_votes' in value:
+            votes = value.pop('cn_negative_votes')
+            if type(votes) is not int or not 1 <= votes <= 16:
+                raise ValueError("invalid_resolution")
+            extras['cn_negative_votes'] = votes
+        if 'cn_aaaa_shadow' in value:
+            shadow = value.pop('cn_aaaa_shadow')
+            if shadow not in CN_AAAA_SHADOWS:
+                raise ValueError("invalid_resolution")
+            extras['cn_aaaa_shadow'] = shadow
+        base = resolution(value)
+        route = base['route']
+        origin = extras.get('response_origin')
+        if origin is not None:
+            if route in CACHE_ROUTES and origin != 'cache':
+                raise ValueError("invalid_resolution")
+            if route in LOCAL_ROUTES and origin != 'policy':
+                raise ValueError("invalid_resolution")
+            if route == 'forward_failed' and origin not in ('failure_synthesized', 'upstream'):
+                raise ValueError("invalid_resolution")
+            if route in FORWARD_ROUTES[:-1] and origin != 'upstream':
+                raise ValueError("invalid_resolution")
+        if (route not in ('cn_fallback', 'unbound_raw', 'forward_failed')
+                and ('cn_negative_votes' in extras or 'raw_wait_ms' in extras)):
+            raise ValueError("invalid_resolution")
+        return {**base, **extras}
     route = value.get("route")
     if route in (*CACHE_ROUTES, *LOCAL_ROUTES) and set(value) == {"route"}:
         return {"route": route}

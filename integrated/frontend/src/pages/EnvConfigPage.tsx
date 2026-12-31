@@ -59,6 +59,7 @@ export default function EnvConfigPage() {
         const value = values[v.key];
         if (!value) throw new Error(`${v.label}不能为空；如需使用启动设置，请关闭“覆盖”。`);
         if (v.type === 'number' && (!/^\d+$/.test(value) || Number(value) < (v.min ?? 0) || Number(value) > (v.max ?? Number.MAX_SAFE_INTEGER))) throw new Error(`${v.label}超出有效范围。`);
+        if (v.key === 'RAW_STALE_MAX_AGE' && Number(value) !== 0 && Number(value) < 60) throw new Error(`${v.label}仅支持 0（不限制）或 60–604800 秒。`);
       }
       await editor.save();
     } catch (e) { setError(errorText(e)); }

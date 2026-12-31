@@ -75,20 +75,64 @@ func (f Failure) Store(ctx *query_context.Context, start time.Time) {
 				route = "other_upstream"
 			}
 		}
-		ctx.StoreValue(traceKey, evidence{matchRcode: dns.RcodeNameError, result: resolution{Route: route, Trigger: why, UpstreamMS: &ms}})
+		ctx.StoreValue(traceKey, evidence{matchRcode: dns.RcodeNameError, result: resolution{Route: route, Trigger: why, UpstreamMS: &ms, ResponseOrigin: "upstream"}})
 		return
 	}
 	ctx.StoreValue(traceKey, evidence{result: resolution{Route: "forward_failed", Trigger: why, UpstreamMS: &ms, Failure: &f}})
 }
 
+func (f Failure) StoreCNFailure(ctx *query_context.Context, start time.Time, origin string, rawWait *float64, negVotes int) {
+	if start.IsZero() {
+		return
+	}
+	ms := float64(time.Since(start).Microseconds()) / 1000
+	res := resolution{
+		Route:          "forward_failed",
+		Trigger:        "cn_fallback",
+		UpstreamMS:     &ms,
+		Failure:        &f,
+		ResponseOrigin: origin,
+		RawWaitMS:      rawWait,
+	}
+	if negVotes > 0 {
+		v := negVotes
+		res.CNNegativeVotes = &v
+	}
+	ctx.StoreValue(traceKey, evidence{result: res})
+}
+
+func CNForwardResult(ctx *query_context.Context, start time.Time, response *dns.Msg, route, trig, origin string, rawWait *float64, negVotes int) {
+	if start.IsZero() || response == nil {
+		return
+	}
+	ms := float64(time.Since(start).Microseconds()) / 1000
+	res := resolution{
+		Route:          route,
+		Trigger:        trig,
+		UpstreamMS:     &ms,
+		ResponseOrigin: origin,
+		RawWaitMS:      rawWait,
+	}
+	if negVotes > 0 {
+		v := negVotes
+		res.CNNegativeVotes = &v
+	}
+	ctx.StoreValue(traceKey, evidence{response: response, result: res})
+}
+
 type resolution struct {
-	AutoCheckMS  *float64 `json:"auto_check_ms,omitempty"`
-	PreferIPv4MS *float64 `json:"prefer_ipv4_ms,omitempty"`
-	CheckTimeout bool     `json:"check_timeout,omitempty"`
-	Trigger      string   `json:"trigger,omitempty"`
-	Failure      *Failure `json:"failure,omitempty"`
-	Route        string   `json:"route"`
-	UpstreamMS   *float64 `json:"upstream_ms,omitempty"`
+	AutoCheckMS     *float64 `json:"auto_check_ms,omitempty"`
+	PreferIPv4MS    *float64 `json:"prefer_ipv4_ms,omitempty"`
+	CheckTimeout    bool     `json:"check_timeout,omitempty"`
+	CheckResult     string   `json:"check_result,omitempty"`
+	ResponseOrigin  string   `json:"response_origin,omitempty"`
+	CNNegativeVotes *int     `json:"cn_negative_votes,omitempty"`
+	RawWaitMS       *float64 `json:"raw_wait_ms,omitempty"`
+	CNAAAAShadow    string   `json:"cn_aaaa_shadow,omitempty"`
+	Trigger         string   `json:"trigger,omitempty"`
+	Failure         *Failure `json:"failure,omitempty"`
+	Route           string   `json:"route"`
+	UpstreamMS      *float64 `json:"upstream_ms,omitempty"`
 }
 
 type evidence struct {
@@ -112,7 +156,7 @@ func LocalResult(ctx *query_context.Context, response *dns.Msg, hosts bool) {
 	if hosts {
 		route = "local_hosts"
 	}
-	ctx.StoreValue(traceKey, evidence{response: response, result: resolution{Route: route}})
+	ctx.StoreValue(traceKey, evidence{response: response, result: resolution{Route: route, ResponseOrigin: "policy"}})
 }
 
 // PreserveResult keeps upstream evidence when pongerr wraps an existing
@@ -138,7 +182,7 @@ func CacheResult(ctx *query_context.Context, response *dns.Msg, stale bool) {
 	if stale {
 		route = "mosdns_stale"
 	}
-	ctx.StoreValue(traceKey, evidence{response: response, result: resolution{Route: route}})
+	ctx.StoreValue(traceKey, evidence{response: response, result: resolution{Route: route, ResponseOrigin: "cache"}})
 }
 
 func ForwardStart(ctx *query_context.Context) time.Time {
@@ -191,7 +235,11 @@ func ForwardResult(ctx *query_context.Context, start time.Time, response *dns.Ms
 		route = routeFor(tag, addr)
 	}
 	why := trigger(ctx, response != nil && response.Rcode == dns.RcodeSuccess)
-	ctx.StoreValue(traceKey, evidence{response: response, result: resolution{Route: route, Trigger: why, UpstreamMS: &ms}})
+	origin := ""
+	if response != nil {
+		origin = "upstream"
+	}
+	ctx.StoreValue(traceKey, evidence{response: response, result: resolution{Route: route, Trigger: why, UpstreamMS: &ms, ResponseOrigin: origin}})
 }
 
 func selected(ctx *query_context.Context, response *dns.Msg) *resolution {
@@ -216,6 +264,12 @@ func selected(ctx *query_context.Context, response *dns.Msg) *resolution {
 		ev.result.AutoCheckMS = phases.check
 		ev.result.PreferIPv4MS = phases.prefer
 		ev.result.CheckTimeout = phases.timeout
+		if phases.checkResult != "" {
+			ev.result.CheckResult = phases.checkResult
+		}
+		if phases.cnAAAAShadow != "" {
+			ev.result.CNAAAAShadow = phases.cnAAAAShadow
+		}
 	}
 	return &ev.result
 }

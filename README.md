@@ -10,13 +10,13 @@
 
 <div align="center">
 
-[下载 v1.1.0](https://github.com/Lovest20018/LovestDNS/releases/tag/v1.1.0) · [部署与运维指南](docs/lovestdns-native-deployment.md) · [发行说明](docs/releases/v1.1.0.md) · [与 PaoPaoDNS 的区别](docs/paopaodns-comparison.md) · [全部文档](docs/README.md)
+[下载 v1.1.1](https://github.com/Lovest20018/LovestDNS/releases/tag/v1.1.1) · [部署与运维指南](docs/lovestdns-native-deployment.md) · [发行说明](docs/releases/v1.1.1.md) · [与 PaoPaoDNS 的区别](docs/paopaodns-comparison.md) · [全部文档](docs/README.md)
 
 </div>
 
 LovestDNS 在本机完成 Unbound 递归解析与 Redis 持久化缓存，并支持按域名选择 DNSCrypt 加密转发、指定上游转发和本地广告过滤。遇到网页打不开、某台设备解析变慢或过滤误拦截时，可以直接在中文 Web 控制台按设备和域名追踪请求路径，再决定调整哪条规则。
 
-> **v1.1.0 正式版** 面向 **Debian 12 / 13（amd64）**，以原生 systemd 服务运行，安装与运行**无需 Docker**。
+> **v1.1.1 正式版** 面向 **Debian 12 / 13（amd64）**，以原生 systemd 服务运行，安装与运行**无需 Docker**。
 >
 > - **准备全新安装？** 直接查看[系统要求](#系统与资源要求)与[首次安装](#首次安装到-debian)（离线主机见[离线安装](docs/lovestdns-native-deployment.md#离线安装)）。
 > - **正在运行 PaoPaoDNS？** 先看[与 PaoPaoDNS 的区别与迁移](#与-paopaodns-的区别与迁移)，再按[完整迁移步骤](docs/paopaodns-comparison.md#用-lovestdns-替换-paopaodns)准备数据并切换客户端。
@@ -76,10 +76,10 @@ sudo ss -lntup 'sport = :53'
 
 ```sh
 set -e
-curl -fL https://github.com/Lovest20018/LovestDNS/releases/download/v1.1.0/install.py -o install.py
-curl -fL https://github.com/Lovest20018/LovestDNS/releases/download/v1.1.0/install.py.sha256 -o install.py.sha256
+curl -fL https://github.com/Lovest20018/LovestDNS/releases/download/v1.1.1/install.py -o install.py
+curl -fL https://github.com/Lovest20018/LovestDNS/releases/download/v1.1.1/install.py.sha256 -o install.py.sha256
 sha256sum -c install.py.sha256
-curl -fL https://raw.githubusercontent.com/Lovest20018/LovestDNS/v1.1.0/.env.native.example -o lovestdns-install.env
+curl -fL https://raw.githubusercontent.com/Lovest20018/LovestDNS/v1.1.1/.env.native.example -o lovestdns-install.env
 chmod 600 lovestdns-install.env
 vi lovestdns-install.env
 ```
@@ -87,7 +87,7 @@ vi lovestdns-install.env
 **3. 安装并验证服务。** 安装器会自动下载原生包并校验 SHA-256 与包内文件清单。需要离线安装或部署多实例，请参阅[部署与运维指南](docs/lovestdns-native-deployment.md)。
 
 ```sh
-sudo python3 install.py --version 1.1.0 --config ./lovestdns-install.env
+sudo python3 install.py --version 1.1.1 --config ./lovestdns-install.env
 sudo lovestdnsctl health
 ```
 
@@ -120,7 +120,7 @@ ssh -N -L 8123:127.0.0.1:8123 用户名@服务器地址
 
 两者都支持 Unbound 递归、Redis 持久化缓存、DNSCrypt 加密转发与按域名分流；主要差别在于部署形态、日常管理与排障体验：
 
-| 使用场景 | PaoPaoDNS | LovestDNS v1.1.0 |
+| 使用场景 | PaoPaoDNS | LovestDNS v1.1.1 |
 | --- | --- | --- |
 | 部署形态 | Docker / Compose 多架构镜像，挂载 `/data` | Debian amd64 原生包 + systemd 服务，自带中文 Web 控制台 |
 | 配置与分流管理 | 修改容器环境变量、文本列表与配置文件 | 网页编辑、并发校验、差异预览与配置历史恢复 |
